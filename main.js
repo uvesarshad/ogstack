@@ -1,6 +1,8 @@
+var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -14,6 +16,14 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
 var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
 // src/main.ts
@@ -32,7 +42,7 @@ __export(main_exports, {
   writeGstackSkills: () => writeGstackSkills
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian19 = require("obsidian");
+var import_obsidian20 = require("obsidian");
 
 // src/getting-started.ts
 var GETTING_STARTED_NOTE = `# Welcome to ogstack \u2726
@@ -2739,6 +2749,22 @@ function renderAskForm(parent, asks, opts) {
   setTimeout(() => firstFocusable == null ? void 0 : firstFocusable.focus(), 50);
 }
 
+// src/providers/platform.ts
+var obsidian = __toESM(require("obsidian"));
+function isDesktop() {
+  try {
+    const platform = obsidian.Platform;
+    return (platform == null ? void 0 : platform.isDesktop) !== false;
+  } catch (e) {
+    return true;
+  }
+}
+function cliUnavailableOnMobile(provider) {
+  return new Error(
+    `The ${provider} provider needs Obsidian Desktop (it runs a program on your computer) and cannot be used on mobile. Pick an API provider such as Claude, OpenAI, Gemini or Grok in Settings \u2192 ogstack.`
+  );
+}
+
 // src/providers/retry.ts
 var RETRYABLE_STATUSES = /* @__PURE__ */ new Set([429, 500, 502, 503, 504, 529]);
 async function retryLoop(attempt, options = {}) {
@@ -4619,6 +4645,39 @@ var OllamaProvider = class {
     });
   }
 };
+async function listOllamaModels(host, signal) {
+  var _a;
+  const ctl = new AbortController();
+  const onCaller = () => ctl.abort();
+  signal == null ? void 0 : signal.addEventListener("abort", onCaller, { once: true });
+  if (signal == null ? void 0 : signal.aborted)
+    ctl.abort();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ctl.abort();
+  }, 1e4);
+  try {
+    const response = await fetchWithRetry(
+      `${host.replace(/\/$/, "")}/api/tags`,
+      { method: "GET" },
+      { signal: ctl.signal, maxRetries: 0 }
+    );
+    if (!response.ok)
+      throw new ProviderHttpError(response.status, await response.text());
+    const json = await response.json();
+    return ((_a = json.models) != null ? _a : []).filter((m) => typeof m.name === "string").map((m) => ({ name: m.name, size: m.size, modifiedAt: m.modified_at }));
+  } catch (err2) {
+    if (timedOut)
+      throw new ProviderTimeoutError("total", 1e4);
+    if (err2 instanceof ProviderAbortError || err2 instanceof ProviderHttpError || err2 instanceof ProviderNetworkError)
+      throw err2;
+    throw new ProviderNetworkError(err2 instanceof Error ? err2.message : String(err2));
+  } finally {
+    clearTimeout(timer);
+    signal == null ? void 0 : signal.removeEventListener("abort", onCaller);
+  }
+}
 
 // src/providers/models.ts
 var DEFAULT_MODELS = {
@@ -4645,14 +4704,85 @@ function defaultScoutModel(provider) {
   var _a;
   return (_a = SCOUT_MODELS[provider]) != null ? _a : "";
 }
+var CLI_MODEL_HINTS = {
+  "claude-cli": ["sonnet", "opus", "haiku"],
+  "codex-cli": ["gpt-5"],
+  "gemini-cli": ["gemini-2.5-pro", "gemini-2.5-flash"]
+};
+function modelSuggestions(provider) {
+  const out = [];
+  const add = (m) => {
+    if (m && !out.includes(m))
+      out.push(m);
+  };
+  add(DEFAULT_MODELS[provider]);
+  add(defaultScoutModel(provider));
+  if (provider === "claude-cli" || provider === "codex-cli" || provider === "gemini-cli") {
+    for (const m of CLI_MODEL_HINTS[provider])
+      add(m);
+  }
+  return out;
+}
+function contextWindowTokens(provider, model) {
+  const m = (model || DEFAULT_MODELS[provider] || "").toLowerCase();
+  switch (provider) {
+    case "claude":
+    case "claude-cli":
+      return 2e5;
+    case "openai":
+    case "codex-cli":
+      if (/^gpt-4\.1/.test(m))
+        return 1e6;
+      if (/^(o[1-9]|gpt-5)/.test(m))
+        return 2e5;
+      if (/^gpt-4o|^gpt-4-turbo/.test(m))
+        return 128e3;
+      return m ? null : 128e3;
+    case "gemini":
+    case "gemini-cli":
+      return 1e6;
+    case "grok":
+      return 131072;
+    case "ollama":
+      return 32768;
+    default:
+      return null;
+  }
+}
+
+// src/providers/scout-target.ts
+var LEGACY_SCOUT_MODEL = "gemini-2.0-flash-lite";
+function resolveScoutTarget(settings) {
+  var _a;
+  const inherited = settings.scoutProvider === "inherit" || !settings.scoutProvider;
+  const provider = inherited ? settings.provider : settings.scoutProvider;
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, provider))
+    return null;
+  const explicit = ((_a = settings.scoutModel) != null ? _a : "").trim();
+  const untouchedLegacy = explicit === LEGACY_SCOUT_MODEL && provider !== "gemini";
+  const mainModel = getModel(settings, provider) || DEFAULT_MODELS[provider];
+  const model = (explicit && !untouchedLegacy ? explicit : "") || defaultScoutModel(provider) || mainModel;
+  return { provider, model, inherited };
+}
 
 // src/providers/provider-interface.ts
 function unknownProvider(p) {
-  return new Error(`Unknown provider "${String(p)}". Choose a provider in Settings \u2192 ogstack.`);
+  return new Error(
+    `Unknown provider "${String(p)}". Choose a provider in Settings \u2192 ogstack. Known providers: ${Object.keys(DEFAULT_MODELS).join(", ")}.`
+  );
 }
-function getProvider(settings, cwd) {
-  const provider = settings.provider;
-  const model = getModel(settings, provider);
+function isKnownProvider(p) {
+  return typeof p === "string" && Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, p);
+}
+function getProviderFor(settings, override = {}, cwd) {
+  var _a, _b;
+  const wanted = ((_a = override.provider) == null ? void 0 : _a.trim()) || settings.provider;
+  if (!isKnownProvider(wanted))
+    throw unknownProvider(wanted);
+  const provider = wanted;
+  if (isCliProvider(provider) && !isDesktop())
+    throw cliUnavailableOnMobile(provider);
+  const model = ((_b = override.model) == null ? void 0 : _b.trim()) || getModel(settings, provider);
   const key = getApiKey(settings, provider);
   switch (provider) {
     case "claude":
@@ -4675,9 +4805,11 @@ function getProvider(settings, cwd) {
       throw unknownProvider(provider);
   }
 }
-var LEGACY_SCOUT_MODEL = "gemini-2.0-flash-lite";
+function getProvider(settings, cwd) {
+  return getProviderFor(settings, {}, cwd);
+}
 function getScoutProvider(settings, cwd) {
-  var _a;
+  var _a, _b;
   const useInherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
   const scoutProviderId = useInherit ? settings.provider : settings.scoutProvider;
   const scoutApiKey = useInherit ? getApiKey(settings, settings.provider) : settings.scoutApiKey;
@@ -4686,10 +4818,7 @@ function getScoutProvider(settings, cwd) {
   if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, scoutProviderId)) {
     throw unknownProvider(scoutProviderId);
   }
-  const explicit = ((_a = settings.scoutModel) != null ? _a : "").trim();
-  const untouchedLegacy = explicit === LEGACY_SCOUT_MODEL && scoutProviderId !== "gemini";
-  const mainModel = getModel(settings, scoutProviderId) || DEFAULT_MODELS[scoutProviderId];
-  const scoutModel = (explicit && !untouchedLegacy ? explicit : "") || defaultScoutModel(scoutProviderId) || mainModel;
+  const scoutModel = (_b = (_a = resolveScoutTarget(settings)) == null ? void 0 : _a.model) != null ? _b : DEFAULT_MODELS[scoutProviderId];
   switch (scoutProviderId) {
     case "claude":
       return new ClaudeProvider(scoutApiKey, scoutModel, { maxOutputTokens: settings.maxOutputTokens, maxRetries: 0 });
@@ -4704,6 +4833,8 @@ function getScoutProvider(settings, cwd) {
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
+      if (!isDesktop())
+        throw cliUnavailableOnMobile(scoutProviderId);
       return new CliProvider(scoutProviderId, scoutModel, scoutCliPath, cwd);
     default:
       throw unknownProvider(scoutProviderId);
@@ -5346,7 +5477,7 @@ function getTags(app, input, privacy) {
 (... ${remaining} more; call get_tags again with offset=${offset + page.length})` : lines;
 }
 
-// src/agent-loop.ts
+// src/agent/shared.ts
 var DEFAULT_MAX_TOOL_ROUNDS = 10;
 var HARD_MAX_TOOL_ROUNDS = 40;
 var DEFAULT_MAX_CUMULATIVE_TOOL_CHARS = 12e4;
@@ -5469,33 +5600,132 @@ function addUsage(into, u) {
       into[k] = ((_a = into[k]) != null ? _a : 0) + v;
   }
 }
-async function* runClaudeAgent(args) {
-  var _a, _b, _c, _d, _e;
-  const { app, apiKey, model, systemPrompt, userMessage, priorMessages, allowedTools, signal } = args;
-  const allowWrites = (_a = args.allowWrites) != null ? _a : false;
-  const requested = (_b = args.maxRounds) != null ? _b : DEFAULT_MAX_TOOL_ROUNDS;
-  const maxRounds = Math.max(1, Math.min(requested, HARD_MAX_TOOL_ROUNDS));
-  const rawCap = args.maxCumulativeToolChars;
-  const maxToolChars = typeof rawCap === "number" && Number.isFinite(rawCap) ? Math.max(MIN_CUMULATIVE_TOOL_CHARS, Math.min(Math.floor(rawCap), HARD_MAX_CUMULATIVE_TOOL_CHARS)) : DEFAULT_MAX_CUMULATIVE_TOOL_CHARS;
+function runTokens(u) {
+  var _a, _b;
+  return ((_a = u.inputTokens) != null ? _a : 0) + ((_b = u.outputTokens) != null ? _b : 0);
+}
+function resolveMaxRounds(requested) {
+  return Math.max(1, Math.min(requested != null ? requested : DEFAULT_MAX_TOOL_ROUNDS, HARD_MAX_TOOL_ROUNDS));
+}
+function resolveToolCharCap(raw) {
+  return typeof raw === "number" && Number.isFinite(raw) ? Math.max(MIN_CUMULATIVE_TOOL_CHARS, Math.min(Math.floor(raw), HARD_MAX_CUMULATIVE_TOOL_CHARS)) : DEFAULT_MAX_CUMULATIVE_TOOL_CHARS;
+}
+function resolveRunTokenCap(raw) {
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : null;
+}
+async function* runToolCalls(ctx, calls, round) {
+  var _a, _b;
+  const { app, args, toolNames, toolNameSet, maxToolChars, state } = ctx;
+  const signal = args.signal;
+  const results = [];
+  let budgetHit = false;
+  for (const tu of calls) {
+    if (signal == null ? void 0 : signal.aborted)
+      return { results, budgetHit, aborted: true };
+    yield { type: "tool_call", id: tu.id, name: tu.name, input: tu.input };
+    const started = Date.now();
+    let output;
+    let isError = true;
+    let counted = true;
+    if (tu.bad) {
+      output = `ERROR: the input for ${tu.name} was cut off or malformed (${tu.bad}); the call was not run.`;
+    } else if (!toolNameSet.has(tu.name)) {
+      output = `ERROR: tool "${tu.name}" is not available to this skill`;
+    } else if (state.budgetExhausted) {
+      output = "ERROR: tool output budget exhausted; the call was not run.";
+      counted = false;
+    } else {
+      try {
+        output = await executeVaultTool(app, tu.name, tu.input, {
+          allowWrites: (_a = args.allowWrites) != null ? _a : false,
+          allowedToolNames: toolNames,
+          excludeFolders: args.excludeFolders,
+          excludeFrontmatterKey: args.excludeFrontmatterKey,
+          allowedWriteFolders: args.allowedWriteFolders,
+          confirmWrite: args.confirmWrite,
+          snapshotFolder: args.snapshotFolder,
+          signal
+        });
+        isError = output.startsWith("ERROR:");
+      } catch (err2) {
+        output = `ERROR: ${(_b = err2 == null ? void 0 : err2.message) != null ? _b : "tool failed"}`;
+      }
+    }
+    if (signal == null ? void 0 : signal.aborted)
+      return { results, budgetHit, aborted: true };
+    output = capText(output, MAX_SINGLE_TOOL_OUTPUT_CHARS);
+    if (counted) {
+      const remaining = maxToolChars - state.toolChars;
+      if (output.length > remaining) {
+        output = `${output.slice(0, Math.max(0, remaining))}
+
+[truncated: tool output budget exhausted]`;
+        state.budgetExhausted = true;
+        budgetHit = true;
+      }
+      state.toolChars += output.length;
+      if (state.toolChars >= maxToolChars && !state.budgetExhausted) {
+        state.budgetExhausted = true;
+        budgetHit = true;
+      }
+    }
+    yield {
+      type: "tool_result",
+      id: tu.id,
+      name: tu.name,
+      output,
+      isError,
+      input: tu.input,
+      durationMs: Date.now() - started,
+      round
+    };
+    results.push({ id: tu.id, name: tu.name, output, isError });
+  }
+  return { results, budgetHit, aborted: false };
+}
+var BUDGET_NUDGE = "The tool output budget for this task is used up. Do not call any more tools; answer now with the information you already have.";
+
+// src/agent/loop.ts
+async function* runAgentLoop(args, adapter) {
+  var _a, _b;
+  const { app, systemPrompt, userMessage, priorMessages, allowedTools, signal } = args;
+  const label = adapter.label;
+  const maxRounds = resolveMaxRounds(args.maxRounds);
+  const maxToolChars = resolveToolCharCap(args.maxCumulativeToolChars);
+  const runCap = resolveRunTokenCap(args.maxRunTokens);
   const resolved = resolveTools(allowedTools);
   const toolNames = resolved.map((t) => t.name);
-  const toolNameSet = new Set(toolNames);
   const tools = resolved.map((t) => ({
     name: t.name,
     description: t.description,
     input_schema: t.input_schema
   }));
-  const provider = new ClaudeProvider(
-    apiKey,
-    model,
-    typeof args.maxOutputTokens === "number" && args.maxOutputTokens > 0 ? { maxOutputTokens: args.maxOutputTokens } : {}
-  );
+  const ctx = {
+    app,
+    args,
+    toolNames,
+    toolNameSet: new Set(toolNames),
+    maxToolChars,
+    state: { toolChars: 0, budgetExhausted: false }
+  };
   const messages = buildPriorMessages(priorMessages != null ? priorMessages : [], { toolNames });
   pushMessage(messages, { role: "user", content: userMessage });
   const totalUsage = {};
-  let toolChars = 0;
-  let budgetExhausted = false;
   let anyTextEmitted = false;
+  const done = (stopReason, rounds) => ({
+    type: "done",
+    stopReason,
+    rounds,
+    usage: totalUsage,
+    toolChars: ctx.state.toolChars,
+    totalTokens: runTokens(totalUsage)
+  });
+  const capError = (used) => ({
+    type: "error",
+    code: "run_cap",
+    usage: totalUsage,
+    message: `Agent stopped: this run used about ${used} tokens, over the limit of ${runCap} set in Settings \u2192 ogstack \u2192 Agent token limit. Raise the limit, or try a narrower task.`
+  });
   for (let round = 0; round < maxRounds; round++) {
     if (signal == null ? void 0 : signal.aborted)
       return;
@@ -5503,14 +5733,11 @@ async function* runClaudeAgent(args) {
     const pendingToolCalls = [];
     let stopReason = null;
     let streamError = null;
+    let capHit = false;
     const roundUsage = {};
+    const usedBefore = runTokens(totalUsage);
     try {
-      const stream = provider.streamWithTools(
-        systemPrompt,
-        messages,
-        tools,
-        signal
-      );
+      const stream = adapter.stream(systemPrompt, messages, tools, signal);
       for await (const evt of stream) {
         if (signal == null ? void 0 : signal.aborted)
           return;
@@ -5529,13 +5756,18 @@ async function* runClaudeAgent(args) {
             id: evt.id,
             name: evt.name,
             input: isPlainObject(evt.input) ? evt.input : {},
-            ...bad ? { bad } : {}
+            ...bad ? { bad } : {},
+            ...evt.providerData !== void 0 ? { providerData: evt.providerData } : {}
           });
         } else if (evt.type === "stop") {
           stopReason = evt.stopReason;
         } else if (evt.type === "usage") {
           mergeMax(roundUsage, evt.usage);
           yield { type: "usage", usage: evt.usage, round };
+          if (runCap !== null && usedBefore + runTokens(roundUsage) > runCap) {
+            capHit = true;
+            break;
+          }
         } else if (evt.type === "error") {
           streamError = evt.message || "unknown stream error";
           break;
@@ -5545,17 +5777,21 @@ async function* runClaudeAgent(args) {
       if (signal == null ? void 0 : signal.aborted)
         return;
       const e = err2;
-      yield { type: "error", code: "api_error", message: (_d = (_c = e.body) != null ? _c : e.message) != null ? _d : "Claude API request failed" };
+      yield { type: "error", code: "api_error", message: (_b = (_a = e.body) != null ? _a : e.message) != null ? _b : `${label} API request failed` };
       return;
     }
     if (signal == null ? void 0 : signal.aborted)
       return;
     addUsage(totalUsage, roundUsage);
+    if (capHit || runCap !== null && runTokens(totalUsage) > runCap && streamError === null) {
+      yield capError(runTokens(totalUsage));
+      return;
+    }
     if (streamError !== null) {
       yield {
         type: "error",
         code: "stream_error",
-        message: `Claude stopped with an error: ${streamError}. The reply above may be incomplete.`
+        message: `${label} stopped with an error: ${streamError}. The reply above may be incomplete.`
       };
       return;
     }
@@ -5563,7 +5799,7 @@ async function* runClaudeAgent(args) {
       yield {
         type: "error",
         code: "stream_incomplete",
-        message: "The connection ended before Claude finished. The reply above may be incomplete."
+        message: `The connection ended before ${label} finished. The reply above may be incomplete.`
       };
       return;
     }
@@ -5577,31 +5813,31 @@ async function* runClaudeAgent(args) {
         yield {
           type: "error",
           code: "truncated_tool_call",
-          message: "Claude ran out of output tokens while writing a tool call, so the call was not run."
+          message: `${label} ran out of output tokens while writing a tool call, so the call was not run.`
         };
         return;
       }
-      yield { type: "done", stopReason, rounds: round + 1, usage: totalUsage, toolChars };
+      yield done(stopReason, round + 1);
       return;
     }
     if (stopReason !== "tool_use") {
       if (stopReason === "refusal") {
-        yield { type: "warning", code: "refusal", message: "Claude declined to continue this request." };
+        yield { type: "warning", code: "refusal", message: `${label} declined to continue this request.` };
       } else if (!CLEAN_STOPS.has(stopReason)) {
-        yield { type: "warning", code: "stop_reason", message: `Claude stopped early (reason: ${stopReason}).` };
+        yield { type: "warning", code: "stop_reason", message: `${label} stopped early (reason: ${stopReason}).` };
       }
-      yield { type: "done", stopReason, rounds: round + 1, usage: totalUsage, toolChars };
+      yield done(stopReason, round + 1);
       return;
     }
     if (pendingToolCalls.length === 0) {
       yield {
         type: "error",
         code: "no_tool_call",
-        message: "Claude asked to use a tool but no complete tool call arrived."
+        message: `${label} asked to use a tool but no complete tool call arrived.`
       };
       return;
     }
-    if (budgetExhausted) {
+    if (ctx.state.budgetExhausted) {
       yield {
         type: "error",
         code: "tool_budget",
@@ -5613,88 +5849,31 @@ async function* runClaudeAgent(args) {
     if (pendingTextChunks.length > 0)
       turnAssistantContent.push({ type: "text", text: pendingTextChunks.join("") });
     for (const tu of pendingToolCalls) {
-      turnAssistantContent.push({ type: "tool_use", id: tu.id, name: tu.name, input: tu.input });
-    }
-    messages.push({ role: "assistant", content: turnAssistantContent });
-    const resultBlocks = [];
-    let budgetHitThisRound = false;
-    for (const tu of pendingToolCalls) {
-      if (signal == null ? void 0 : signal.aborted)
-        return;
-      yield { type: "tool_call", id: tu.id, name: tu.name, input: tu.input };
-      const started = Date.now();
-      let output;
-      let isError = true;
-      let counted = true;
-      if (tu.bad) {
-        output = `ERROR: the input for ${tu.name} was cut off or malformed (${tu.bad}); the call was not run.`;
-      } else if (!toolNameSet.has(tu.name)) {
-        output = `ERROR: tool "${tu.name}" is not available to this skill`;
-      } else if (budgetExhausted) {
-        output = "ERROR: tool output budget exhausted; the call was not run.";
-        counted = false;
-      } else {
-        try {
-          output = await executeVaultTool(app, tu.name, tu.input, {
-            allowWrites,
-            allowedToolNames: toolNames,
-            excludeFolders: args.excludeFolders,
-            excludeFrontmatterKey: args.excludeFrontmatterKey,
-            allowedWriteFolders: args.allowedWriteFolders,
-            confirmWrite: args.confirmWrite,
-            snapshotFolder: args.snapshotFolder,
-            signal
-          });
-          isError = output.startsWith("ERROR:");
-        } catch (err2) {
-          output = `ERROR: ${(_e = err2 == null ? void 0 : err2.message) != null ? _e : "tool failed"}`;
-        }
-      }
-      if (signal == null ? void 0 : signal.aborted)
-        return;
-      output = capText(output, MAX_SINGLE_TOOL_OUTPUT_CHARS);
-      if (counted) {
-        const remaining = maxToolChars - toolChars;
-        if (output.length > remaining) {
-          output = `${output.slice(0, Math.max(0, remaining))}
-
-[truncated: tool output budget exhausted]`;
-          budgetExhausted = true;
-          budgetHitThisRound = true;
-        }
-        toolChars += output.length;
-        if (toolChars >= maxToolChars && !budgetExhausted) {
-          budgetExhausted = true;
-          budgetHitThisRound = true;
-        }
-      }
-      yield {
-        type: "tool_result",
+      turnAssistantContent.push({
+        type: "tool_use",
         id: tu.id,
         name: tu.name,
-        output,
-        isError,
         input: tu.input,
-        durationMs: Date.now() - started,
-        round
-      };
-      resultBlocks.push({
-        type: "tool_result",
-        tool_use_id: tu.id,
-        content: output,
-        ...isError ? { is_error: true } : {}
+        ...tu.providerData !== void 0 ? { providerData: tu.providerData } : {}
       });
     }
-    if (budgetHitThisRound) {
+    messages.push({ role: "assistant", content: turnAssistantContent });
+    const outcome = yield* runToolCalls(ctx, pendingToolCalls, round);
+    if (outcome.aborted)
+      return;
+    const resultBlocks = outcome.results.map((r) => ({
+      type: "tool_result",
+      tool_use_id: r.id,
+      content: r.output,
+      ...r.isError ? { is_error: true } : {}
+    }));
+    if (outcome.budgetHit) {
       yield {
         type: "warning",
         code: "tool_budget",
-        message: `Tool output budget (${maxToolChars} characters) reached; Claude was asked to answer with what it has.`
+        message: `Tool output budget (${maxToolChars} characters) reached; ${label} was asked to answer with what it has.`
       };
-      resultBlocks.push({
-        type: "text",
-        text: "The tool output budget for this task is used up. Do not call any more tools; answer now with the information you already have."
-      });
+      resultBlocks.push({ type: "text", text: BUDGET_NUDGE });
     }
     messages.push({ role: "user", content: resultBlocks });
   }
@@ -5703,6 +5882,19 @@ async function* runClaudeAgent(args) {
     code: "round_limit",
     message: `Agent gave up after ${maxRounds} tool rounds. Try a narrower task, raise max_rounds in the skill's frontmatter (current cap: ${HARD_MAX_TOOL_ROUNDS}), or use a more capable model.`
   };
+}
+
+// src/agent-loop.ts
+function runClaudeAgent(args) {
+  const provider = new ClaudeProvider(
+    args.apiKey,
+    args.model,
+    typeof args.maxOutputTokens === "number" && args.maxOutputTokens > 0 ? { maxOutputTokens: args.maxOutputTokens } : {}
+  );
+  return runAgentLoop(args, {
+    label: "Claude",
+    stream: (system, messages, tools, signal) => provider.streamWithTools(system, messages, tools, signal)
+  });
 }
 
 // src/chat/history.ts
@@ -7943,8 +8135,77 @@ function truncate(s, n) {
 // src/settings.ts
 var import_obsidian13 = require("obsidian");
 
+// src/providers/health.ts
+function mainModelChoice(settings) {
+  const provider = settings.provider;
+  const own = getModel(settings, provider).trim();
+  return { provider, model: own || DEFAULT_MODELS[provider], isDefault: own === "" };
+}
+function describeScoutChoice(settings) {
+  if (!settings.scoutEnabled)
+    return "Note ranking is off, so no ranking model is used.";
+  const t = resolveScoutTarget(settings);
+  if (!t)
+    return "The ranking provider is not recognised. Pick one in Settings \u2192 ogstack.";
+  const model = t.model ? `\u201C${t.model}\u201D` : "the provider's own default model";
+  return `Note ranking will use ${model} on ${t.provider}${t.inherited ? " (same provider as your main one)" : ""}.`;
+}
+var TOOL_DEFS_TOKENS = estimateTokens(JSON.stringify(Object.values(VAULT_TOOLS)));
+function fmt(n) {
+  return n.toLocaleString("en-US");
+}
+function estimatePrompt(settings, activeNoteText = "") {
+  const { provider, model } = mainModelChoice(settings);
+  const active = activeNoteText ? estimateTokens(activeNoteText) : 0;
+  const promptTokens = Math.max(0, settings.maxTokens) + active + TOOL_DEFS_TOKENS;
+  const outputTokens = Math.max(0, settings.maxOutputTokens);
+  const windowTokens = contextWindowTokens(provider, model);
+  const parts = `about ${fmt(promptTokens)} tokens (note budget ${fmt(settings.maxTokens)}${active ? `, open note ${fmt(active)}` : ""}, tool definitions ${fmt(TOOL_DEFS_TOKENS)}) plus up to ${fmt(outputTokens)} for the reply`;
+  if (windowTokens === null) {
+    return { promptTokens, outputTokens, windowTokens, percent: null, level: "ok", text: `A request is ${parts}. The context window for \u201C${model}\u201D is unknown.` };
+  }
+  const percent = Math.round((promptTokens + outputTokens) / windowTokens * 100);
+  const level = percent > 100 ? "err" : percent > 80 ? "warn" : "ok";
+  const verdict = level === "err" ? "That is more than the model can take. Lower the token budget or pick a larger-window model." : level === "warn" ? "That is close to the limit; long notes may be cut off." : "That fits comfortably.";
+  return {
+    promptTokens,
+    outputTokens,
+    windowTokens,
+    percent,
+    level,
+    text: `A request is ${parts}: ${percent}% of the ~${fmt(windowTokens)}-token window for \u201C${model}\u201D. ${verdict}`
+  };
+}
+
 // src/skill-runner.ts
 var import_obsidian12 = require("obsidian");
+
+// src/agent/runtime.ts
+function resolveSkillRuntime(settings, skill = {}) {
+  var _a, _b, _c;
+  const wanted = ((_a = skill.provider) == null ? void 0 : _a.trim()) || settings.provider;
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, wanted)) {
+    const who = skill.name ? `Skill "${skill.name}"` : "This skill";
+    throw new Error(
+      `${who} asks for provider "${wanted}", which ogstack does not know. Use one of: ${Object.keys(DEFAULT_MODELS).join(", ")}.`
+    );
+  }
+  const provider = wanted;
+  const modelOverride = (_c = (_b = skill.model) == null ? void 0 : _b.trim()) != null ? _c : "";
+  const model = modelOverride || getModel(settings, provider).trim() || DEFAULT_MODELS[provider];
+  const out = skill.maxOutputTokens;
+  const maxOutputTokens = typeof out === "number" && Number.isFinite(out) && out > 0 ? Math.floor(out) : settings.maxOutputTokens;
+  const cap = settings.agentMaxRunTokens;
+  return {
+    provider,
+    model,
+    apiKey: getApiKey(settings, provider),
+    ollamaHost: settings.ollamaHost,
+    maxOutputTokens,
+    maxRunTokens: typeof cap === "number" && Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0,
+    overridden: provider !== settings.provider || modelOverride !== ""
+  };
+}
 
 // src/floating-input.ts
 var FloatingInput = class {
@@ -8198,8 +8459,16 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
     return;
   }
   const outputMode = (_a = skill.output) != null ? _a : settings.outputMode;
-  if (!hasCredentials(settings)) {
-    new import_obsidian12.Notice(`ogstack: add your ${settings.provider} API key in Settings \u2192 ogstack to run skills`);
+  let runtime;
+  try {
+    runtime = resolveSkillRuntime(settings, skill);
+  } catch (err2) {
+    new import_obsidian12.Notice(`ogstack: ${err2.message}`);
+    return;
+  }
+  const runSettings = runtime.provider === settings.provider ? settings : { ...settings, provider: runtime.provider };
+  if (!hasCredentials(settings, runtime.provider)) {
+    new import_obsidian12.Notice(`ogstack: add your ${runtime.provider} API key in Settings \u2192 ogstack to run skills`);
     return;
   }
   const disclosurePlugin = (_b = options.plugin) != null ? _b : {
@@ -8208,7 +8477,14 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
     saveSettings: async () => {
     }
   };
-  if (!await ensureCloudDisclosure(disclosurePlugin)) {
+  const disclosureHost = runtime.provider === settings.provider ? disclosurePlugin : {
+    app: disclosurePlugin.app,
+    saveSettings: () => disclosurePlugin.saveSettings(),
+    settings: new Proxy(disclosurePlugin.settings, {
+      get: (t, k, r) => k === "provider" ? runtime.provider : Reflect.get(t, k, r)
+    })
+  };
+  if (!await ensureCloudDisclosure(disclosureHost)) {
     new import_obsidian12.Notice("ogstack: skill not run \u2014 notes were not sent to the cloud provider");
     return;
   }
@@ -8240,12 +8516,25 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
     };
     setActivity == null ? void 0 : setActivity("streaming");
     bar.setRunning("ogstack: building context\u2026");
+    const liveView = app.workspace.getActiveViewOfType(import_obsidian12.MarkdownView);
+    const liveEditor = liveView == null ? void 0 : liveView.editor;
+    const viewsActiveNote = !(liveView == null ? void 0 : liveView.file) || liveView.file.path === activeFile.path;
+    const contextOptions = { signal };
+    if (liveEditor && viewsActiveNote) {
+      const liveText = typeof liveEditor.getValue === "function" ? liveEditor.getValue() : void 0;
+      if (typeof liveText === "string")
+        contextOptions.liveText = liveText;
+      const selection = typeof liveEditor.getSelection === "function" ? liveEditor.getSelection() : void 0;
+      if (typeof selection === "string" && selection.trim())
+        contextOptions.selection = selection;
+    }
     const ctx = await buildVaultContext(
       app,
       activeFile,
       settings,
       skill.maxDepth,
-      (_d = skill.maxTokens) != null ? _d : settings.maxTokens
+      (_d = skill.maxTokens) != null ? _d : settings.maxTokens,
+      contextOptions
     );
     if (!ctx) {
       bar.destroy();
@@ -8267,19 +8556,19 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
         }
       });
       if (scoutResults && scoutResults.length > 0) {
-        finalCtx = applyScoutResults(ctx, scoutResults);
+        finalCtx = await refillWithScoutResults(ctx, scoutResults, app, 0.5, { signal });
       }
     }
     bar.setRunning(`ogstack: running ${skill.name}\u2026`);
     const systemPrompt = injectVaultContext(skill.systemPrompt, formatVaultContext(finalCtx));
     const adapter = app.vault.adapter;
     const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-    const provider = getProvider(settings, cwd);
+    const provider = getProviderFor(settings, { provider: runtime.provider, model: skill.model }, cwd);
     const tokenStream = provider.stream({
       systemPrompt,
       userMessage: "Execute this skill now.",
       signal,
-      maxOutputTokens: settings.maxOutputTokens,
+      maxOutputTokens: runtime.maxOutputTokens,
       onStop: (info) => {
         stopNote = stopNotice(info);
       }
@@ -8307,7 +8596,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
       bar.setError("ogstack: stopped");
       setActivity == null ? void 0 : setActivity("idle");
     } else {
-      bar.setError(`ogstack: ${describeProviderError2(err2, settings)}`);
+      bar.setError(`ogstack: ${describeProviderError2(err2, runSettings)}`);
       setActivity == null ? void 0 : setActivity("error");
     }
   } finally {
@@ -8343,6 +8632,7 @@ var DEFAULT_SETTINGS = {
   excludeFrontmatterKey: "private",
   allowedWriteFolders: [],
   maxOutputTokens: 8192,
+  agentMaxRunTokens: 0,
   hasSeenWelcome: false,
   gstackSkillsWritten: false,
   cloudDisclosureAccepted: false,
@@ -8367,6 +8657,8 @@ function migrateSettings(raw) {
   merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
   merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
   merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
+  const cap = Number(merged.agentMaxRunTokens);
+  merged.agentMaxRunTokens = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
   const provider = merged.provider;
   if (merged.apiKeys[provider] === void 0 && typeof merged.apiKey === "string" && merged.apiKey) {
     merged.apiKeys[provider] = merged.apiKey;
@@ -8405,23 +8697,19 @@ var API_KEY_LINKS = {
   "codex-cli": "Uses your Codex CLI auth (run `codex login` in terminal first).",
   "gemini-cli": "Uses your Gemini CLI auth (run `gemini auth` in terminal first)."
 };
-var MODEL_PLACEHOLDERS = {
-  claude: "claude-sonnet-4-6",
-  openai: "gpt-4o",
-  gemini: "gemini-2.0-flash",
-  grok: "grok-2-latest",
-  ollama: "llama3.2",
+var CLI_PLACEHOLDERS = {
   "claude-cli": "sonnet",
   "codex-cli": "gpt-5",
   "gemini-cli": "gemini-2.5-pro"
 };
-var SCOUT_MODEL_HINTS = {
-  claude: "claude-haiku-4-5",
-  openai: "gpt-4o-mini",
-  gemini: "gemini-2.0-flash-lite",
-  grok: "grok-2-latest",
-  ollama: "a small local model such as llama3.2"
-};
+function modelPlaceholder(provider) {
+  return DEFAULT_MODELS[provider] || CLI_PLACEHOLDERS[provider] || "";
+}
+function scoutModelHint(provider) {
+  if (provider === "ollama")
+    return "a small local model such as llama3.2";
+  return defaultScoutModel(provider);
+}
 var FAMILY_LABELS = {
   claude: "Claude",
   openai: "OpenAI",
@@ -8549,6 +8837,26 @@ async function pingProvider(makeProvider, describeAs, timeoutMs) {
     void run.catch(() => void 0);
   }
 }
+async function testScoutConnection(settings, cwd, timeoutMs = TEST_TIMEOUT_MS) {
+  const inherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
+  const scoutId = inherit ? settings.provider : settings.scoutProvider;
+  const scoutHost = inherit ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost;
+  const scoutHasKey = inherit ? hasCredentials(settings) : !isCloudProvider(scoutId) || settings.scoutApiKey.trim() !== "" || getApiKey(settings, scoutId).trim() !== "";
+  if (!scoutHasKey) {
+    return { ok: false, level: "err", message: "Note ranking: no API key set for the ranking provider." };
+  }
+  const r = await pingProvider(() => getScoutProvider(settings, cwd), { provider: scoutId, ollamaHost: scoutHost }, timeoutMs);
+  return { ...r, message: `Note ranking: ${r.message}` };
+}
+async function testProviderConnection(settings, provider, cwd, timeoutMs = TEST_TIMEOUT_MS) {
+  if (isCliProvider(provider) && !isDesktop()) {
+    return { ok: false, level: "err", message: "needs Obsidian Desktop; command-line providers cannot run on mobile." };
+  }
+  if (!hasCredentials(settings, provider)) {
+    return { ok: false, level: "err", message: `no API key set for ${PROVIDER_LABELS[provider]} \u2014 paste one in its settings first.` };
+  }
+  return pingProvider(() => getProviderFor(settings, { provider }, cwd), { provider, ollamaHost: settings.ollamaHost }, timeoutMs);
+}
 async function testConnection(settings, cwd, timeoutMs = TEST_TIMEOUT_MS) {
   const results = [];
   if (!hasCredentials(settings)) {
@@ -8561,27 +8869,32 @@ async function testConnection(settings, cwd, timeoutMs = TEST_TIMEOUT_MS) {
     const r = await pingProvider(() => getProvider(settings, cwd), settings, timeoutMs);
     results.push({ ...r, message: `Main provider: ${r.message}` });
   }
-  if (settings.scoutEnabled) {
-    const inherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
-    const scoutId = inherit ? settings.provider : settings.scoutProvider;
-    const scoutHost = inherit ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost;
-    const scoutHasKey = inherit ? hasCredentials(settings) : !isCloudProvider(scoutId) || settings.scoutApiKey.trim() !== "" || getApiKey(settings, scoutId).trim() !== "";
-    if (!scoutHasKey) {
-      results.push({ ok: false, level: "err", message: "Note ranking: no API key set for the ranking provider." });
-    } else {
-      const r = await pingProvider(
-        () => getScoutProvider(settings, cwd),
-        { provider: scoutId, ollamaHost: scoutHost },
-        timeoutMs
-      );
-      results.push({ ...r, message: `Note ranking: ${r.message}` });
-    }
-  }
+  if (settings.scoutEnabled)
+    results.push(await testScoutConnection(settings, cwd, timeoutMs));
   return results;
+}
+var CLI_DESKTOP_NOTE = "Command-line providers (Claude Code, Codex, Gemini CLI) run a program on your computer, so they only work in Obsidian Desktop. On mobile, pick an API provider (Claude, OpenAI, Gemini, Grok) or a reachable Ollama server.";
+function providerChoices(current, withInherit = false) {
+  const desktop = isDesktop();
+  const out = [];
+  if (withInherit)
+    out.push(["inherit", "Inherit from main provider"]);
+  for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+    if (isCliProvider(value) && !desktop) {
+      if (value === current)
+        out.push([value, `${label} \u2014 desktop only, not available on mobile`]);
+      continue;
+    }
+    out.push([value, label]);
+  }
+  return out;
 }
 var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
+    // Installed Ollama models by host (filled by the Refresh buttons) so the
+    // picker survives re-renders. Never fetched automatically.
+    this.ollamaListings = /* @__PURE__ */ new Map();
     this.plugin = plugin;
   }
   // Immediate write: dropdowns and toggles.
@@ -8599,6 +8912,141 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
     var _a, _b;
     void ((_b = (_a = this.plugin).flushSettings) == null ? void 0 : _b.call(_a));
   }
+  // A pick-from-list row under a model text field. Free text stays allowed in the
+  // field above; choosing here fills it in. For Ollama the list is the set of
+  // models actually installed, loaded on demand with Refresh (a failure is shown
+  // in plain words and never blocks typing a name).
+  addModelPicker(opts) {
+    const { provider, host } = opts;
+    const isOllama = provider === "ollama";
+    const listing = isOllama ? this.ollamaListings.get(host) : void 0;
+    const setting = new import_obsidian13.Setting(this.containerEl).setName(opts.name);
+    const fallback = opts.scout ? scoutModelHint(provider) : DEFAULT_MODELS[provider];
+    const options = [
+      ["", fallback ? `Default (${fallback})` : "Default (the command-line tool picks its own)"]
+    ];
+    const names = isOllama && listing && !listing.error ? listing.models : modelSuggestions(provider);
+    for (const m of names)
+      options.push([m, m]);
+    const current = opts.current();
+    if (current && !names.includes(current))
+      options.push([current, `${current} (custom)`]);
+    let desc = "Suggested models. You can also type any model name in the field above.";
+    if (isOllama) {
+      if (!listing)
+        desc = "Press Refresh to list the models installed on your Ollama server. You can also type any model name in the field above.";
+      else if (listing.error)
+        desc = `Could not load the model list: ${listing.error}. Start Ollama and press Refresh, or type a model name above.`;
+      else if (listing.models.length === 0)
+        desc = `No models are installed on ${host} yet. Run \u201Collama pull llama3.2\u201D in a terminal, then press Refresh.`;
+      else
+        desc = `${listing.models.length} model${listing.models.length === 1 ? "" : "s"} installed on ${host}. You can also type any model name above.`;
+    }
+    setting.setDesc(desc);
+    setting.addDropdown((dd) => {
+      for (const [value, label] of options)
+        dd.addOption(value, label);
+      dd.setValue(current);
+      dd.onChange((value) => opts.choose(value));
+    });
+    if (isOllama) {
+      setting.addButton((btn) => {
+        btn.setButtonText("Refresh").onClick(async () => {
+          btn.setDisabled(true);
+          try {
+            const found = await listOllamaModels(host);
+            this.ollamaListings.set(host, { models: found.map((m) => m.name) });
+          } catch (err2) {
+            this.ollamaListings.set(host, {
+              models: [],
+              error: describeProviderError2(err2, { provider: "ollama", ollamaHost: host })
+            });
+          } finally {
+            btn.setDisabled(false);
+          }
+          this.display();
+        });
+      });
+    }
+  }
+  async activeNoteText() {
+    var _a;
+    try {
+      const file = this.app.workspace.getActiveFile();
+      if (!file)
+        return "";
+      return (_a = await this.app.vault.cachedRead(file)) != null ? _a : "";
+    } catch (e) {
+      return "";
+    }
+  }
+  vaultCwd() {
+    const adapter = this.app.vault.adapter;
+    return typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+  }
+  // Provider health: one row per provider that is in use or set up, a note on the
+  // ranking model, and a size estimate against the context window.
+  renderHealth(containerEl, settings) {
+    new import_obsidian13.Setting(containerEl).setName("Provider health").setHeading();
+    const scout = settings.scoutEnabled ? resolveScoutTarget(settings) : null;
+    const shown = [];
+    for (const id of Object.keys(PROVIDER_LABELS)) {
+      const inUse = id === settings.provider || (scout == null ? void 0 : scout.provider) === id;
+      const ready = isCloudProvider(id) && getApiKey(settings, id).trim() !== "";
+      if (inUse || ready)
+        shown.push(id);
+    }
+    for (const id of shown) {
+      const row = new import_obsidian13.Setting(containerEl).setName(PROVIDER_LABELS[id]);
+      const model = getModel(settings, id).trim() || DEFAULT_MODELS[id];
+      const who = id === settings.provider ? "Main provider" : "Also set up";
+      const base = `${who}. Model: ${model || "the command-line tool's own default"}.`;
+      if (isCliProvider(id) && !isDesktop()) {
+        row.setDesc(`${base} Not available on mobile.`);
+        continue;
+      }
+      const state = hasCredentials(settings, id) ? "Ready to test." : "No API key set yet.";
+      row.setDesc(`${base} ${state}`);
+      row.addButton((btn) => {
+        btn.setButtonText("Test").onClick(async () => {
+          btn.setDisabled(true);
+          row.setDesc(`${base} Testing\u2026`);
+          try {
+            const r = await testProviderConnection(settings, id, this.vaultCwd());
+            row.setDesc(`${base} ${r.level === "ok" ? "\u2713" : r.level === "warn" ? "\u26A0" : "\u2715"} ${r.message}`);
+            row.settingEl.classList.toggle("mod-warning", r.level !== "ok");
+          } finally {
+            btn.setDisabled(false);
+          }
+        });
+      });
+    }
+    const scoutRow = new import_obsidian13.Setting(containerEl).setName("Note ranking model").setDesc(describeScoutChoice(settings));
+    if (settings.scoutEnabled) {
+      scoutRow.addButton((btn) => {
+        btn.setButtonText("Test").onClick(async () => {
+          btn.setDisabled(true);
+          const base = describeScoutChoice(settings);
+          scoutRow.setDesc(`${base} Testing\u2026`);
+          try {
+            const r = await testScoutConnection(settings, this.vaultCwd());
+            scoutRow.setDesc(`${base} ${r.level === "ok" ? "\u2713" : r.level === "warn" ? "\u26A0" : "\u2715"} ${r.message}`);
+            scoutRow.settingEl.classList.toggle("mod-warning", r.level !== "ok");
+          } finally {
+            btn.setDisabled(false);
+          }
+        });
+      });
+    }
+    const sizeRow = new import_obsidian13.Setting(containerEl).setName("Request size").setDesc(estimatePrompt(settings).text);
+    void this.activeNoteText().then((text) => {
+      if (!text)
+        return;
+      const est = estimatePrompt(settings, text);
+      sizeRow.setDesc(est.text);
+      sizeRow.settingEl.classList.toggle("mod-warning", est.level !== "ok");
+    });
+  }
   display() {
     var _a, _b;
     const { containerEl } = this;
@@ -8607,7 +9055,7 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
     const provider = settings.provider;
     new import_obsidian13.Setting(containerEl).setName("Provider").setHeading();
     new import_obsidian13.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills. Each provider keeps its own key and model.").addDropdown((dd) => {
-      for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+      for (const [value, label] of providerChoices(provider)) {
         dd.addOption(value, label);
       }
       dd.setValue(provider);
@@ -8633,29 +9081,45 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
       text: secure ? "Your API keys are kept in Obsidian's secret storage, not in data.json." : "\u26A0 Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key \u2014 exclude this file if you share the vault."
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
-    const modelHelp = `Leave blank for the provider default (${MODEL_PLACEHOLDERS[provider]}).`;
+    if (!isDesktop()) {
+      containerEl.createEl("p", { cls: "setting-item-description gstack-cli-mobile-note", text: CLI_DESKTOP_NOTE });
+    }
+    const modelHelp = `Leave blank for the provider default (${modelPlaceholder(provider)}). Pick from the list below or type any model name.`;
     const modelSetting = new import_obsidian13.Setting(containerEl).setName("Model").setDesc(modelHelp);
+    let modelText;
+    const applyModel = (value) => {
+      const trimmed = value.trim();
+      if (!isSafeModelName(trimmed)) {
+        modelSetting.setDesc("Model name rejected \u2014 allowed characters: letters, digits, ._:-/");
+        modelSetting.settingEl.classList.add("mod-warning");
+        return;
+      }
+      const warning = modelMismatchWarning(provider, trimmed);
+      modelSetting.setDesc(warning != null ? warning : modelHelp);
+      modelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
+      settings.models[provider] = trimmed;
+      this.saveSoon();
+    };
     modelSetting.addText((text) => {
-      text.setPlaceholder(`Default (${MODEL_PLACEHOLDERS[provider]})`).setValue(getModel(settings, provider));
-      text.onChange((value) => {
-        const trimmed = value.trim();
-        if (!isSafeModelName(trimmed)) {
-          modelSetting.setDesc("Model name rejected \u2014 allowed characters: letters, digits, ._:-/");
-          modelSetting.settingEl.classList.add("mod-warning");
-          return;
-        }
-        const warning = modelMismatchWarning(provider, trimmed);
-        modelSetting.setDesc(warning != null ? warning : modelHelp);
-        modelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
-        settings.models[provider] = trimmed;
-        this.saveSoon();
-      });
+      modelText = text;
+      text.setPlaceholder(`Default (${modelPlaceholder(provider)})`).setValue(getModel(settings, provider));
+      text.onChange(applyModel);
     });
     const initialWarning = modelMismatchWarning(provider, getModel(settings, provider));
     if (initialWarning) {
       modelSetting.setDesc(initialWarning);
       modelSetting.settingEl.classList.add("mod-warning");
     }
+    this.addModelPicker({
+      name: "Model list",
+      provider,
+      host: settings.ollamaHost,
+      current: () => getModel(settings, provider).trim(),
+      choose: (value) => {
+        modelText == null ? void 0 : modelText.setValue(value);
+        applyModel(value);
+      }
+    });
     const ollamaHelp = "URL of your Ollama server. Streams tokens as the model generates.";
     const ollamaHostSetting = new import_obsidian13.Setting(containerEl).setName("Ollama host").setDesc(ollamaHelp);
     ollamaHostSetting.addText((text) => {
@@ -8710,7 +9174,8 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
         this.saveSoon();
       });
     });
-    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider));
+    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider) || !isDesktop());
+    this.renderHealth(containerEl, settings);
     new import_obsidian13.Setting(containerEl).setName("Context").setHeading();
     const maxTokensSetting = new import_obsidian13.Setting(containerEl).setName("Token budget").setDesc(
       "How much linked-note text (in tokens) is added to each request. When the budget is used up, the lowest-ranked notes are left out. Your active note is always included in full, so a request can be larger than this."
@@ -8724,7 +9189,7 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
         this.saveSoon();
       });
     });
-    const outTokensSetting = new import_obsidian13.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply. If a reply hits this limit you get a notice that it was cut off.");
+    const outTokensSetting = new import_obsidian13.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply (in tokens). If a reply hits this limit you get a notice that it was cut off. A skill can set its own limit with max_output_tokens in its SKILL.md.");
     outTokensSetting.addSlider((slider) => {
       const valueEl = outTokensSetting.settingEl.createEl("span", { text: String(settings.maxOutputTokens) });
       valueEl.style.marginLeft = "8px";
@@ -8754,27 +9219,43 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
       });
     });
     const effectiveScout = settings.scoutProvider === "inherit" || !settings.scoutProvider ? provider : settings.scoutProvider;
-    const scoutHint = SCOUT_MODEL_HINTS[effectiveScout];
+    const scoutHint = scoutModelHint(effectiveScout);
     const scoutModelHelp = `Leave blank to use a small, cheap default for the ranking provider${scoutHint ? ` (for example ${scoutHint})` : ""}. Must be a model that provider offers.`;
     const scoutModelSetting = new import_obsidian13.Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);
+    let scoutText;
+    const applyScoutModel = (value) => {
+      const trimmed = value.trim();
+      if (!isSafeModelName(trimmed)) {
+        scoutModelSetting.setDesc("Model name rejected \u2014 allowed characters: letters, digits, ._:-/");
+        scoutModelSetting.settingEl.classList.add("mod-warning");
+        return;
+      }
+      const warning = modelMismatchWarning(effectiveScout, trimmed);
+      scoutModelSetting.setDesc(warning != null ? warning : scoutModelHelp);
+      scoutModelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
+      settings.scoutModel = trimmed;
+      this.saveSoon();
+    };
     scoutModelSetting.addText((text) => {
-      text.setPlaceholder("Default for the ranking provider").setValue(settings.scoutModel).onChange((value) => {
-        const trimmed = value.trim();
-        if (!isSafeModelName(trimmed)) {
-          scoutModelSetting.setDesc("Model name rejected \u2014 allowed characters: letters, digits, ._:-/");
-          scoutModelSetting.settingEl.classList.add("mod-warning");
-          return;
-        }
-        const warning = modelMismatchWarning(effectiveScout, trimmed);
-        scoutModelSetting.setDesc(warning != null ? warning : scoutModelHelp);
-        scoutModelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
-        settings.scoutModel = trimmed;
-        this.saveSoon();
-      });
+      scoutText = text;
+      text.setPlaceholder("Default for the ranking provider").setValue(settings.scoutModel).onChange(applyScoutModel);
+    });
+    this.addModelPicker({
+      name: "Ranking model list",
+      provider: effectiveScout,
+      host: settings.scoutProvider === "inherit" || !settings.scoutProvider ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost,
+      current: () => {
+        var _a2;
+        return ((_a2 = settings.scoutModel) != null ? _a2 : "").trim();
+      },
+      scout: true,
+      choose: (value) => {
+        scoutText == null ? void 0 : scoutText.setValue(value);
+        applyScoutModel(value);
+      }
     });
     new import_obsidian13.Setting(containerEl).setName("Ranking provider").setDesc("Which provider runs the ranking. \u201CInherit\u201D reuses your main provider and its key; pick another (for example a cheap Gemini key) if your main provider is a CLI.").addDropdown((dd) => {
-      dd.addOption("inherit", "Inherit from main provider");
-      for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+      for (const [value, label] of providerChoices(settings.scoutProvider, true)) {
         dd.addOption(value, label);
       }
       dd.setValue(settings.scoutProvider);
@@ -8807,7 +9288,7 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
         this.saveSoon();
       });
     });
-    scoutCliSetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCliProvider(sp));
+    scoutCliSetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCliProvider(sp) || !isDesktop());
     const scoutOllamaHelp = "Ollama URL for ranking, if ranking uses Ollama.";
     const scoutOllamaSetting = new import_obsidian13.Setting(containerEl).setName("Ranking Ollama host").setDesc(scoutOllamaHelp);
     scoutOllamaSetting.addText((text) => {
@@ -8881,6 +9362,24 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
         this.saveNow();
       });
     });
+    const tokenLimitHelp = "Stops an agent run once it has used about this many tokens (your notes and the replies, counted over every step). Leave at 0 for no limit.";
+    const tokenLimitSetting = new import_obsidian13.Setting(containerEl).setName("Agent token limit").setDesc(tokenLimitHelp);
+    tokenLimitSetting.addText((text) => {
+      text.setPlaceholder("0 (no limit)").setValue(settings.agentMaxRunTokens > 0 ? String(settings.agentMaxRunTokens) : "");
+      text.onChange((value) => {
+        const v = value.trim();
+        const n = v === "" ? 0 : Number(v);
+        if (!Number.isInteger(n) || n < 0) {
+          tokenLimitSetting.setDesc("Enter a whole number of tokens, or 0 for no limit (not saved).");
+          tokenLimitSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        tokenLimitSetting.setDesc(tokenLimitHelp);
+        tokenLimitSetting.settingEl.classList.remove("mod-warning");
+        settings.agentMaxRunTokens = n;
+        this.saveSoon();
+      });
+    });
     new import_obsidian13.Setting(containerEl).setName("Folders agents may write to").setDesc("Agent writes are limited to these folders (comma-separated). Leave blank and agents cannot write anywhere; use / to allow the whole vault.").addText((text) => {
       text.setPlaceholder("Agent output, Drafts").setValue(formatFolderList(settings.allowedWriteFolders));
       text.onChange((value) => {
@@ -8892,9 +9391,259 @@ var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
 };
 
 // src/sidebar-view.ts
+var import_obsidian15 = require("obsidian");
+
+// src/sidebar/onboarding.ts
+function computeOnboarding(input) {
+  const { settings, connection, hasChats } = input;
+  const credentials = hasCredentials(settings);
+  const connected = connection.state === "ok" || hasChats;
+  const steps = [
+    {
+      id: "credentials",
+      title: "Add an API key or pick a local provider",
+      hint: "Paste a key for Claude, OpenAI, Gemini or Grok, or choose Ollama or a CLI provider, in the plugin settings.",
+      done: credentials,
+      actionLabel: "Open settings"
+    },
+    {
+      id: "connection",
+      title: "Test the connection",
+      hint: "Sends a short ping to check your key, model and network.",
+      done: connected,
+      actionLabel: connection.state === "testing" ? "Testing\u2026" : "Test connection",
+      detail: connection.state === "ok" || connection.state === "failed" ? connection.message : void 0
+    },
+    {
+      id: "chat",
+      title: "Start your first chat",
+      hint: "Open a note, then start a chat about it.",
+      done: hasChats,
+      actionLabel: "New chat"
+    }
+  ];
+  return { steps, complete: steps.every((s) => s.done) };
+}
+function onboardingSignature(input) {
+  const { steps } = computeOnboarding(input);
+  return steps.map((s) => {
+    var _a;
+    return `${s.id}:${s.done ? 1 : 0}:${(_a = s.detail) != null ? _a : ""}`;
+  }).join("|");
+}
+function renderOnboarding(container, input, actions) {
+  const { steps, complete } = computeOnboarding(input);
+  if (complete)
+    return;
+  const box = container.createDiv({ cls: "gstack-onboarding" });
+  box.setAttribute("role", "region");
+  box.setAttribute("aria-label", "Getting started");
+  box.createEl("div", { text: "Get started with ogstack", cls: "gstack-onboarding-title" });
+  const doneCount = steps.filter((s) => s.done).length;
+  box.createEl("div", { text: `${doneCount} of ${steps.length} done`, cls: "gstack-onboarding-progress" });
+  const list = box.createEl("ol", { cls: "gstack-onboarding-steps" });
+  list.setAttribute("role", "list");
+  steps.forEach((step, i) => {
+    const li = list.createEl("li", { cls: "gstack-onboarding-step" + (step.done ? " is-done" : "") });
+    li.setAttribute("role", "listitem");
+    li.setAttribute("data-step", step.id);
+    li.createEl("span", { text: step.done ? "\u2713" : String(i + 1), cls: "gstack-onboarding-mark" }).setAttribute(
+      "aria-label",
+      step.done ? "Done" : "Not done yet"
+    );
+    const body = li.createDiv({ cls: "gstack-onboarding-body" });
+    body.createEl("div", { text: step.title, cls: "gstack-onboarding-step-title" });
+    body.createEl("div", { text: step.hint, cls: "gstack-onboarding-hint" });
+    if (step.detail) {
+      const detail = body.createEl("div", { text: step.detail, cls: "gstack-onboarding-detail" });
+      detail.setAttribute("role", "status");
+    }
+    if (!step.done) {
+      const btn = body.createEl("button", { text: step.actionLabel, cls: "gstack-onboarding-btn" });
+      btn.setAttribute("aria-label", `${step.actionLabel}: ${step.title}`);
+      if (step.id === "connection" && input.connection.state === "testing")
+        btn.disabled = true;
+      btn.addEventListener("click", () => {
+        if (step.id === "credentials")
+          actions.openSettings();
+        else if (step.id === "connection")
+          actions.testConnection();
+        else
+          actions.startChat();
+      });
+    }
+  });
+}
+
+// src/sidebar/session-list.ts
 var import_obsidian14 = require("obsidian");
+var PINNED_GROUP_KEY = "__pinned__";
+function groupLabel(session) {
+  var _a;
+  if (session.notePath === SCRATCH_NOTE_PATH)
+    return "No note";
+  const base = session.noteTitle || ((_a = session.notePath.split("/").pop()) == null ? void 0 : _a.replace(/\.md$/, "")) || "Untitled";
+  return session.orphaned ? `${base} (note deleted)` : base;
+}
+function groupSessions(sessions) {
+  const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+  const groups = [];
+  const pinned = sorted.filter((s) => s.pinned);
+  if (pinned.length)
+    groups.push({ key: PINNED_GROUP_KEY, label: "Pinned", sessions: pinned });
+  const byNote = /* @__PURE__ */ new Map();
+  for (const s of sorted) {
+    if (s.pinned)
+      continue;
+    let g = byNote.get(s.notePath);
+    if (!g) {
+      g = { key: `note:${s.notePath}`, label: groupLabel(s), sessions: [] };
+      byNote.set(s.notePath, g);
+      groups.push(g);
+    }
+    g.sessions.push(s);
+  }
+  return groups;
+}
+function renderSessionList(container, sessions, host, relativeTime2) {
+  for (const group of groupSessions(sessions)) {
+    const collapsed = host.isCollapsed(group.key);
+    const section = container.createDiv({ cls: "gstack-session-group" });
+    section.setAttribute("role", "group");
+    section.setAttribute("aria-label", group.label);
+    const head = section.createEl("button", { cls: "gstack-session-group-head" });
+    head.setAttribute("aria-expanded", String(!collapsed));
+    head.createEl("span", { text: collapsed ? "\u25B8" : "\u25BE", cls: "gstack-session-group-chevron" });
+    head.createEl("span", { text: group.label, cls: "gstack-session-group-label" });
+    head.createEl("span", { text: String(group.sessions.length), cls: "gstack-session-group-count" });
+    head.addEventListener("click", () => host.toggleCollapsed(group.key));
+    if (collapsed)
+      continue;
+    const list = section.createDiv({ cls: "gstack-session-list" });
+    list.setAttribute("role", "list");
+    list.setAttribute("aria-label", group.label);
+    for (const s of group.sessions)
+      renderRow(list, s, host, relativeTime2);
+  }
+}
+function renderRow(list, session, host, relativeTime2) {
+  const { store } = host;
+  const title = store.getDisplayTitle(session);
+  const live = host.isLive(session.id);
+  const item = list.createDiv({ cls: "gstack-session-item" + (session.pinned ? " is-pinned" : "") });
+  item.setAttribute("data-session-id", session.id);
+  item.setAttribute("role", "listitem");
+  item.setAttribute("tabindex", "0");
+  item.setAttribute("aria-label", `Open chat: ${title}${live ? " (replying)" : ""}`);
+  const info = item.createDiv({ cls: "gstack-session-info" });
+  const titleRow = info.createDiv({ cls: "gstack-session-title-row" });
+  const titleEl = titleRow.createEl("div", { text: title, cls: "gstack-session-title" });
+  if (live)
+    titleRow.createEl("span", { text: "replying\u2026", cls: "gstack-session-live" });
+  const last = session.messages[session.messages.length - 1];
+  const preview = live ? "Writing a reply\u2026" : last && last.status === "error" ? `\u2715 ${last.errorText || "The reply failed"}` : store.previewOf(session, 72) || "No messages yet";
+  info.createEl("div", { text: preview, cls: "gstack-session-preview" });
+  const meta = item.createDiv({ cls: "gstack-session-meta" });
+  const timeEl = meta.createEl("span", { text: relativeTime2(session.updatedAt), cls: "gstack-session-time" });
+  timeEl.title = new Date(session.updatedAt).toLocaleString();
+  const actions = meta.createDiv({ cls: "gstack-session-actions" });
+  const pin = actions.createEl("button", { cls: "gstack-session-pin" + (session.pinned ? " is-active" : "") });
+  (0, import_obsidian14.setIcon)(pin, "pin");
+  pin.title = session.pinned ? "Unpin chat" : "Pin chat";
+  pin.setAttribute("aria-label", `${session.pinned ? "Unpin" : "Pin"} chat: ${title}`);
+  pin.setAttribute("aria-pressed", String(!!session.pinned));
+  pin.addEventListener("click", (e) => {
+    e.stopPropagation();
+    host.togglePin(session.id);
+  });
+  const renameBtn = actions.createEl("button", { cls: "gstack-session-rename" });
+  (0, import_obsidian14.setIcon)(renameBtn, "pencil");
+  renameBtn.title = "Rename chat (F2)";
+  renameBtn.setAttribute("aria-label", `Rename chat: ${title}`);
+  const del = actions.createEl("button", { cls: "gstack-session-del" });
+  (0, import_obsidian14.setIcon)(del, "trash-2");
+  del.title = "Delete chat (Delete)";
+  del.setAttribute("aria-label", `Delete chat: ${title}`);
+  del.addEventListener("click", (e) => {
+    e.stopPropagation();
+    host.trash(session.id);
+  });
+  const startRename = () => {
+    if (item.querySelector(".gstack-session-rename-input"))
+      return;
+    host.editing(true);
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "gstack-session-rename-input";
+    input.value = title;
+    input.setAttribute("aria-label", "Chat title");
+    titleEl.replaceWith(input);
+    input.focus();
+    input.select();
+    let finished = false;
+    const finish2 = (commit) => {
+      if (finished)
+        return;
+      finished = true;
+      host.editing(false);
+      const next = input.value.trim();
+      if (commit && next !== title)
+        void host.rename(session.id, next);
+      else {
+        input.replaceWith(titleEl);
+        item.focus();
+      }
+    };
+    input.addEventListener("click", (e) => e.stopPropagation());
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish2(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        finish2(false);
+      }
+    });
+    input.addEventListener("blur", () => finish2(true));
+  };
+  renameBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    startRename();
+  });
+  titleEl.addEventListener("dblclick", (e) => {
+    e.stopPropagation();
+    startRename();
+  });
+  item.addEventListener("click", () => host.open(session.id));
+  item.addEventListener("keydown", (e) => {
+    var _a, _b, _c;
+    if (e.target !== item)
+      return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      host.open(session.id);
+    } else if (e.key === "Delete") {
+      e.preventDefault();
+      host.trash(session.id);
+    } else if (e.key === "F2") {
+      e.preventDefault();
+      startRename();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const rows = Array.from((_b = (_a = item.closest(".gstack-chat")) == null ? void 0 : _a.querySelectorAll(".gstack-session-item")) != null ? _b : []);
+      const i = rows.indexOf(item) + (e.key === "ArrowDown" ? 1 : -1);
+      (_c = rows[i]) == null ? void 0 : _c.focus();
+    }
+  });
+}
+
+// src/sidebar-view.ts
 var SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
-var OgstackSidebarView = class extends import_obsidian14.ItemView {
+var NARROW_WIDTH_PX = 420;
+var SEARCH_DEBOUNCE_MS = 150;
+var TOAST_MS = 1e4;
+var OgstackSidebarView = class extends import_obsidian15.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -8904,7 +9653,22 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
     // Tick once per minute to refresh "5m ago"-style timestamps. Without this,
     // a long-open sidebar shows stale relative times.
     this.relativeTimeInterval = null;
+    // Settings are changed in another window; notice when the checklist changes.
+    this.onboardingInterval = null;
     this.embeddedBar = null;
+    this.hostObserver = null;
+    // Sessions-screen state (kept across re-renders of the list).
+    this.query = "";
+    this.searchTimer = null;
+    this.collapsed = /* @__PURE__ */ new Set();
+    this.editingTitle = false;
+    this.pendingRefresh = false;
+    this.orphanConfirm = false;
+    this.connection = { state: "idle" };
+    this.onboardingSig = "";
+    this.toasts = [];
+    this.toastSeq = 0;
+    this.shell = null;
   }
   getViewType() {
     return SIDEBAR_VIEW_TYPE;
@@ -8918,11 +9682,11 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
   async onOpen() {
     this.storeUnsubscribe = this.plugin.chatStore.onChange(() => {
       if (this.screen.name === "sessions")
-        this.render();
+        this.refreshSessions();
     });
     this.registryUnsubscribe = turnRegistryFor(this.plugin.chatStore).onChange(() => {
       if (this.screen.name === "sessions")
-        void this.render();
+        this.refreshSessions();
     });
     this.relativeTimeInterval = setInterval(() => {
       if (this.screen.name !== "sessions")
@@ -8940,11 +9704,19 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
           timeEl.textContent = relativeTime(s.updatedAt);
       });
     }, 6e4);
+    this.onboardingInterval = setInterval(() => {
+      if (this.screen.name !== "sessions")
+        return;
+      if (onboardingSignature(this.onboardingInput()) !== this.onboardingSig)
+        this.refreshSessions();
+    }, 3e3);
     await this.render();
   }
   async render() {
     const root = this.containerEl.children[1];
     this.teardownEmbeddedBar();
+    this.shell = null;
+    this.editingTitle = false;
     root.empty();
     root.className = "gstack-chat";
     if (this.screen.name === "sessions") {
@@ -8954,8 +9726,12 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
     }
   }
   // Leaving the chat screen only detaches the window: a reply that is still
-  // being written keeps running and is saved to its chat (A17).
+  // being written keeps running and is saved to its chat (A17). An embedded
+  // BarChat never stops the turn registry on destroy.
   teardownEmbeddedBar() {
+    var _a;
+    (_a = this.hostObserver) == null ? void 0 : _a.disconnect();
+    this.hostObserver = null;
     if (this.embeddedBar) {
       this.embeddedBar.destroy();
       this.embeddedBar = null;
@@ -8965,20 +9741,123 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
   renderSessionsScreen(root) {
     const header = root.createDiv({ cls: "gstack-chat-header" });
     header.createEl("span", { text: "ogstack", cls: "gstack-chat-title" });
+    const exportBtn = header.createEl("button", { cls: "gstack-chat-icon-btn gstack-export-btn" });
+    (0, import_obsidian15.setIcon)(exportBtn, "download");
+    exportBtn.title = "Export all chats to a note";
+    exportBtn.setAttribute("aria-label", "Export all chats");
+    exportBtn.addEventListener("click", () => void this.exportAllChats());
     const newBtn = header.createEl("button", { cls: "gstack-chat-icon-btn", text: "+" });
     newBtn.title = "New chat for active note";
     newBtn.setAttribute("aria-label", "Start new chat for active note");
     newBtn.addEventListener("click", () => this.startNewChat());
-    const sessions = this.plugin.chatStore.getSessions();
+    const store = this.plugin.chatStore;
+    const hadSessions = store.getSessions().length > 0;
     const body = root.createDiv({ cls: "gstack-chat-body" });
-    if (sessions.length === 0) {
-      this.renderSessionsEmpty(body);
+    if (hadSessions) {
+      const searchWrap = body.createDiv({ cls: "gstack-session-search" });
+      const search = searchWrap.createEl("input", { cls: "gstack-session-search-input" });
+      search.type = "search";
+      search.placeholder = "Search chats";
+      search.setAttribute("aria-label", "Search chats");
+      search.value = this.query;
+      search.addEventListener("input", () => {
+        if (this.searchTimer)
+          clearTimeout(this.searchTimer);
+        this.searchTimer = setTimeout(() => {
+          this.searchTimer = null;
+          this.query = search.value;
+          this.refreshSessions();
+        }, SEARCH_DEBOUNCE_MS);
+      });
+      search.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && search.value) {
+          e.preventDefault();
+          search.value = "";
+          this.query = "";
+          this.refreshSessions();
+        }
+      });
+    }
+    const dyn = body.createDiv({ cls: "gstack-session-dynamic" });
+    const toastEl = root.createDiv({ cls: "gstack-toasts" });
+    toastEl.setAttribute("role", "status");
+    toastEl.setAttribute("aria-live", "polite");
+    this.shell = { dyn, toastEl, hadSessions };
+    this.fillDynamic(dyn);
+    this.renderToasts();
+  }
+  // Rebuilds the list area only, keeping the search box (and its focus) alive.
+  refreshSessions() {
+    if (this.screen.name !== "sessions")
+      return;
+    if (this.editingTitle) {
+      this.pendingRefresh = true;
       return;
     }
-    const list = body.createDiv({ cls: "gstack-session-list" });
-    for (const session of sessions) {
-      this.renderSessionItem(list, session);
+    const shell = this.shell;
+    if (!shell) {
+      void this.render();
+      return;
     }
+    if (this.plugin.chatStore.getSessions().length > 0 !== shell.hadSessions) {
+      void this.render();
+      return;
+    }
+    const focus = this.captureFocus(shell.dyn);
+    shell.dyn.empty();
+    this.fillDynamic(shell.dyn);
+    this.restoreFocus(shell.dyn, focus);
+  }
+  captureFocus(scope) {
+    var _a;
+    const active = document.activeElement;
+    if (!active || !scope.contains(active))
+      return null;
+    const row = active.closest(".gstack-session-item");
+    const id = row == null ? void 0 : row.getAttribute("data-session-id");
+    if (!row || !id)
+      return null;
+    const cls = active === row ? "" : (_a = Array.from(active.classList).find((c) => c.startsWith("gstack-session-"))) != null ? _a : "";
+    return { id, cls };
+  }
+  restoreFocus(scope, f) {
+    if (!f)
+      return;
+    const row = Array.from(scope.querySelectorAll(".gstack-session-item")).find(
+      (el) => el.getAttribute("data-session-id") === f.id
+    );
+    if (!row)
+      return;
+    (f.cls && row.querySelector(`.${f.cls}`) || row).focus();
+  }
+  onboardingInput() {
+    return {
+      settings: this.plugin.settings,
+      connection: this.connection,
+      hasChats: this.plugin.chatStore.getSessions().length > 0
+    };
+  }
+  fillDynamic(dyn) {
+    const store = this.plugin.chatStore;
+    const all = store.getSessions();
+    this.onboardingSig = onboardingSignature(this.onboardingInput());
+    renderOnboarding(dyn, this.onboardingInput(), {
+      openSettings: () => this.openSettings(),
+      testConnection: () => void this.runConnectionTest(),
+      startChat: () => void this.startNewChat()
+    });
+    this.renderOrphanBanner(dyn);
+    if (all.length === 0) {
+      this.renderSessionsEmpty(dyn);
+      return;
+    }
+    const query = this.query.trim();
+    const shown = query ? store.searchSessions(query) : all;
+    if (shown.length === 0) {
+      dyn.createEl("p", { text: `No chats match "${query}".`, cls: "gstack-session-nomatch" });
+      return;
+    }
+    renderSessionList(dyn, shown, this.listHost(), relativeTime);
   }
   renderSessionsEmpty(container) {
     const empty = container.createDiv({ cls: "gstack-chat-empty" });
@@ -8997,44 +9876,180 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
       row.createEl("span", { text: desc, cls: "gstack-chat-tip-desc" });
     }
   }
-  renderSessionItem(container, session) {
-    const item = container.createDiv({ cls: "gstack-session-item" });
-    item.setAttribute("data-session-id", session.id);
-    item.setAttribute("role", "button");
-    item.setAttribute("tabindex", "0");
-    item.setAttribute("aria-label", `Open chat: ${session.noteTitle || "Untitled"}`);
-    const info = item.createDiv({ cls: "gstack-session-info" });
-    info.createEl("div", { text: session.noteTitle || "Untitled", cls: "gstack-session-title" });
-    const last = session.messages[session.messages.length - 1];
-    const running = turnRegistryFor(this.plugin.chatStore).isBusy(session.id);
-    const preview = running ? "Writing a reply\u2026" : last ? last.status === "error" ? `\u2715 ${last.errorText || "The reply failed"}` : last.content.slice(0, 72) + (last.content.length > 72 ? "\u2026" : "") : "No messages yet";
-    info.createEl("div", { text: preview, cls: "gstack-session-preview" });
-    const meta = item.createDiv({ cls: "gstack-session-meta" });
-    meta.createEl("span", { text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
-    const del = meta.createEl("button", { cls: "gstack-session-del" });
-    (0, import_obsidian14.setIcon)(del, "trash-2");
-    del.title = "Delete chat";
-    del.setAttribute("aria-label", `Delete chat: ${session.noteTitle || "Untitled"}`);
-    del.addEventListener("click", async (e) => {
-      var _a;
-      e.stopPropagation();
-      if (!confirm(`Delete chat "${session.noteTitle || "Untitled"}"? This cannot be undone.`))
-        return;
-      (_a = turnRegistryFor(this.plugin.chatStore).get(session.id)) == null ? void 0 : _a.stop("user");
-      await this.plugin.chatStore.deleteSession(session.id);
-      this.render();
+  // Chats whose note was deleted are never removed automatically (A18): the
+  // user is offered a clean-up and has to confirm it.
+  renderOrphanBanner(container) {
+    const orphans = this.plugin.chatStore.getOrphanedSessions();
+    if (orphans.length === 0) {
+      this.orphanConfirm = false;
+      return;
+    }
+    const n = orphans.length;
+    const noun = n === 1 ? "chat belongs" : "chats belong";
+    const banner = container.createDiv({ cls: "gstack-orphan-banner" });
+    banner.setAttribute("role", "region");
+    banner.setAttribute("aria-label", "Chats for deleted notes");
+    banner.createEl("div", { text: `${n} ${noun} to notes that no longer exist.`, cls: "gstack-orphan-text" });
+    const actions = banner.createDiv({ cls: "gstack-orphan-actions" });
+    if (!this.orphanConfirm) {
+      const btn = actions.createEl("button", { text: "Clean up chats for deleted notes", cls: "gstack-orphan-btn" });
+      btn.addEventListener("click", () => {
+        this.orphanConfirm = true;
+        this.refreshSessions();
+      });
+      return;
+    }
+    banner.createEl("div", {
+      text: `Permanently delete ${n} ${n === 1 ? "chat" : "chats"}? This cannot be undone.`,
+      cls: "gstack-orphan-confirm"
     });
-    const open = () => {
-      this.screen = { name: "chat", sessionId: session.id };
-      this.render();
-    };
-    item.addEventListener("click", open);
-    item.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        open();
+    const yes = actions.createEl("button", { text: `Delete ${n} ${n === 1 ? "chat" : "chats"}`, cls: "gstack-orphan-btn mod-warning" });
+    yes.addEventListener("click", () => void this.cleanUpOrphans());
+    const no = actions.createEl("button", { text: "Keep them", cls: "gstack-orphan-btn" });
+    no.addEventListener("click", () => {
+      this.orphanConfirm = false;
+      this.refreshSessions();
+    });
+  }
+  async cleanUpOrphans() {
+    this.orphanConfirm = false;
+    const removed = await this.plugin.chatStore.deleteOrphans();
+    new import_obsidian15.Notice(removed === 1 ? "Deleted 1 chat." : `Deleted ${removed} chats.`);
+    this.refreshSessions();
+  }
+  listHost() {
+    const store = this.plugin.chatStore;
+    return {
+      store,
+      isLive: (id) => turnRegistryFor(store).isBusy(id),
+      isCollapsed: (key) => this.collapsed.has(key),
+      toggleCollapsed: (key) => {
+        if (this.collapsed.has(key))
+          this.collapsed.delete(key);
+        else
+          this.collapsed.add(key);
+        this.refreshSessions();
+      },
+      open: (id) => this.openSession(id),
+      trash: (id) => void this.trashChat(id),
+      togglePin: (id) => void store.togglePin(id),
+      rename: (id, title) => store.setTitle(id, title),
+      editing: (active) => {
+        this.editingTitle = active;
+        if (!active && this.pendingRefresh) {
+          this.pendingRefresh = false;
+          this.refreshSessions();
+        }
       }
-    });
+    };
+  }
+  // Delete with an undo toast instead of a blocking confirm (A45/A87).
+  async trashChat(id) {
+    var _a;
+    const store = this.plugin.chatStore;
+    const session = store.getSession(id);
+    if (!session)
+      return;
+    const title = store.getDisplayTitle(session);
+    (_a = turnRegistryFor(store).get(id)) == null ? void 0 : _a.stop("user");
+    const token = await store.trashSession(id);
+    if (!token)
+      return;
+    const toastId = ++this.toastSeq;
+    const timer = setTimeout(() => this.dismissToast(toastId), TOAST_MS);
+    this.toasts.push({ id: toastId, message: `Deleted "${title}"`, token, timer });
+    this.renderToasts();
+  }
+  dismissToast(id) {
+    const t = this.toasts.find((x) => x.id === id);
+    if (t)
+      clearTimeout(t.timer);
+    this.toasts = this.toasts.filter((x) => x.id !== id);
+    this.renderToasts();
+  }
+  renderToasts() {
+    var _a;
+    const el = (_a = this.shell) == null ? void 0 : _a.toastEl;
+    if (!el)
+      return;
+    el.empty();
+    for (const t of this.toasts) {
+      const row = el.createDiv({ cls: "gstack-toast" });
+      row.createEl("span", { text: t.message, cls: "gstack-toast-text" });
+      const undo = row.createEl("button", { text: "Undo", cls: "gstack-toast-btn" });
+      undo.setAttribute("aria-label", `Undo: ${t.message}`);
+      undo.addEventListener("click", () => void this.undoDelete(t.id));
+      const close = row.createEl("button", { text: "\u2715", cls: "gstack-toast-close" });
+      close.setAttribute("aria-label", "Dismiss");
+      close.addEventListener("click", () => this.dismissToast(t.id));
+    }
+  }
+  async undoDelete(toastId) {
+    const t = this.toasts.find((x) => x.id === toastId);
+    if (!t)
+      return;
+    this.dismissToast(toastId);
+    const restored = await this.plugin.chatStore.restoreSession(t.token);
+    if (!restored)
+      new import_obsidian15.Notice("Too late to undo: that chat is gone.");
+  }
+  // Writes every chat to one note in _agent/ (clipboard if the vault write fails).
+  async exportAllChats() {
+    const store = this.plugin.chatStore;
+    if (store.getSessions().length === 0) {
+      new import_obsidian15.Notice("No chats to export.");
+      return null;
+    }
+    const text = store.exportAll();
+    const vault = this.plugin.app.vault;
+    try {
+      const folder = "_agent";
+      if (!await vault.adapter.exists(folder))
+        await vault.adapter.mkdir(folder);
+      const stamp = localDate(/* @__PURE__ */ new Date());
+      let path = `${folder}/chats-export-${stamp}.md`;
+      for (let n = 2; await vault.adapter.exists(path); n++)
+        path = `${folder}/chats-export-${stamp}-${n}.md`;
+      await vault.create(path, text);
+      new import_obsidian15.Notice(`Exported chats to ${path}`);
+      return path;
+    } catch (err2) {
+      console.warn("ogstack: could not export chats to the vault", err2);
+      try {
+        await navigator.clipboard.writeText(text);
+        new import_obsidian15.Notice("Could not write the export note. Copied all chats to the clipboard instead.");
+      } catch (e) {
+        new import_obsidian15.Notice("Could not export chats.");
+      }
+      return null;
+    }
+  }
+  // ── First-run checklist ──────────────────────────────────────
+  openSettings() {
+    var _a, _b;
+    const id = (_b = (_a = this.plugin.manifest) == null ? void 0 : _a.id) != null ? _b : "ogstack";
+    if (!openPluginSettings(this.plugin.app, id)) {
+      new import_obsidian15.Notice("Open Settings, then Community plugins, then ogstack.");
+    }
+  }
+  async runConnectionTest() {
+    if (this.connection.state === "testing")
+      return;
+    this.connection = { state: "testing" };
+    this.refreshSessions();
+    let next;
+    try {
+      const adapter = this.plugin.app.vault.adapter;
+      const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+      const results = await testConnection(this.plugin.settings, cwd);
+      const failed = results.some((r) => r.level === "err" || r.level === "warn");
+      const message = results.map((r) => `${r.level === "ok" ? "\u2713" : r.level === "warn" ? "\u26A0" : "\u2715"} ${r.message}`).join("  ");
+      next = failed ? { state: "failed", message } : { state: "ok", message };
+    } catch (err2) {
+      next = { state: "failed", message: `\u2715 ${err2 instanceof Error ? err2.message : String(err2)}` };
+    }
+    this.connection = next;
+    this.refreshSessions();
   }
   // ── Chat screen (BarChat host) ───────────────────────────────
   renderChatScreen(root, screen) {
@@ -9043,7 +10058,8 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
       this.renderSessionsScreen(root);
       return;
     }
-    const hostEl = root.createDiv({ cls: "gstack-sidebar-bar-host" });
+    const hostEl = root.createDiv({ cls: "gstack-sidebar-bar-host gstack-embedded" });
+    this.observeWidth(hostEl);
     this.embeddedBar = new BarChat({
       app: this.plugin.app,
       settings: this.plugin.settings,
@@ -9065,6 +10081,23 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
     else
       void this.embeddedBar.startDraft(screen.notePath, screen.noteTitle);
   }
+  // A narrow sidebar gets `gstack-narrow` so CSS can collapse toolbar labels (A42).
+  observeWidth(hostEl) {
+    var _a, _b;
+    const apply = (width) => {
+      if (width > 0)
+        hostEl.classList.toggle("gstack-narrow", width < NARROW_WIDTH_PX);
+    };
+    apply((_b = (_a = hostEl.getBoundingClientRect) == null ? void 0 : _a.call(hostEl).width) != null ? _b : 0);
+    if (typeof ResizeObserver === "undefined")
+      return;
+    this.hostObserver = new ResizeObserver((entries) => {
+      var _a2, _b2, _c;
+      const w = (_c = (_b2 = (_a2 = entries[0]) == null ? void 0 : _a2.contentRect) == null ? void 0 : _b2.width) != null ? _c : hostEl.getBoundingClientRect().width;
+      apply(w);
+    });
+    this.hostObserver.observe(hostEl);
+  }
   // ── Public API ───────────────────────────────────────────────
   // "+": an unsaved chat for the active note (or a new scratch chat). The
   // session is created on the first message, with the same no-note constant
@@ -9080,6 +10113,16 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
     const session = this.plugin.chatStore.getSessionsForNote(path)[0];
     this.screen = session ? { name: "chat", sessionId: session.id } : { name: "draft", notePath: path, noteTitle: notePath ? noteTitle2 : "Scratch" };
     await this.render();
+  }
+  // Open one specific chat in this view (list click, "promote to sidebar" from
+  // the floating bar, deep links). Selects it and focuses the input (A44).
+  // An unknown id falls back to the list.
+  openSession(sessionId) {
+    this.screen = this.plugin.chatStore.getSession(sessionId) ? { name: "chat", sessionId } : { name: "sessions" };
+    void this.render().then(() => {
+      var _a;
+      return (_a = this.embeddedBar) == null ? void 0 : _a.focusInput();
+    });
   }
   getScreen() {
     return this.screen;
@@ -9098,8 +10141,24 @@ var OgstackSidebarView = class extends import_obsidian14.ItemView {
       clearInterval(this.relativeTimeInterval);
       this.relativeTimeInterval = null;
     }
+    if (this.onboardingInterval) {
+      clearInterval(this.onboardingInterval);
+      this.onboardingInterval = null;
+    }
+    if (this.searchTimer) {
+      clearTimeout(this.searchTimer);
+      this.searchTimer = null;
+    }
+    for (const t of this.toasts)
+      clearTimeout(t.timer);
+    this.toasts = [];
+    this.shell = null;
   }
 };
+function localDate(d) {
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
 function relativeTime(ts) {
   const diff = Date.now() - ts;
   const m = Math.floor(diff / 6e4);
@@ -9117,7 +10176,7 @@ function relativeTime(ts) {
 }
 
 // src/skill-loader.ts
-var import_obsidian15 = require("obsidian");
+var import_obsidian16 = require("obsidian");
 
 // src/builtin-skills.ts
 var BUILTIN_SKILL_FILES = [
@@ -9476,7 +10535,7 @@ function createSkillLoader(app, pluginDir, registrar, host) {
     for (const m of fresh)
       notified.add(m);
     if (fresh.length > 0)
-      new import_obsidian15.Notice(`ogstack: ${fresh.join("\n")}`);
+      new import_obsidian16.Notice(`ogstack: ${fresh.join("\n")}`);
   }
   function enqueue() {
     const run = queue.then(() => reconcile());
@@ -9563,7 +10622,7 @@ async function discoverSkillFiles(app, folder, depth) {
 }
 
 // src/import-skill-modal.ts
-var import_obsidian16 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 var AGENT_FOLDER2 = "_agent";
 var SKIP_BASENAMES = /* @__PURE__ */ new Set([
   "readme",
@@ -9617,7 +10676,7 @@ function encodePath(path) {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 var WRITE_TOOLS = /* @__PURE__ */ new Set(["write_note", "append_note"]);
-var ImportSkillModal = class extends import_obsidian16.Modal {
+var ImportSkillModal = class extends import_obsidian17.Modal {
   constructor(app, onImported) {
     super(app);
     this.scanCancelled = false;
@@ -10001,7 +11060,7 @@ var ImportSkillModal = class extends import_obsidian16.Modal {
     const rawUrl = githubUrlToRaw(url);
     if (!rawUrl)
       throw new Error("Not a recognized GitHub URL");
-    const res = await (0, import_obsidian16.requestUrl)({ url: rawUrl });
+    const res = await (0, import_obsidian17.requestUrl)({ url: rawUrl });
     if (res.status !== 200)
       throw new Error(`HTTP ${res.status}`);
     const content = res.text;
@@ -10024,7 +11083,7 @@ var ImportSkillModal = class extends import_obsidian16.Modal {
     this.lastScanNote = "";
     let repoRes;
     try {
-      repoRes = await (0, import_obsidian16.requestUrl)({ url: `https://api.github.com/repos/${encRepo}` });
+      repoRes = await (0, import_obsidian17.requestUrl)({ url: `https://api.github.com/repos/${encRepo}` });
     } catch (e) {
       throw new Error(`Network error reaching GitHub \u2014 check your connection. (${e.message})`);
     }
@@ -10043,7 +11102,7 @@ var ImportSkillModal = class extends import_obsidian16.Modal {
     }
     const defaultBranch = (_b = repoRes.json.default_branch) != null ? _b : "main";
     const encBranch = encodeURIComponent(defaultBranch);
-    const treeRes = await (0, import_obsidian16.requestUrl)({
+    const treeRes = await (0, import_obsidian17.requestUrl)({
       url: `https://api.github.com/repos/${encRepo}/git/trees/${encBranch}?recursive=1`
     });
     if (treeRes.status !== 200) {
@@ -10065,7 +11124,7 @@ var ImportSkillModal = class extends import_obsidian16.Modal {
       setStatus(`Scanning ${i + 1}/${candidates.length} \xB7 ${discovered.length} skill${discovered.length === 1 ? "" : "s"} found: ${filePath}`);
       try {
         const rawUrl = `https://raw.githubusercontent.com/${encRepo}/${encBranch}/${encodePath(filePath)}`;
-        const res = await (0, import_obsidian16.requestUrl)({ url: rawUrl });
+        const res = await (0, import_obsidian17.requestUrl)({ url: rawUrl });
         if (res.status !== 200)
           continue;
         const skill = parseSKILL(res.text, filePath);
@@ -10095,7 +11154,7 @@ var ImportSkillModal = class extends import_obsidian16.Modal {
 };
 
 // src/manage-skills-modal.ts
-var import_obsidian17 = require("obsidian");
+var import_obsidian18 = require("obsidian");
 var AGENT_FOLDER3 = CUSTOM_SKILLS_FOLDER;
 function dirname(path) {
   const i = path.lastIndexOf("/");
@@ -10104,7 +11163,7 @@ function dirname(path) {
 function basename2(path) {
   return path.slice(path.lastIndexOf("/") + 1);
 }
-var ManageSkillsModal = class extends import_obsidian17.Modal {
+var ManageSkillsModal = class extends import_obsidian18.Modal {
   constructor(app, onChanged, host) {
     super(app);
     this.confirmingPath = null;
@@ -10260,7 +11319,7 @@ var ManageSkillsModal = class extends import_obsidian17.Modal {
     try {
       await ((_b = (_a = this.host).saveSettings) == null ? void 0 : _b.call(_a));
     } catch (err2) {
-      new import_obsidian17.Notice(`ogstack: could not save the skill setting \u2014 ${err2.message}`);
+      new import_obsidian18.Notice(`ogstack: could not save the skill setting \u2014 ${err2.message}`);
     }
     this.onChanged();
   }
@@ -10336,10 +11395,10 @@ var ManageSkillsModal = class extends import_obsidian17.Modal {
       } else {
         await adapter.remove(skill.filePath);
       }
-      new import_obsidian17.Notice(`ogstack: deleted ${skill.name}`);
+      new import_obsidian18.Notice(`ogstack: deleted ${skill.name}`);
       this.onChanged();
     } catch (err2) {
-      new import_obsidian17.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
+      new import_obsidian18.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
     }
   }
   onClose() {
@@ -10349,7 +11408,7 @@ var ManageSkillsModal = class extends import_obsidian17.Modal {
 };
 
 // src/skill-lint.ts
-var import_obsidian18 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 var PROBLEM_MESSAGES = {
   "no-frontmatter": {
     code: "no-frontmatter",
@@ -10470,7 +11529,7 @@ function formatLintReport(issues) {
   const head = `ogstack skill lint: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}, ${issues.length - errors - warnings} note${issues.length - errors - warnings === 1 ? "" : "s"}`;
   return [head, ...issues.map((i) => `${i.severity.toUpperCase()} ${i.path}: ${i.message}`)].join("\n");
 }
-var SkillLintModal = class extends import_obsidian18.Modal {
+var SkillLintModal = class extends import_obsidian19.Modal {
   constructor(app, issues) {
     super(app);
     this.issues = issues;
@@ -10509,7 +11568,7 @@ async function runSkillLint(target) {
   try {
     new SkillLintModal(app, issues).open();
   } catch (e) {
-    new import_obsidian18.Notice(formatLintReport(issues), 15e3);
+    new import_obsidian19.Notice(formatLintReport(issues), 15e3);
   }
   return issues;
 }
@@ -10559,7 +11618,7 @@ function parseSkillName(content) {
   return name;
 }
 async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian19.requestUrl)({
+  const res = await (0, import_obsidian20.requestUrl)({
     url: `https://api.github.com/repos/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/git/trees/${sha}?recursive=1`,
     headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
   });
@@ -10569,7 +11628,7 @@ async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
   return planGstackInstall(body.tree);
 }
 async function fetchGstackFile(path, sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian19.requestUrl)({
+  const res = await (0, import_obsidian20.requestUrl)({
     url: `https://raw.githubusercontent.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/${sha}/${path}`
   });
   return res.text;
@@ -10619,7 +11678,7 @@ async function writeGstackSkills(app, entries, fetchText = fetchGstackFile) {
 var SECRET_PREFIX = "ogstack-key-";
 var SAVE_DEBOUNCE_MS = 500;
 var STATUS_FLASH_MS = { done: 2500, error: 4e3 };
-var GStackPlugin = class extends import_obsidian19.Plugin {
+var GStackPlugin = class extends import_obsidian20.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -10779,11 +11838,11 @@ var GStackPlugin = class extends import_obsidian19.Plugin {
     try {
       plan = await fetchGstackPlan();
     } catch (e) {
-      new import_obsidian19.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
+      new import_obsidian20.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
       return;
     }
     if (plan.entries.length === 0) {
-      new import_obsidian19.Notice("ogstack: no installable gstack skills were found.");
+      new import_obsidian20.Notice("ogstack: no installable gstack skills were found.");
       return;
     }
     const preview = {
@@ -10799,12 +11858,12 @@ var GStackPlugin = class extends import_obsidian19.Plugin {
   }
   async runGstackInstall(plan) {
     var _a;
-    new import_obsidian19.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
+    new import_obsidian20.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
     const { written, skipped } = await writeGstackSkills(this.app, plan.entries);
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
     await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
-    new import_obsidian19.Notice(
+    new import_obsidian20.Notice(
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` + (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
     );
   }

@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 75/125 done
+> Updated: 26-11-11 · 79/125 done
 
 # Tasks: ogstack plugin
 
@@ -30,7 +30,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A18, P1)** Renaming or deleting a note strands its chats. Fix: update `notePath`/`noteTitle` on vault rename, and offer cleanup on delete.
 - [x] **(A19, P1)** Chat store never reloads; synced/edited chats get overwritten. Fix: watch `_agent/chats`, compare mtime before writing, and queue writes per session.
 - [x] **(A20, P1)** Default Scout config fails silently on every skill run. Fix: pick a scout model per provider (or keep Scout off unless configured), cancel on timeout, show a one-time notice on failure.
-- [ ] **(A21, P1)** Scout can't rescue dropped notes and hides content it scores low. Fix: score candidates before the budget fill, then fill by final score. Hide content only when the budget requires it.
+- [x] **(A21, P1)** Scout can't rescue dropped notes and hides content it scores low. Fix: score candidates before the budget fill, then fill by final score. Hide content only when the budget requires it.
 - [x] **(A22, P1)** `$` patterns in notes corrupt the skill prompt. Fix: use a function replacer `() => vaultStr`.
 - [x] **(A23, P1)** Images/PDFs are read as text into context. Fix: restrict to `.md` (optionally canvas/txt).
 - [ ] **(A24, P1)** Many `[[mention]]` forms silently fail; no size cap or feedback. Fix: resolve with `metadataCache.getFirstLinkpathDest`, strip `#…`, enforce a budget, and show unresolved mentions in the UI.
@@ -80,7 +80,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A65, P2)** No prompt caching; agent loop cost grows quadratically. Fix: cache the system prompt and tools, cap cumulative tool output, show usage.
 - [x] **(A66, P2)** Agent tool allow-list not enforced; inputs unvalidated. Fix: reject names outside the resolved list and require string `content`.
 - [x] **(A67, P2)** Retry policy is narrow.
-- [ ] **(A68, P2)** Hard-coded, likely stale model defaults.
+- [x] **(A68, P2)** Hard-coded, likely stale model defaults.
 - [x] **(A69, P2)** Gemini key in URL query string. Fix: use the `x-goog-api-key` header and `encodeURIComponent`.
 - [x] **(A70, P2)** API keys stored in plaintext; saved per keystroke. Fix: use secret storage when available, and debounce saves.
 - [x] **(A71, P2)** Stream-parser edge cases, copy-pasted five times. Fix: one shared reader with signal, idle timeout and error events.
@@ -116,7 +116,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Exclude-folders / `private: true` frontmatter honoured by context, mentions and agent tools, plus a one-time disclosure for cloud providers.
 - [ ] Approval UX for agent writes: diff preview, per-folder allow list, automatic snapshot/undo, full tool-call inspector.
 - [x] "Lint my skills" command: YAML issues, missing `{{VAULT_CONTEXT}}`, unknown tools, name collisions.
-- [ ] Provider health panel: list available models per provider (`/api/tags` for Ollama), show which model Scout will use, estimate tokens vs context window.
+- [x] Provider health panel: list available models per provider (`/api/tags` for Ollama), show which model Scout will use, estimate tokens vs context window.
 - [x] First-run checklist (add key → test → open chat) in the sidebar empty state, instead of a one-shot modal.
 - [x] Rebuild note context per turn (or on note modify), cached by note mtime.
 - [ ] Truncate long notes with markers instead of dropping them whole; show remaining budget.
@@ -133,7 +133,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] One shared streaming core (SSE/NDJSON reader with AbortSignal, idle timeout, error events, usage, final flush, one retry policy) so the five providers become thin request builders.
 - [ ] Native tool-calling adapters for OpenAI, Gemini, Grok and Ollama, so agent skills aren't Claude-only.
 - [ ] Per-skill `provider` / `model` / `max_output_tokens` frontmatter (already promised in CHANGELOG), plus a real output-token setting.
-- [ ] Prompt caching for the system prompt and tool definitions; per-run spend cap.
+- [x] Prompt caching for the system prompt and tool definitions; per-run spend cap.
 - [x] Use Obsidian's search/metadata index for `search_vault`.
 - [ ] Pinned-commit, opt-in skill installs with a manifest and hash list; replace the silent first-run download.
 - [x] CLI providers: streaming JSON output modes, read-only permission presets, timeout/kill, Windows `.cmd` support, optional API fallback.
