@@ -3,7 +3,7 @@
 > Scope: Skill parsing, the folder loader and hot-reload, the manage/import/lint dialogs, and the Claude tool-use agent loop.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-12
 
 ## Overview
 The skill system loads, parses and runs AI skills. It registers built-in and custom skills as commands, keeps them in sync with the `_agent/` folder, and drives multi-turn agentic loops on Claude's tool-use API. Vault tools and the write gate are documented in docs/modules/agent-tools.md.
@@ -16,6 +16,7 @@ The skill system loads, parses and runs AI skills. It registers built-in and cus
 - skill-lint.ts: `lintSkills`, `SkillLintModal`, `runSkillLint`.
 - floating-input.ts: the progress panel used by skill-runner (progress mode only).
 - agent-loop.ts: `runClaudeAgent`, the multi-round Claude tool loop.
+- skills/: the pinned-install and update helpers (see Pinned install, manifest and updates): `gstack.ts` (plan, download, verify, write), `manifest.ts`, `github.ts`, `hash.ts`, `diff.ts`, `update.ts`.
 
 AGENT SEE: docs/modules/agent-tools.md for the tool list, `allowAgentWrites`, write-folder gating and caps.
 
@@ -54,12 +55,22 @@ AGENT NOTE: main.ts must pass the plugin as the 4th loader argument and 3rd mana
 - One `render()` function draws everything; there is no manual onOpen/onClose re-entry.
 - Lists every skill file the loader sees (nested bundles included), grouped by source folder, with agent, version, disabled, duplicate and "not loaded" tags and the `source:` line when known.
 - Enable/Disable appears when a settings host is supplied.
+- "Check for updates" appears on skills that a manifest lists (see below); it never runs on its own.
 - Delete uses an in-modal confirm step. It removes only the skill's own folder, never a shared parent: a flat skill or a `SKILL.md` directly in `_agent/` is removed as a file, and a folder that also contains another skill loses only its `SKILL.md`.
 
 ## Import dialog
 - Single file URL: fetches, then shows a preview (name, description, agent flag, declared tools, a warning for an empty tool set, a note when write tools are listed) and an overwrite warning. Nothing is written until the user confirms.
 - Repo URL: scans at most `SCAN_CAP` (100) markdown files, `SKILL.md` first, with a live "Scanning i/n, k found" line and a Cancel scan button. Closing the dialog also stops the scan. Request paths are percent-encoded. Selection is by repo path, the label always shows the current count, and installed skills are flagged and need an in-modal overwrite confirm.
 - Local files: same overwrite confirm. Write failures are listed per file and `onImported` fires only when something was written.
+
+## Pinned install, manifest and updates
+- Install ("Install gstack skills (optional)", `src/skills/gstack.ts`) downloads SKILL.md files at the commit pinned in `GSTACK_PINNED_SHA`, never a branch. Each file is checked against the blob hash the trees API reports for that commit (`checkBlob`, `gitBlobSha` in `hash.ts`, same rule as scripts/lib/gstack.mjs). A file that differs is refused: nothing is written and it is listed in a Notice. A file the API gave no hash for is installed and recorded with `blobSha: null`.
+- The confirmation dialog states the pinned commit, how many files can be verified and that a manifest is saved. The dialog (welcome-modal.ts) renders only `source`, `folder`, `names` and the skipped count, so this text rides in `source`; the same lines are also passed as `summary` for a dialog that lists them separately.
+- The manifest is written beside the skills at `_agent/gstack/.ogstack-manifest.json`: `{version, repo, commit, installedAt, files[]}` where each file has `name`, repo `path`, `installedPath`, `sha256` (crypto.subtle), `blobSha`, `size`, `commit`, `installedAt`. A second install merges into it. `parseManifest` validates everything (full commit SHA, safe paths under `_agent/`, 64-hex SHA-256) and drops bad entries, because the file lives in the vault.
+- Update check (`skills/update.ts`): for a skill the manifest lists, fetch the same repo path at the commit this plugin release pins (other sources have no pinned version, so nothing is offered), verify it against git's hash, require it to be a valid skill with the same name and under 64 KB, then show a unified line diff (`skills/diff.ts`). Nothing is written until the user presses Apply. If the file on disk no longer matches the manifest's SHA-256 the panel warns that the user's edits will be replaced and the button says so. Apply refuses if the file changed after the diff was shown, writes only that one file, and updates its manifest entry. Manifest lookups walk up from the skill's folder to `_agent/`.
+- Existing files are never overwritten by the install; the import dialog keeps its own overwrite confirmations.
+
+AGENT NOTE: only skills with a manifest entry get update checks. Skills imported through the import dialog have none.
 
 ## Skill lint
 `lintSkills(appOrPlugin)` checks every file under `_agent/` without loading anything and returns issues (error, warning, info): no frontmatter, invalid YAML, missing name or description, unsafe name, missing `{{VAULT_CONTEXT}}` (info: context is appended instead), unknown tools (warning), empty tool set (error), duplicate names, built-in conflicts, unreadable files. `SkillLintModal` shows them; `runSkillLint` lints and opens the modal.
@@ -77,6 +88,8 @@ See docs/modules/agent-tools.md. It is the source of truth for the tool list, ca
 - When loader behaviour, reload events or frontmatter keys change in skill-loader.ts or yaml-mini.ts.
 - When the manage, import or lint dialogs change.
 - When agent generator steps or round ceilings change in agent-loop.ts.
+
+- When the install, manifest or update flow in src/skills/ changes.
 
 AGENT UPDATE: update docs/modules/skill-system.md when the loader, frontmatter, dialogs or agent loop change.
 

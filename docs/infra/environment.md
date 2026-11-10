@@ -16,15 +16,19 @@ AGENT NOTE: If VAULT_PATH is not configured or is invalid, esbuild will output f
 
 ## Runtime Settings Storage
 All user-facing settings are stored in Obsidian's standard data.json configuration file. This file resides inside the plugin directory at the path: .obsidian/plugins/ogstack/data.json. GStackPlugin (src/main.ts) is the only writer: every write goes through one serialized queue (see docs/state/app-state.md).
-- Credentials: API keys are kept per provider in apiKeys. When the running Obsidian has secret storage (app.secretStorage, feature-detected), keys are written there instead and data.json holds empty strings for them. Otherwise keys are saved in plaintext in data.json.
+- Credentials: API keys are kept per provider in apiKeys and are saved in plaintext in data.json by default. If the running Obsidian has secret storage (app.secretStorage, feature-detected) the user can switch on "Keep API keys out of data.json" (setting keysInSecretStorage); keys then live in secret storage and data.json holds empty strings for them.
 - Sync Behaviors: Obsidian Sync excludes plugin configurations from synchronization by default. However, third-party sync protocols (such as Git, iCloud, or Dropbox) will mirror this file across devices. Users sharing their vaults publicly must explicitly exclude data.json to prevent credential leaks (only matters when secret storage is not in use).
 
 ### Secret storage boundary
-- Detection: app.secretStorage with getSecret and setSecret functions. Absent on older Obsidian versions; the plugin then keeps the plaintext behaviour above. There is no separate "keep keys out of data.json" switch: without secret storage there is nowhere else to put them that survives a restart.
+- Detection: app.secretStorage with getSecret and setSecret functions. Absent on older Obsidian versions; the plugin then keeps keys in data.json, the settings screen shows no toggle and says so plainly. The secret storage API shape is assumed from feature detection and has not been verified against a real Obsidian build (tests use a fake).
+- Switch: keysInSecretStorage (default false), Settings -> ogstack -> Provider -> "Keep API keys out of data.json". Only shown when secret storage is available. A status line always says where keys are: "stored in secret storage" or "stored in data.json (synced with your vault ...)", and counts keys that could not be moved.
+- Migration, on: keys in memory are written to storage first (an in-memory key wins over an older stored copy), then data.json is rewritten with blanks. Off: data.json is rewritten with the keys first, then the stored copies are set to empty strings (the API has no delete we rely on). If storage refuses a key it stays in data.json and the status line says so.
+- Older builds moved keys into storage without a switch. A data.json with no keysInSecretStorage value, in a runtime whose storage already holds ogstack keys, is treated as switched on so those keys are not orphaned.
+- If the switch is on but this device has no secret storage (vault moved to an older Obsidian), nothing is blanked in data.json and the keys stored elsewhere are not loaded; the settings screen explains this.
 - Slots: one secret per provider (ogstack-key-<providerId>, e.g. ogstack-key-claude) plus ogstack-key-scout for the ranking API key.
 - Load: secrets are read into the in-memory settings (apiKeys, scoutApiKey), so credentials.ts (getApiKey, hasCredentials) keeps working unchanged. A key found in data.json with no stored secret is moved into storage and the file is rewritten without it.
 - Save: changed keys are written to storage; keys that were stored successfully are blanked in the data.json copy. If setSecret throws for a key, that key stays in data.json rather than being lost.
-- Limits: secret storage is local to the device and not synced by this plugin; a user who disables or loses it must re-enter keys.
+- Limits: secret storage is local to the device and not synced by this plugin; a user who disables or loses it must re-enter keys on other devices.
 - Legacy fields: the old single apiKey and model fields are never written any more (data.json carries empty strings). They are read once on load by migrateSettings to seed the saved provider.
 - Saves from the settings screen are debounced (about 500 ms) while typing or dragging sliders, and flushed when the tab closes or the plugin unloads.
 
@@ -46,8 +50,10 @@ New keys in GStackSettings (src/settings.ts), all defaulted in DEFAULT_SETTINGS.
 - outputMode: no longer shown in settings. Replies go to the chat window; only skills with auto_insert: true write into a note, and they use their own output: field. The stored value is still the fallback for those skills.
 - hasSeenWelcome is set when the welcome modal closes (button, Esc or X), and gstackSkillsWritten after an optional skill install. Both live in the settings object, so later saves never drop them.
 - disabledSkills (default empty): Skill names the user switched off.
+- keysInSecretStorage (default false): see Secret storage boundary. migrateSettings accepts only a real `true`.
+- autoInsertReplies (default false): "Auto-insert replies" toggle under Settings -> ogstack -> Where replies go. When on, a finished chat reply is inserted into the bound note automatically; when off, nothing is written until the user presses Insert, Append or Copy. The setting only stores the choice; the chat surfaces implement the behaviour.
 
-AGENT NOTE: without secret storage, apiKeys values are plaintext in data.json; the same sync warning applies.
+AGENT NOTE: unless keysInSecretStorage is on (and available), apiKeys values are plaintext in data.json; the same sync warning applies.
 AGENT NOTE: Never call saveData directly for settings. Use plugin.saveSettings() (immediate) or plugin.scheduleSaveSettings() (debounced).
 
 ## Mobile
@@ -57,6 +63,7 @@ CLI providers (claude-cli, codex-cli, gemini-cli) need a child process, so they 
 - Nothing is downloaded on startup. The install runs only from the command "Install gstack skills (optional)", the welcome-modal button, or the settings button.
 - Source is pinned to an exact commit (GSTACK_PINNED_SHA in src/main.ts, resolved from garrytan/gstack main on 2026-11-11). The owner should review upstream and bump it deliberately.
 - Limits: at most 80 skills, 64 KB per file, 2 MB total; folder and frontmatter names must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$; the five built-in names are skipped; existing files are never overwritten. A confirmation dialog lists the names and the commit first.
+- Integrity: each download is compared with the git blob hash the GitHub trees API reports for the pinned commit (when it provides one) and refused on mismatch. A manifest `_agent/gstack/.ogstack-manifest.json` records repo, commit, and per file the path, SHA-256, blob hash and install time. The skill manager uses it for reviewed updates (see docs/modules/skill-system.md). No new environment variables.
 
 ## Update Triggers
 - When a new environment variable is added to the esbuild pipeline.

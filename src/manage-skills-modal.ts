@@ -7,6 +7,8 @@ import {
   resolveDuplicates,
   SkillSettingsHost,
 } from "./skill-loader";
+import { applySkillUpdate, checkSkillUpdate, defaultUpdateDeps, UpdateAvailable, UpdateCheck, UpdateDeps } from "./skills/update";
+import { findManifestFor, ManifestRef, SkillManifest } from "./skills/manifest";
 
 const AGENT_FOLDER = CUSTOM_SKILLS_FOLDER;
 
@@ -40,20 +42,36 @@ function basename(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+// What the update panel of one row is showing. Nothing is written until the user presses
+// the apply button on a "result" view whose check found an update.
+type UpdateView =
+  | { kind: "checking" }
+  | { kind: "result"; result: UpdateCheck }
+  | { kind: "applying" }
+  | { kind: "done"; message: string };
+
 export class ManageSkillsModal extends Modal {
   private onChanged: () => void;
   private host: SkillSettingsHost | undefined;
+  private updateDeps: UpdateDeps;
   private confirmingPath: string | null = null;
   private renderToken = 0;
+  private closed = false;
+  // Skills that were installed with a manifest (source repo + path + hash), by file path.
+  private manifestRefs = new Map<string, ManifestRef>();
+  private updateViews = new Map<string, UpdateView>();
 
-  constructor(app: App, onChanged: () => void, host?: SkillSettingsHost) {
+  constructor(app: App, onChanged: () => void, host?: SkillSettingsHost, updateDeps: Partial<UpdateDeps> = {}) {
     super(app);
     this.onChanged = onChanged;
     this.host = host;
+    this.updateDeps = { ...defaultUpdateDeps, ...updateDeps };
   }
 
   async onOpen(): Promise<void> {
+    this.closed = false;
     this.confirmingPath = null;
+    this.updateViews.clear();
     await this.render();
   }
 
@@ -62,7 +80,9 @@ export class ManageSkillsModal extends Modal {
   private async render(): Promise<void> {
     const token = ++this.renderToken;
     const skills = await this.scan();
+    const refs = await this.loadManifestRefs(skills);
     if (token !== this.renderToken) return; // a newer render superseded this one
+    this.manifestRefs = refs;
 
     const { contentEl } = this;
     contentEl.empty();
@@ -133,6 +153,13 @@ export class ManageSkillsModal extends Modal {
       });
     }
 
+    const ref = this.manifestRefs.get(skill.filePath);
+    const view = this.updateViews.get(skill.filePath);
+    if (ref && view && this.confirmingPath !== skill.filePath) {
+      this.renderUpdatePanel(row, info, skill, ref, view);
+      return;
+    }
+
     if (this.confirmingPath === skill.filePath) {
       // In-modal confirm step (replaces the native confirm() dialog).
       const target = skill.folderPath ?? skill.filePath;
@@ -172,6 +199,12 @@ export class ManageSkillsModal extends Modal {
       });
     }
 
+    if (ref) {
+      const checkBtn = actions.createEl("button", { text: "Check for updates", cls: "gstack-manage-skills-btn" });
+      checkBtn.setAttribute("aria-label", `Check for updates to ${skill.name}`);
+      checkBtn.addEventListener("click", async () => { await this.runCheck(skill, ref); });
+    }
+
     const openBtn = actions.createEl("button", { text: "Open", cls: "gstack-manage-skills-btn" });
     openBtn.setAttribute("aria-label", `Open ${skill.name} SKILL.md`);
     openBtn.addEventListener("click", () => {
@@ -186,6 +219,127 @@ export class ManageSkillsModal extends Modal {
       this.confirmingPath = skill.filePath;
       await this.render();
     });
+  }
+
+  // Which skills have a manifest entry. Manifests are read once per folder per render.
+  private async loadManifestRefs(skills: InstalledSkill[]): Promise<Map<string, ManifestRef>> {
+    const out = new Map<string, ManifestRef>();
+    const cache = new Map<string, SkillManifest | null>();
+    for (const s of skills) {
+      try {
+        const ref = await findManifestFor(this.app.vault.adapter, s.filePath, cache);
+        if (ref) out.set(s.filePath, ref);
+      } catch {
+        // a bad manifest just means no update button
+      }
+    }
+    return out;
+  }
+
+  private async runCheck(skill: InstalledSkill, ref: ManifestRef): Promise<void> {
+    this.updateViews.set(skill.filePath, { kind: "checking" });
+    await this.render();
+    const result = await checkSkillUpdate(this.app, ref, this.updateDeps);
+    if (this.closed) return;
+    this.updateViews.set(skill.filePath, { kind: "result", result });
+    await this.render();
+  }
+
+  private async runApply(skill: InstalledSkill, ref: ManifestRef, update: UpdateAvailable): Promise<void> {
+    this.updateViews.set(skill.filePath, { kind: "applying" });
+    await this.render();
+    try {
+      await applySkillUpdate(this.app, ref, update, this.updateDeps);
+      if (this.closed) return;
+      this.updateViews.set(skill.filePath, {
+        kind: "done",
+        message: `Updated to commit ${update.commit.slice(0, 7)}.`,
+      });
+      this.onChanged();
+    } catch (err) {
+      if (this.closed) return;
+      this.updateViews.set(skill.filePath, {
+        kind: "result",
+        result: { kind: "error", message: `could not update: ${(err as Error).message}` },
+      });
+    }
+    await this.render();
+  }
+
+  private renderUpdatePanel(
+    row: HTMLElement,
+    info: HTMLElement,
+    skill: InstalledSkill,
+    ref: ManifestRef,
+    view: UpdateView
+  ): void {
+    const panel = info.createDiv({ cls: "gstack-manage-skills-update" });
+    const actions = row.createDiv({ cls: "gstack-manage-skills-actions" });
+    const close = (label: string): void => {
+      const b = actions.createEl("button", { text: label, cls: "gstack-manage-skills-btn" });
+      b.addEventListener("click", async () => {
+        this.updateViews.delete(skill.filePath);
+        await this.render();
+      });
+    };
+
+    if (view.kind === "checking") {
+      panel.createEl("div", { text: "Checking GitHub…", cls: "gstack-manage-skills-desc-line" });
+      return;
+    }
+    if (view.kind === "applying") {
+      panel.createEl("div", { text: "Updating…", cls: "gstack-manage-skills-desc-line" });
+      return;
+    }
+    if (view.kind === "done") {
+      panel.createEl("div", { text: view.message, cls: "gstack-manage-skills-desc-line" });
+      close("Done");
+      return;
+    }
+
+    const r = view.result;
+    if (r.kind === "available") {
+      panel.createEl("div", {
+        text: `Update available: commit ${ref.entry.commit.slice(0, 7)} to ${r.commit.slice(0, 7)} (+${r.added} -${r.removed} lines). Review the changes; nothing is written until you confirm.`,
+        cls: "gstack-manage-skills-desc-line",
+      });
+      if (r.locallyEdited) {
+        panel.createEl("div", {
+          text: "Warning: you have edited this skill since it was installed. Updating replaces your edits with the downloaded version.",
+          cls: "gstack-manage-skills-warning",
+        });
+      }
+      const pre = panel.createEl("pre", { cls: "gstack-manage-skills-diff" });
+      for (const line of r.diff.split("\n")) {
+        const kind = line.startsWith("@@") ? "hunk" : line.startsWith("+++") || line.startsWith("---") ? "meta"
+          : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+        pre.createEl("div", { text: line, cls: `gstack-diff-line gstack-diff-${kind}` });
+      }
+      const apply = actions.createEl("button", {
+        text: r.locallyEdited ? "Overwrite my edits and update" : "Apply update",
+        cls: r.locallyEdited ? "gstack-manage-skills-btn mod-warning" : "gstack-manage-skills-btn mod-cta",
+      });
+      apply.setAttribute("aria-label", `Apply update to ${skill.name}`);
+      apply.addEventListener("click", async () => {
+        apply.disabled = true;
+        await this.runApply(skill, ref, r);
+      });
+      close("Cancel");
+      return;
+    }
+
+    let msg: string;
+    if (r.kind === "up-to-date") {
+      msg = `Up to date with commit ${r.commit.slice(0, 7)}.` + (r.locallyEdited ? " (Your copy has been edited, but it matches that version.)" : "");
+    } else if (r.kind === "no-target") {
+      msg = "This skill's source has no pinned version to compare against, so there is nothing to update to.";
+    } else if (r.kind === "missing-upstream") {
+      msg = `The skill no longer exists at commit ${r.commit.slice(0, 7)} upstream. Your copy was left alone.`;
+    } else {
+      msg = `Could not check: ${r.message}`;
+    }
+    panel.createEl("div", { text: msg, cls: "gstack-manage-skills-desc-line" });
+    close("Close");
   }
 
   private disabledSet(): Set<string> {
@@ -292,6 +446,7 @@ export class ManageSkillsModal extends Modal {
   }
 
   onClose(): void {
+    this.closed = true;
     this.renderToken++; // drop any in-flight render
     this.contentEl.empty();
   }

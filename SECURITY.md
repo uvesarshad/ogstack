@@ -18,7 +18,7 @@ The plugin makes outbound network calls to:
 
 - `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.x.ai` — when configured as the AI provider.
 - `localhost:11434` — when configured to use Ollama.
-- `api.github.com` and `raw.githubusercontent.com` — only when the user invokes "Import skill from GitHub".
+- `api.github.com` and `raw.githubusercontent.com` — only when the user invokes "Import skill from GitHub", "Install gstack skills (optional)", or presses "Check for updates" on an installed skill. Nothing contacts GitHub on startup.
 
 No telemetry, analytics, or crash reporting is sent anywhere.
 
@@ -28,6 +28,13 @@ No telemetry, analytics, or crash reporting is sent anywhere.
 
 - Skill `name` from frontmatter is validated against `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$` before being used as a path segment. This prevents path-traversal attacks (e.g., a malicious repo declaring `name: ../../.obsidian/plugins/ogstack/data` to overwrite the plugin's settings file).
 - Skills that fail validation are silently skipped during scan and rejected with a visible error on single-file import.
+
+### Pinned skill installs and updates
+
+- "Install gstack skills (optional)" downloads SKILL.md files from one exact commit baked into the plugin release, not from a branch. The confirmation dialog states the commit, the file list and that a manifest is saved.
+- When GitHub's tree listing gives a git blob hash for a file, the download must match it or the file is refused and not written. If the listing gives no hash for a file, it is installed without that check and the manifest records no blob hash for it.
+- A manifest (`_agent/gstack/.ogstack-manifest.json`) records, per file, the source path, commit, SHA-256 and install time. It is only a record: the plugin validates it before use, and editing it cannot make the updater write outside the one skill file it lists.
+- "Check for updates" in the skill manager compares an installed skill with the version at the commit the plugin pins, shows a line diff, and overwrites only after the user confirms. It never updates automatically. A skill edited since install gets an extra warning. This does not make third-party skills trustworthy: read the diff and the skill before running it.
 
 ### CLI provider hardening
 
@@ -59,9 +66,10 @@ All truncation is marked with a `[truncated: …]` suffix so the agent knows the
 
 ### API keys
 
-- API keys are stored in plaintext at `.obsidian/plugins/ogstack/data.json` inside the vault.
+- By default API keys are stored in plaintext at `.obsidian/plugins/ogstack/data.json` inside the vault.
 - Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the file. Users are warned in the settings UI.
-- No keychain integration in v1. This is a known limitation tracked for a future release.
+- Optional: if the running Obsidian exposes secret storage to plugins (`app.secretStorage`, feature-detected), **Settings → ogstack → Provider → Keep API keys out of data.json** moves the keys there and leaves blanks in data.json; turning it off moves them back. The settings screen shows where the keys currently are. This relies on Obsidian's own storage and was tested here only against a fake of its interface, not a real Obsidian build; it protects keys from file-level syncing and copying of data.json, and makes no claim about other code running inside Obsidian. On Obsidian versions without it the toggle is not shown and the settings screen says so.
+- No operating-system keychain integration of our own.
 
 ## What is NOT defended against
 

@@ -275,7 +275,10 @@ describe("debounced saves (A70)", () => {
 describe("secret storage (A70)", () => {
   it("moves keys out of data.json when the runtime has secret storage", async () => {
     const secrets = new Map<string, string>();
-    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "sk-ant" }, scoutApiKey: "gk" }, secrets);
+    const h = await startedPlugin(
+      { provider: "claude", apiKeys: { claude: "sk-ant" }, scoutApiKey: "gk", keysInSecretStorage: true },
+      secrets
+    );
     await h.plugin.flushSettings();
     expect(secrets.get("ogstack-key-claude")).toBe("sk-ant");
     expect(secrets.get("ogstack-key-scout")).toBe("gk");
@@ -294,7 +297,7 @@ describe("secret storage (A70)", () => {
 
   it("saves new keys to storage, not to the file", async () => {
     const secrets = new Map<string, string>();
-    const h = await startedPlugin({ provider: "gemini" }, secrets);
+    const h = await startedPlugin({ provider: "gemini", keysInSecretStorage: true }, secrets);
     h.plugin.settings.apiKeys.gemini = "g-key";
     await h.plugin.saveSettings();
     expect(secrets.get("ogstack-key-gemini")).toBe("g-key");
@@ -310,13 +313,124 @@ describe("secret storage (A70)", () => {
 
   it("keeps a key in data.json if secret storage throws for it", async () => {
     const secrets = new Map<string, string>();
-    const h = makeHarness({ provider: "claude" }, secrets);
+    const h = makeHarness({ provider: "claude", keysInSecretStorage: true }, secrets);
     (h.plugin.app as unknown as { secretStorage: { setSecret: () => void } }).secretStorage.setSecret = () => {
       throw new Error("locked");
     };
     await h.plugin.onload();
     h.plugin.settings.apiKeys.claude = "sk-ant";
     await h.plugin.saveSettings();
+    expect((h.disk.current as { apiKeys: Record<string, string> }).apiKeys.claude).toBe("sk-ant");
+  });
+});
+
+describe("secure key storage mode (A70)", () => {
+  it("is off by default: keys stay in data.json even when secret storage exists", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "sk-ant" } }, secrets);
+    await h.plugin.saveSettings();
+    expect(h.plugin.secretStorageAvailable()).toBe(true);
+    expect(h.plugin.usesSecretStorage()).toBe(false);
+    expect(secrets.size).toBe(0);
+    expect((h.disk.current as { apiKeys: Record<string, string> }).apiKeys.claude).toBe("sk-ant");
+  });
+
+  it("keeps using storage for data written by a build that migrated keys on its own", async () => {
+    const secrets = new Map([["ogstack-key-claude", "sk-ant"]]);
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "" } }, secrets);
+    expect(h.plugin.usesSecretStorage()).toBe(true);
+    expect(h.plugin.settings.apiKeys.claude).toBe("sk-ant");
+  });
+
+  it("does not adopt storage when the switch was explicitly saved as off", async () => {
+    const secrets = new Map([["ogstack-key-claude", "stale"]]);
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "mine" }, keysInSecretStorage: false }, secrets);
+    expect(h.plugin.usesSecretStorage()).toBe(false);
+    expect(h.plugin.settings.apiKeys.claude).toBe("mine");
+  });
+
+  it("turning it on moves keys into storage and blanks them in data.json", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "sk-ant", openai: "sk-oa" }, scoutApiKey: "gk" }, secrets);
+    const res = await h.plugin.setKeysInSecretStorage(true);
+    expect(res).toEqual({ ok: true, failed: 0 });
+    expect(h.plugin.usesSecretStorage()).toBe(true);
+    expect(secrets.get("ogstack-key-claude")).toBe("sk-ant");
+    expect(secrets.get("ogstack-key-openai")).toBe("sk-oa");
+    expect(secrets.get("ogstack-key-scout")).toBe("gk");
+    const disk = h.disk.current as { apiKeys: Record<string, string>; scoutApiKey: string; keysInSecretStorage: boolean };
+    expect(disk.keysInSecretStorage).toBe(true);
+    expect(disk.apiKeys.claude).toBe("");
+    expect(disk.apiKeys.openai).toBe("");
+    expect(disk.scoutApiKey).toBe("");
+    expect(h.plugin.settings.apiKeys.claude).toBe("sk-ant"); // still usable in memory
+  });
+
+  it("turning it off writes the keys back into data.json and clears storage", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "sk-ant" }, scoutApiKey: "gk" }, secrets);
+    await h.plugin.setKeysInSecretStorage(true);
+    const res = await h.plugin.setKeysInSecretStorage(false);
+    expect(res).toEqual({ ok: true, failed: 0 });
+    expect(h.plugin.usesSecretStorage()).toBe(false);
+    const disk = h.disk.current as { apiKeys: Record<string, string>; scoutApiKey: string; keysInSecretStorage: boolean };
+    expect(disk.keysInSecretStorage).toBe(false);
+    expect(disk.apiKeys.claude).toBe("sk-ant");
+    expect(disk.scoutApiKey).toBe("gk");
+    expect(secrets.get("ogstack-key-claude")).toBe("");
+    expect(secrets.get("ogstack-key-scout")).toBe("");
+    // later saves keep the keys in the file
+    h.plugin.settings.apiKeys.claude = "sk-new";
+    await h.plugin.saveSettings();
+    expect((h.disk.current as { apiKeys: Record<string, string> }).apiKeys.claude).toBe("sk-new");
+    expect(secrets.get("ogstack-key-claude")).toBe("");
+  });
+
+  it("a key typed while the mode is on goes to storage; the next start reads it back", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "gemini" }, secrets);
+    await h.plugin.setKeysInSecretStorage(true);
+    h.plugin.settings.apiKeys.gemini = "g-key";
+    await h.plugin.saveSettings();
+    expect(secrets.get("ogstack-key-gemini")).toBe("g-key");
+    const again = await startedPlugin(structuredClone(h.disk.current), secrets);
+    expect(again.plugin.usesSecretStorage()).toBe(true);
+    expect(again.plugin.settings.apiKeys.gemini).toBe("g-key");
+  });
+
+  it("a stale stored copy does not override a key already in memory when switching on", async () => {
+    const secrets = new Map([["ogstack-key-claude", "stale"]]);
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "fresh" }, keysInSecretStorage: false }, secrets);
+    await h.plugin.setKeysInSecretStorage(true);
+    expect(h.plugin.settings.apiKeys.claude).toBe("fresh");
+    expect(secrets.get("ogstack-key-claude")).toBe("fresh");
+  });
+
+  it("reports keys that could not be moved and leaves them in data.json", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "sk-ant" } }, secrets);
+    (h.plugin.app as unknown as { secretStorage: { setSecret: () => void } }).secretStorage.setSecret = () => {
+      throw new Error("locked");
+    };
+    const res = await h.plugin.setKeysInSecretStorage(true);
+    expect(res.ok).toBe(true);
+    expect(res.failed).toBe(1);
+    expect(h.plugin.keysLeftInFile()).toBe(1);
+    expect((h.disk.current as { apiKeys: Record<string, string> }).apiKeys.claude).toBe("sk-ant");
+  });
+
+  it("cannot be turned on when this Obsidian has no secret storage", async () => {
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "sk-ant" } });
+    expect(h.plugin.secretStorageAvailable()).toBe(false);
+    expect(await h.plugin.setKeysInSecretStorage(true)).toEqual({ ok: false, failed: 0 });
+    expect(h.plugin.settings.keysInSecretStorage).toBe(false);
+    expect((h.disk.current as { apiKeys: Record<string, string> } | null)?.apiKeys?.claude ?? "sk-ant").toBe("sk-ant");
+  });
+
+  it("keeps keys in data.json when the switch is on but storage is missing on this device", async () => {
+    const h = await startedPlugin({ provider: "claude", apiKeys: { claude: "sk-ant" }, keysInSecretStorage: true });
+    await h.plugin.saveSettings();
+    expect(h.plugin.usesSecretStorage()).toBe(false);
     expect((h.disk.current as { apiKeys: Record<string, string> }).apiKeys.claude).toBe("sk-ant");
   });
 });
@@ -417,7 +531,7 @@ describe("gstack skill install plan (A48)", () => {
     };
     const entries = Object.keys(files).map((p) => ({ path: p, name: p.split("/")[0], size: 10 }));
     const result = await writeGstackSkills(app, entries, async (p) => files[p]);
-    expect(result).toEqual({ written: 1, skipped: 3 });
+    expect(result).toMatchObject({ written: 1, skipped: 3, mismatched: [] });
     expect(app.vault.adapter.write).toHaveBeenCalledTimes(1);
     expect(app.vault.adapter.write).toHaveBeenCalledWith("_agent/gstack/ship/SKILL.md", files["ship/SKILL.md"]);
   });
