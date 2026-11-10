@@ -164,3 +164,15 @@ describe("formatVaultContext — framing escape", () => {
     expect(closingTags.length).toBe(1);
   });
 });
+
+import { injectVaultContext } from "../context-builder";
+describe("injectVaultContext", () => {
+  it("replaces every placeholder literally ($ patterns safe)", () => {
+    const out = injectVaultContext("A {{VAULT_CONTEXT}} B {{VAULT_CONTEXT}}", "x $$ $& $' y");
+    expect(out).toBe("A x $$ $& $' y B x $$ $& $' y");
+  });
+  it("appends context when the placeholder is missing", () => {
+    expect(injectVaultContext("SYS", "CTX")).toBe("SYS\n\nCTX");
+    expect(injectVaultContext("SYS", "  ")).toBe("SYS");
+  });
+});

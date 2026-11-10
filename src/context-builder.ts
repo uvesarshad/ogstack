@@ -188,3 +188,18 @@ const FRAMING_RX = /<\/?(?:context|active-note|mentioned-note)\b/gi;
 export function escapeForFraming(content: string): string {
   return content.replace(FRAMING_RX, (m) => m.replace("<", "&lt;"));
 }
+
+export const VAULT_CONTEXT_PLACEHOLDER = "{{VAULT_CONTEXT}}";
+
+// Put note context into a skill's system prompt. Replaces EVERY placeholder
+// using a function replacer (so `$$`, `$&`, `$'` in notes are literal, audit
+// A22). When the skill has no placeholder, the context block is appended so the
+// model still sees the notes (audit A11). Empty context leaves the prompt as-is
+// minus any placeholder.
+export function injectVaultContext(systemPrompt: string, vaultContext: string): string {
+  if (systemPrompt.includes(VAULT_CONTEXT_PLACEHOLDER)) {
+    return systemPrompt.split(VAULT_CONTEXT_PLACEHOLDER).join(vaultContext);
+  }
+  if (!vaultContext.trim()) return systemPrompt;
+  return `${systemPrompt}\n\n${vaultContext}`;
+}
