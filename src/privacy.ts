@@ -27,7 +27,7 @@ export function isExcludedPath(path: string, excludeFolders: string[] | undefine
 export function isPrivateByFrontmatter(app: App, file: TFile, key: string | undefined): boolean {
   const k = (key ?? "private").trim();
   if (!k) return false;
-  const fm = app.metadataCache?.getFileCache?.(file)?.frontmatter as Record<string, unknown> | undefined;
+  const fm = app.metadataCache?.getFileCache?.(file)?.frontmatter;
   if (!fm) return false;
   const v = fm[k];
   return v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");

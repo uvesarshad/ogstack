@@ -140,7 +140,7 @@ export function renderWriteApproval(el: HTMLElement, info: WriteConfirmInfo, dec
   const allow = buttons.createEl("button", { cls: "gstack-write-approval-allow mod-cta", text: "Allow write" }) as HTMLButtonElement;
   deny.addEventListener("click", () => decide(false));
   allow.addEventListener("click", () => decide(true));
-  setTimeout(() => deny.focus(), 0);
+  window.setTimeout(() => deny.focus(), 0);
 }
 
 export class WriteApprovalModal extends Modal {

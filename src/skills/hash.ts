@@ -33,7 +33,7 @@ export async function gitBlobSha(data: string | Uint8Array): Promise<string> {
   const all = new Uint8Array(header.length + bytes.length);
   all.set(header, 0);
   all.set(bytes, header.length);
-  return toHex(await subtle().digest("SHA-1", all as BufferSource));
+  return toHex(await subtle().digest("SHA-1", all));
 }
 
 // A full 40-character lowercase hex commit SHA. Branch names and short SHAs are refused:

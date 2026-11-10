@@ -95,7 +95,7 @@ export function getProviderFor(
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
-      return new CliProvider(provider as CliKind, model, settings.cliPath, cwd, settings.allowAgentWrites === true);
+      return new CliProvider(provider, model, settings.cliPath, cwd, settings.allowAgentWrites === true);
     default:
       throw unknownProvider(provider);
   }
@@ -135,7 +135,7 @@ export function getScoutProvider(settings: GStackSettings, cwd?: string): LLMPro
     case "codex-cli":
     case "gemini-cli":
       if (!isDesktop()) throw cliUnavailableOnMobile(scoutProviderId);
-      return new CliProvider(scoutProviderId as CliKind, scoutModel, scoutCliPath, cwd);
+      return new CliProvider(scoutProviderId, scoutModel, scoutCliPath, cwd);
     default:
       throw unknownProvider(scoutProviderId);
   }

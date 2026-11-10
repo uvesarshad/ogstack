@@ -104,7 +104,7 @@ export async function scoutContext(
   if (isCliProvider(scoutProviderId) && !(settings.scoutModel ?? "").trim()) return null;
   let provider: LLMProvider | null | undefined;
   try {
-    provider = getScoutProvider(settings, cwd) as LLMProvider | null | undefined;
+    provider = getScoutProvider(settings, cwd);
   } catch (err: unknown) {
     return fail(`scout provider unavailable: ${(err as Error)?.message ?? String(err)}`);
   }

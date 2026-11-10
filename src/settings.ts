@@ -125,7 +125,7 @@ function stringMap(v: unknown): Partial<Record<ProviderId, string>> {
 // legacy single apiKey/model. The legacy value only ever seeds the saved
 // `provider`; it is never copied to another provider. Idempotent.
 export function migrateSettings(raw: Partial<GStackSettings> | null | undefined): GStackSettings {
-  const src = (raw && typeof raw === "object" ? raw : {}) as Partial<GStackSettings>;
+  const src = (raw && typeof raw === "object" ? raw : {});
   const merged: GStackSettings = { ...DEFAULT_SETTINGS, ...src };
   merged.apiKeys = stringMap(src.apiKeys);
   merged.models = stringMap(src.models);
@@ -836,7 +836,7 @@ export class GStackSettingTab extends PluginSettingTab {
         "How much linked-note text (in tokens) is added to each request. When the budget is used up, the lowest-ranked notes are left out. Your active note is always included in full, so a request can be larger than this."
       );
     maxTokensSetting.addSlider((slider) => {
-      const valueEl = maxTokensSetting.settingEl.createEl("span", { text: String(settings.maxTokens) });
+      const valueEl = maxTokensSetting.settingEl.createSpan({ text: String(settings.maxTokens) });
       valueEl.style.marginLeft = "8px";
       slider.setLimits(1000, 16000, 500).setValue(settings.maxTokens).onChange((value) => {
         valueEl.innerText = String(value);
@@ -849,7 +849,7 @@ export class GStackSettingTab extends PluginSettingTab {
       .setName("Max output tokens")
       .setDesc("Upper limit on the length of each reply (in tokens). If a reply hits this limit you get a notice that it was cut off. A skill can set its own limit with max_output_tokens in its SKILL.md.");
     outTokensSetting.addSlider((slider) => {
-      const valueEl = outTokensSetting.settingEl.createEl("span", { text: String(settings.maxOutputTokens) });
+      const valueEl = outTokensSetting.settingEl.createSpan({ text: String(settings.maxOutputTokens) });
       valueEl.style.marginLeft = "8px";
       slider.setLimits(1024, 32768, 1024).setValue(settings.maxOutputTokens).onChange((value) => {
         valueEl.innerText = String(value);
@@ -862,7 +862,7 @@ export class GStackSettingTab extends PluginSettingTab {
       .setName("Context decay")
       .setDesc("Notes older than this many days are ranked lower when assembling context.");
     decaySetting.addSlider((slider) => {
-      const valueEl = decaySetting.settingEl.createEl("span", { text: `${settings.contextDecayDays} days` });
+      const valueEl = decaySetting.settingEl.createSpan({ text: `${settings.contextDecayDays} days` });
       valueEl.style.marginLeft = "8px";
       slider.setLimits(1, 90, 1).setValue(settings.contextDecayDays).onChange((value) => {
         valueEl.innerText = `${value} days`;
@@ -886,7 +886,7 @@ export class GStackSettingTab extends PluginSettingTab {
         });
       });
 
-    const effectiveScout = (settings.scoutProvider === "inherit" || !settings.scoutProvider ? provider : settings.scoutProvider) as ProviderId;
+    const effectiveScout = (settings.scoutProvider === "inherit" || !settings.scoutProvider ? provider : settings.scoutProvider);
     const scoutHint = scoutModelHint(effectiveScout);
     const scoutModelHelp = `Leave blank to use a small, cheap default for the ranking provider${scoutHint ? ` (for example ${scoutHint})` : ""}. Must be a model that provider offers.`;
     const scoutModelSetting = new Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);

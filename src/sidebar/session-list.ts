@@ -67,9 +67,9 @@ export function renderSessionList(
 
     const head = section.createEl("button", { cls: "gstack-session-group-head" });
     head.setAttribute("aria-expanded", String(!collapsed));
-    head.createEl("span", { text: collapsed ? "▸" : "▾", cls: "gstack-session-group-chevron" });
-    head.createEl("span", { text: group.label, cls: "gstack-session-group-label" });
-    head.createEl("span", { text: String(group.sessions.length), cls: "gstack-session-group-count" });
+    head.createSpan({ text: collapsed ? "▸" : "▾", cls: "gstack-session-group-chevron" });
+    head.createSpan({ text: group.label, cls: "gstack-session-group-label" });
+    head.createSpan({ text: String(group.sessions.length), cls: "gstack-session-group-count" });
     head.addEventListener("click", () => host.toggleCollapsed(group.key));
 
     if (collapsed) continue;
@@ -98,8 +98,8 @@ function renderRow(
 
   const info = item.createDiv({ cls: "gstack-session-info" });
   const titleRow = info.createDiv({ cls: "gstack-session-title-row" });
-  const titleEl = titleRow.createEl("div", { text: title, cls: "gstack-session-title" });
-  if (live) titleRow.createEl("span", { text: "replying…", cls: "gstack-session-live" });
+  const titleEl = titleRow.createDiv({ text: title, cls: "gstack-session-title" });
+  if (live) titleRow.createSpan({ text: "replying…", cls: "gstack-session-live" });
 
   const last = session.messages[session.messages.length - 1];
   const preview = live
@@ -107,10 +107,10 @@ function renderRow(
     : last && last.status === "error"
       ? `✕ ${last.errorText || "The reply failed"}`
       : store.previewOf(session, 72) || "No messages yet";
-  info.createEl("div", { text: preview, cls: "gstack-session-preview" });
+  info.createDiv({ text: preview, cls: "gstack-session-preview" });
 
   const meta = item.createDiv({ cls: "gstack-session-meta" });
-  const timeEl = meta.createEl("span", { text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
+  const timeEl = meta.createSpan({ text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
   timeEl.title = new Date(session.updatedAt).toLocaleString();
   const actions = meta.createDiv({ cls: "gstack-session-actions" });
 
@@ -141,7 +141,7 @@ function renderRow(
   const startRename = () => {
     if (item.querySelector(".gstack-session-rename-input")) return;
     host.editing(true);
-    const input = document.createElement("input");
+    const input = createEl("input");
     input.type = "text";
     input.className = "gstack-session-rename-input";
     input.value = title;

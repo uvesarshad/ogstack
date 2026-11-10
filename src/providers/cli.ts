@@ -997,7 +997,7 @@ export class CliProvider implements LLMProvider {
       reportStop({ reason: parser.stopReason() ?? "complete" });
       finishedNormally = true;
     } finally {
-      if (idleTimer) clearTimeout(idleTimer);
+      if (idleTimer) window.clearTimeout(idleTimer);
       clearTimeout(totalTimer);
       signal?.removeEventListener("abort", onAbort);
       // Consumer stopped early, error, abort or timeout: make sure it dies.

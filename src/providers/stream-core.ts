@@ -178,7 +178,7 @@ export async function openStream(spec: StreamHttpSpec): Promise<StreamHandle> {
     throw err;
   }
 
-  const state = current as AttemptState | undefined;
+  const state = current;
   if (!state) throw new ProviderStreamError("No request was made.");
 
   if (!response.ok) {

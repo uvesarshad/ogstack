@@ -136,18 +136,18 @@ export class ManageSkillsModal extends Modal {
     } else if (skill.duplicates.length > 0) {
       nameEl.createSpan({ text: " duplicate name", cls: "gstack-manage-skills-tag" });
     }
-    info.createEl("div", { text: skill.description, cls: "gstack-manage-skills-desc-line" });
-    info.createEl("div", { text: skill.filePath, cls: "gstack-manage-skills-path" });
+    info.createDiv({ text: skill.description, cls: "gstack-manage-skills-desc-line" });
+    info.createDiv({ text: skill.filePath, cls: "gstack-manage-skills-path" });
     if (skill.source) {
-      info.createEl("div", { text: `Source: ${skill.source}`, cls: "gstack-manage-skills-path" });
+      info.createDiv({ text: `Source: ${skill.source}`, cls: "gstack-manage-skills-path" });
     }
     if (skill.shadowed && skill.shadowedBy) {
-      info.createEl("div", {
+      info.createDiv({
         text: `Ignored: the name "${skill.name}" is already used by ${skill.shadowedBy}. Rename it in the frontmatter to load both.`,
         cls: "gstack-manage-skills-path",
       });
     } else if (skill.duplicates.length > 0) {
-      info.createEl("div", {
+      info.createDiv({
         text: `Also declared by: ${skill.duplicates.join(", ")}`,
         cls: "gstack-manage-skills-path",
       });
@@ -163,7 +163,7 @@ export class ManageSkillsModal extends Modal {
     if (this.confirmingPath === skill.filePath) {
       // In-modal confirm step (replaces the native confirm() dialog).
       const target = skill.folderPath ?? skill.filePath;
-      info.createEl("div", {
+      info.createDiv({
         text: `Delete "${skill.name}"? This removes ${target} from your vault and can't be undone from inside ogstack.`,
         cls: "gstack-manage-skills-desc-line",
       });
@@ -284,27 +284,27 @@ export class ManageSkillsModal extends Modal {
     };
 
     if (view.kind === "checking") {
-      panel.createEl("div", { text: "Checking GitHub…", cls: "gstack-manage-skills-desc-line" });
+      panel.createDiv({ text: "Checking GitHub…", cls: "gstack-manage-skills-desc-line" });
       return;
     }
     if (view.kind === "applying") {
-      panel.createEl("div", { text: "Updating…", cls: "gstack-manage-skills-desc-line" });
+      panel.createDiv({ text: "Updating…", cls: "gstack-manage-skills-desc-line" });
       return;
     }
     if (view.kind === "done") {
-      panel.createEl("div", { text: view.message, cls: "gstack-manage-skills-desc-line" });
+      panel.createDiv({ text: view.message, cls: "gstack-manage-skills-desc-line" });
       close("Done");
       return;
     }
 
     const r = view.result;
     if (r.kind === "available") {
-      panel.createEl("div", {
+      panel.createDiv({
         text: `Update available: commit ${ref.entry.commit.slice(0, 7)} to ${r.commit.slice(0, 7)} (+${r.added} -${r.removed} lines). Review the changes; nothing is written until you confirm.`,
         cls: "gstack-manage-skills-desc-line",
       });
       if (r.locallyEdited) {
-        panel.createEl("div", {
+        panel.createDiv({
           text: "Warning: you have edited this skill since it was installed. Updating replaces your edits with the downloaded version.",
           cls: "gstack-manage-skills-warning",
         });
@@ -313,7 +313,7 @@ export class ManageSkillsModal extends Modal {
       for (const line of r.diff.split("\n")) {
         const kind = line.startsWith("@@") ? "hunk" : line.startsWith("+++") || line.startsWith("---") ? "meta"
           : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
-        pre.createEl("div", { text: line, cls: `gstack-diff-line gstack-diff-${kind}` });
+        pre.createDiv({ text: line, cls: `gstack-diff-line gstack-diff-${kind}` });
       }
       const apply = actions.createEl("button", {
         text: r.locallyEdited ? "Overwrite my edits and update" : "Apply update",
@@ -338,7 +338,7 @@ export class ManageSkillsModal extends Modal {
     } else {
       msg = `Could not check: ${r.message}`;
     }
-    panel.createEl("div", { text: msg, cls: "gstack-manage-skills-desc-line" });
+    panel.createDiv({ text: msg, cls: "gstack-manage-skills-desc-line" });
     close("Close");
   }
 

@@ -174,8 +174,8 @@ export class SkillLintModal extends Modal {
       const nameEl = info.createDiv({ cls: "gstack-manage-skills-name" });
       nameEl.createSpan({ text: issue.skill ?? issue.path });
       nameEl.createSpan({ text: ` ${issue.severity}`, cls: "gstack-manage-skills-tag" });
-      info.createEl("div", { text: issue.message, cls: "gstack-manage-skills-desc-line" });
-      info.createEl("div", { text: issue.path, cls: "gstack-manage-skills-path" });
+      info.createDiv({ text: issue.message, cls: "gstack-manage-skills-desc-line" });
+      info.createDiv({ text: issue.path, cls: "gstack-manage-skills-path" });
     }
   }
 

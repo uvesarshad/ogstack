@@ -67,7 +67,7 @@ export async function* runAgentLoop(
   const tools: ClaudeToolDef[] = resolved.map((t) => ({
     name: t.name,
     description: t.description,
-    input_schema: t.input_schema as unknown as Record<string, unknown>,
+    input_schema: t.input_schema,
   }));
   const ctx: ToolRunContext = {
     app,

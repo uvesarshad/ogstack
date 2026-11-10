@@ -103,9 +103,9 @@ export class ImportSkillModal extends Modal {
     urlInput.type = "text";
 
     const status = contentEl.createEl("p", { cls: "gstack-import-status" });
-    const previewEl = contentEl.createEl("div", { cls: "gstack-import-preview" });
+    const previewEl = contentEl.createDiv({ cls: "gstack-import-preview" });
 
-    const btnRow = contentEl.createEl("div", { cls: "gstack-import-btn-row" });
+    const btnRow = contentEl.createDiv({ cls: "gstack-import-btn-row" });
     const btnImport = btnRow.createEl("button", { text: "Import", cls: "gstack-import-btn mod-cta" });
 
     // Local file picker — alternative to GitHub for users who already have
@@ -158,8 +158,8 @@ export class ImportSkillModal extends Modal {
         if (imported.errors.length > 0) {
           // Render the rejected list so the user can see WHY a file didn't import.
           const errList = previewEl.createDiv({ cls: "gstack-import-error-list" });
-          errList.createEl("div", { text: "Skipped files:", cls: "gstack-import-error-header" });
-          for (const e of imported.errors) errList.createEl("div", { text: `• ${e}`, cls: "gstack-import-error-item" });
+          errList.createDiv({ text: "Skipped files:", cls: "gstack-import-error-header" });
+          for (const e of imported.errors) errList.createDiv({ text: `• ${e}`, cls: "gstack-import-error-item" });
         }
       } finally {
         btnImport.disabled = false;
@@ -230,7 +230,7 @@ export class ImportSkillModal extends Modal {
   private askConfirm(container: HTMLElement, message: string, confirmLabel: string): Promise<boolean> {
     return new Promise((resolve) => {
       const box = container.createDiv({ cls: "gstack-import-confirm" });
-      box.createEl("div", { text: message, cls: "gstack-import-error-header" });
+      box.createDiv({ text: message, cls: "gstack-import-error-header" });
       const row = box.createDiv({ cls: "gstack-import-actions" });
       const yes = row.createEl("button", { text: confirmLabel, cls: "gstack-import-btn mod-cta" });
       const no = row.createEl("button", { text: "Cancel", cls: "gstack-import-btn" });
@@ -279,13 +279,13 @@ export class ImportSkillModal extends Modal {
     const exists = await this.skillExists(skill.name);
     const card = container.createDiv({ cls: "gstack-import-item" });
     const info = card.createDiv({ cls: "gstack-import-item-info" });
-    info.createEl("div", { text: skill.name, cls: "gstack-import-item-name" });
-    info.createEl("div", { text: skill.description, cls: "gstack-import-item-desc" });
+    info.createDiv({ text: skill.name, cls: "gstack-import-item-name" });
+    info.createDiv({ text: skill.description, cls: "gstack-import-item-desc" });
     for (const line of this.describeCapabilities(skill)) {
-      info.createEl("div", { text: line, cls: "gstack-import-item-path" });
+      info.createDiv({ text: line, cls: "gstack-import-item-path" });
     }
     if (exists) {
-      info.createEl("div", {
+      info.createDiv({
         text: `A skill named "${skill.name}" already exists and will be replaced.`,
         cls: "gstack-import-error-header",
       });
@@ -344,11 +344,11 @@ export class ImportSkillModal extends Modal {
       checkbox.type = "checkbox";
       checkbox.checked = true;
       const info = row.createDiv({ cls: "gstack-import-item-info" });
-      info.createEl("div", { text: skill.name, cls: "gstack-import-item-name" });
-      info.createEl("div", { text: skill.description, cls: "gstack-import-item-desc" });
-      info.createEl("div", { text: skill.path, cls: "gstack-import-item-path" });
+      info.createDiv({ text: skill.name, cls: "gstack-import-item-name" });
+      info.createDiv({ text: skill.description, cls: "gstack-import-item-desc" });
+      info.createDiv({ text: skill.path, cls: "gstack-import-item-path" });
       if (existing.has(skill.path)) {
-        info.createEl("div", { text: "Already installed — will be replaced", cls: "gstack-import-error-header" });
+        info.createDiv({ text: "Already installed — will be replaced", cls: "gstack-import-error-header" });
       }
 
       checkbox.addEventListener("change", () => {

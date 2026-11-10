@@ -89,7 +89,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
       input.name = groupName;
       input.value = opt;
       input.id = id;
-      optionRow.createEl("span", { text: opt, cls: "gstack-bar2-ask-option-label" });
+      optionRow.createSpan({ text: opt, cls: "gstack-bar2-ask-option-label" });
       inputs.push(input);
       if (isAiOther) aiOtherInput = input;
       if (!firstFocusable) firstFocusable = input;
@@ -107,7 +107,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
         otherInput.name = groupName;
         otherInput.value = "__other__";
         otherInput.id = id;
-        otherRow.createEl("span", { text: "Other", cls: "gstack-bar2-ask-option-label" });
+        otherRow.createSpan({ text: "Other", cls: "gstack-bar2-ask-option-label" });
       }
       const otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
       const ot = otherTextWrap.createEl("textarea", { cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input" }) as HTMLTextAreaElement;
@@ -201,5 +201,5 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
     }
   };
   submitBtn.addEventListener("click", () => void doSubmit());
-  setTimeout(() => firstFocusable?.focus(), 50);
+  window.setTimeout(() => firstFocusable?.focus(), 50);
 }

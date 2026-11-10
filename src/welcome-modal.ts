@@ -68,7 +68,7 @@ export class WelcomeModal extends Modal {
     contentEl.addClass("gstack-welcome");
     const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
 
-    contentEl.createEl("div", { text: "✦", cls: "gstack-welcome-icon" });
+    contentEl.createDiv({ text: "✦", cls: "gstack-welcome-icon" });
     contentEl.createEl("h2", { text: "Welcome to ogstack" });
     contentEl.createEl("p", {
       text: "Vault-aware AI skills for Obsidian. Your linked notes become the context automatically.",

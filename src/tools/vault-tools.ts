@@ -448,7 +448,7 @@ export function collectTags(app: App, file: TFile): string[] {
   if (!cache) return [];
   const out = new Set<string>();
   for (const t of cache.tags ?? []) if (typeof t?.tag === "string") out.add(t.tag.startsWith("#") ? t.tag : `#${t.tag}`);
-  const fm = cache.frontmatter as Record<string, unknown> | undefined;
+  const fm = cache.frontmatter;
   const raw = fm?.tags ?? fm?.tag;
   const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,\s]+/) : [];
   for (const t of list) {

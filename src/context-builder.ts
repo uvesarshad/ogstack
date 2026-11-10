@@ -259,7 +259,7 @@ export async function readNoteText(app: App, file: TFile): Promise<string> {
     cache.delete(file.path);
     cache.set(file.path, { mtime, size, text });
     if (cache.size > CACHE_MAX_ENTRIES) {
-      const oldest = cache.keys().next().value as string | undefined;
+      const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
     }
   }

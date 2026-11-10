@@ -78,9 +78,9 @@ export function renderOnboarding(container: HTMLElement, input: OnboardingInput,
   const box = container.createDiv({ cls: "gstack-onboarding" });
   box.setAttribute("role", "region");
   box.setAttribute("aria-label", "Getting started");
-  box.createEl("div", { text: "Get started with ogstack", cls: "gstack-onboarding-title" });
+  box.createDiv({ text: "Get started with ogstack", cls: "gstack-onboarding-title" });
   const doneCount = steps.filter((s) => s.done).length;
-  box.createEl("div", { text: `${doneCount} of ${steps.length} done`, cls: "gstack-onboarding-progress" });
+  box.createDiv({ text: `${doneCount} of ${steps.length} done`, cls: "gstack-onboarding-progress" });
 
   const list = box.createEl("ol", { cls: "gstack-onboarding-steps" });
   list.setAttribute("role", "list");
@@ -88,15 +88,15 @@ export function renderOnboarding(container: HTMLElement, input: OnboardingInput,
     const li = list.createEl("li", { cls: "gstack-onboarding-step" + (step.done ? " is-done" : "") });
     li.setAttribute("role", "listitem");
     li.setAttribute("data-step", step.id);
-    li.createEl("span", { text: step.done ? "✓" : String(i + 1), cls: "gstack-onboarding-mark" }).setAttribute(
+    li.createSpan({ text: step.done ? "✓" : String(i + 1), cls: "gstack-onboarding-mark" }).setAttribute(
       "aria-label",
       step.done ? "Done" : "Not done yet",
     );
     const body = li.createDiv({ cls: "gstack-onboarding-body" });
-    body.createEl("div", { text: step.title, cls: "gstack-onboarding-step-title" });
-    body.createEl("div", { text: step.hint, cls: "gstack-onboarding-hint" });
+    body.createDiv({ text: step.title, cls: "gstack-onboarding-step-title" });
+    body.createDiv({ text: step.hint, cls: "gstack-onboarding-hint" });
     if (step.detail) {
-      const detail = body.createEl("div", { text: step.detail, cls: "gstack-onboarding-detail" });
+      const detail = body.createDiv({ text: step.detail, cls: "gstack-onboarding-detail" });
       detail.setAttribute("role", "status");
     }
     if (!step.done) {

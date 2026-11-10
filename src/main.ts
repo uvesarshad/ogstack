@@ -520,7 +520,7 @@ export default class GStackPlugin extends Plugin {
   private diskSnapshot(): Record<string, unknown> {
     const out: Record<string, unknown> = { ...this.settings, apiKey: "", model: "" };
     const store = this.usesSecretStorage() ? this.secretStorage() : null;
-    const apiKeys: Record<string, string> = { ...this.settings.apiKeys } as Record<string, string>;
+    const apiKeys: Record<string, string> = { ...this.settings.apiKeys };
     let scoutApiKey = this.settings.scoutApiKey;
     if (store) {
       for (const slot of this.secretSlots()) {

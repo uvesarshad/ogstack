@@ -132,7 +132,7 @@ export class OgstackSidebarView extends ItemView {
 
   private renderSessionsScreen(root: HTMLElement): void {
     const header = root.createDiv({ cls: "gstack-chat-header" });
-    header.createEl("span", { text: "ogstack", cls: "gstack-chat-title" });
+    header.createSpan({ text: "ogstack", cls: "gstack-chat-title" });
     const exportBtn = header.createEl("button", { cls: "gstack-chat-icon-btn gstack-export-btn" });
     setIcon(exportBtn, "download");
     exportBtn.title = "Export all chats to a note";
@@ -259,7 +259,7 @@ export class OgstackSidebarView extends ItemView {
 
   private renderSessionsEmpty(container: HTMLElement): void {
     const empty = container.createDiv({ cls: "gstack-chat-empty" });
-    empty.createEl("div", { text: "✦", cls: "gstack-chat-empty-icon" });
+    empty.createDiv({ text: "✦", cls: "gstack-chat-empty-icon" });
     empty.createEl("p", { text: "No conversations yet.", cls: "gstack-chat-empty-title" });
     empty.createEl("p", { text: "Open a note with linked notes, then click + to start a chat about it.", cls: "gstack-chat-empty-sub" });
 
@@ -271,8 +271,8 @@ export class OgstackSidebarView extends ItemView {
     ];
     for (const [label, desc] of rows) {
       const row = tips.createDiv({ cls: "gstack-chat-tip-row" });
-      row.createEl("span", { text: label, cls: "gstack-chat-tip-label" });
-      row.createEl("span", { text: desc, cls: "gstack-chat-tip-desc" });
+      row.createSpan({ text: label, cls: "gstack-chat-tip-label" });
+      row.createSpan({ text: desc, cls: "gstack-chat-tip-desc" });
     }
   }
 
@@ -289,7 +289,7 @@ export class OgstackSidebarView extends ItemView {
     const banner = container.createDiv({ cls: "gstack-orphan-banner" });
     banner.setAttribute("role", "region");
     banner.setAttribute("aria-label", "Chats for deleted notes");
-    banner.createEl("div", { text: `${n} ${noun} to notes that no longer exist.`, cls: "gstack-orphan-text" });
+    banner.createDiv({ text: `${n} ${noun} to notes that no longer exist.`, cls: "gstack-orphan-text" });
     const actions = banner.createDiv({ cls: "gstack-orphan-actions" });
     if (!this.orphanConfirm) {
       const btn = actions.createEl("button", { text: "Clean up chats for deleted notes", cls: "gstack-orphan-btn" });
@@ -299,7 +299,7 @@ export class OgstackSidebarView extends ItemView {
       });
       return;
     }
-    banner.createEl("div", {
+    banner.createDiv({
       text: `Permanently delete ${n} ${n === 1 ? "chat" : "chats"}? This cannot be undone.`,
       cls: "gstack-orphan-confirm",
     });
@@ -372,7 +372,7 @@ export class OgstackSidebarView extends ItemView {
     el.empty();
     for (const t of this.toasts) {
       const row = el.createDiv({ cls: "gstack-toast" });
-      row.createEl("span", { text: t.message, cls: "gstack-toast-text" });
+      row.createSpan({ text: t.message, cls: "gstack-toast-text" });
       const undo = row.createEl("button", { text: "Undo", cls: "gstack-toast-btn" });
       undo.setAttribute("aria-label", `Undo: ${t.message}`);
       undo.addEventListener("click", () => void this.undoDelete(t.id));

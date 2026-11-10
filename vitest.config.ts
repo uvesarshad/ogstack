@@ -6,6 +6,7 @@ export default defineConfig({
     exclude: ["**/node_modules/**", ".claude/**"],
     environment: "jsdom",
     globals: true,
+    setupFiles: ["src/__mocks__/obsidian-globals.ts"],
   },
   resolve: {
     alias: {

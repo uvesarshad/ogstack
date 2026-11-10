@@ -219,20 +219,20 @@ export class BarChat extends Component implements ProgressReporter {
     this.followLeaf = config.followActiveLeaf !== false;
     this.registry = turnRegistryFor(config.chatStore);
 
-    this.container = document.createElement("div");
+    this.container = createDiv();
     this.container.className = "gstack-bar2-container" + (this.embedded ? " embedded" : "");
 
-    this.suggestPopup = document.createElement("div");
+    this.suggestPopup = createDiv();
     this.suggestPopup.className = "gstack-bar2-popup";
     this.suggestPopup.id = `${this.uid}-suggest`;
     this.suggestPopup.style.display = "none";
     this.suggestPopup.setAttribute("role", "listbox");
     this.suggestPopup.setAttribute("aria-label", "Skill and note suggestions");
 
-    this.card = document.createElement("div");
+    this.card = createDiv();
     this.card.className = "gstack-bar2-card" + (this.embedded ? " embedded" : "");
 
-    this.toolbar = document.createElement("div");
+    this.toolbar = createDiv();
     this.toolbar.className = "gstack-bar2-toolbar";
     this.buildToolbar();
     this.card.appendChild(this.toolbar);
@@ -261,7 +261,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.editBanner = this.card.createDiv({ cls: "gstack-bar2-edit-banner" });
     this.editBanner.style.display = "none";
 
-    this.inputRow = document.createElement("div");
+    this.inputRow = createDiv();
     this.inputRow.className = "gstack-bar2-input-row";
     this.buildInputRow();
     this.inputRow.appendChild(this.suggestPopup);
@@ -330,7 +330,7 @@ export class BarChat extends Component implements ProgressReporter {
 
   focusInput(): void {
     this.show();
-    setTimeout(() => this.inputEl.focus(), 50);
+    window.setTimeout(() => this.inputEl.focus(), 50);
   }
 
   isVisible(): boolean {
@@ -1147,7 +1147,7 @@ export class BarChat extends Component implements ProgressReporter {
           this.streamingEl = null;
           this.dropLive();
         } else {
-          el = document.createElement("div");
+          el = createDiv();
           if (this.streamingEl?.isConnected) this.conversationEl.insertBefore(el, this.streamingEl);
           else this.conversationEl.appendChild(el);
         }
@@ -1324,7 +1324,7 @@ export class BarChat extends Component implements ProgressReporter {
     const toolSig = s.toolCalls.map((t) => `${t.id}:${t.done ? 1 : 0}`).join(",");
     if (toolSig !== live.toolSig) {
       live.tools.empty();
-      if (s.toolCalls.length > 0) renderToolCallDetails(live.tools, s.toolCalls as ToolCallView[]);
+      if (s.toolCalls.length > 0) renderToolCallDetails(live.tools, s.toolCalls);
       live.toolSig = toolSig;
     }
     const visible = stripAsksForStreaming(s.text);
@@ -1395,7 +1395,7 @@ export class BarChat extends Component implements ProgressReporter {
     live.rendering = true;
     live.lastRenderAt = Date.now();
     const comp = this.addChild(new Component());
-    const scratch = document.createElement("div");
+    const scratch = createDiv();
     try {
       // Same safety rules as stored replies (A49): defang first, neutralize before it is shown.
       await MarkdownRenderer.render(this.config.app, defangMarkdown(text), scratch, session ? this.sourcePathFor(session) : "", comp);
@@ -1884,11 +1884,11 @@ export class BarChat extends Component implements ProgressReporter {
       item.setAttribute("role", "option");
       item.setAttribute("aria-selected", "false");
       if (entry.kind === "skill") {
-        item.createEl("span", { text: `/${entry.skill.name}`, cls: "gstack-bar2-popup-name" });
-        item.createEl("span", { text: entry.skill.description, cls: "gstack-bar2-popup-desc" });
+        item.createSpan({ text: `/${entry.skill.name}`, cls: "gstack-bar2-popup-name" });
+        item.createSpan({ text: entry.skill.description, cls: "gstack-bar2-popup-desc" });
       } else {
-        item.createEl("span", { text: `@${entry.file.basename}`, cls: "gstack-bar2-popup-name gstack-bar2-popup-note" });
-        item.createEl("span", { text: entry.file.path, cls: "gstack-bar2-popup-desc" });
+        item.createSpan({ text: `@${entry.file.basename}`, cls: "gstack-bar2-popup-name gstack-bar2-popup-note" });
+        item.createSpan({ text: entry.file.path, cls: "gstack-bar2-popup-desc" });
       }
       item.addEventListener("mousedown", (e) => {
         e.preventDefault();
@@ -2138,7 +2138,7 @@ export async function copyWithFeedback(btn: HTMLElement, text: string, label: st
   }
   btn.textContent = ok ? "Copied" : "Copy failed";
   btn.setAttribute("aria-live", "polite");
-  setTimeout(() => {
+  window.setTimeout(() => {
     btn.textContent = label;
   }, 1500);
   return ok;
@@ -2149,7 +2149,7 @@ export function addCodeCopyButtons(root: HTMLElement): void {
   root.querySelectorAll("pre").forEach((pre) => {
     if (pre.querySelector(".copy-code-button, .gstack-bar2-code-copy")) return;
     const code = pre.querySelector("code") ?? pre;
-    const btn = document.createElement("button");
+    const btn = createEl("button");
     btn.className = "gstack-bar2-code-copy";
     btn.type = "button";
     btn.textContent = "Copy";

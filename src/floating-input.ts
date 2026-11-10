@@ -20,14 +20,14 @@ export class FloatingInput implements ProgressReporter {
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(_config: FloatingInputConfig = { mode: "progress" }) {
-    this.wrap = document.createElement("div");
+    this.wrap = createDiv();
     this.wrap.className = "gstack-fi-progress-wrap";
 
-    this.panel = document.createElement("div");
+    this.panel = createDiv();
     this.panel.className = "gstack-fi-panel";
     this.wrap.appendChild(this.panel);
 
-    this.statusEl = document.createElement("div");
+    this.statusEl = createDiv();
     this.statusEl.className = "gstack-fi-status";
     this.statusEl.style.display = "none";
     this.panel.appendChild(this.statusEl);
@@ -39,12 +39,12 @@ export class FloatingInput implements ProgressReporter {
     this.statusEl.className = cls;
     this.statusEl.replaceChildren();
     if (iconClass !== null) {
-      const el = document.createElement("span");
+      const el = createSpan();
       el.className = iconClass;
       if (icon) el.textContent = icon;
       this.statusEl.appendChild(el);
     }
-    const text = document.createElement("span");
+    const text = createSpan();
     text.textContent = message;
     this.statusEl.appendChild(text);
   }
@@ -55,9 +55,9 @@ export class FloatingInput implements ProgressReporter {
     // The spinner is a div in the stylesheet; keep it one.
     this.statusEl.className = "gstack-fi-status loading";
     this.statusEl.replaceChildren();
-    const spinner = document.createElement("div");
+    const spinner = createDiv();
     spinner.className = "gstack-fi-spinner";
-    const text = document.createElement("span");
+    const text = createSpan();
     text.textContent = message;
     this.statusEl.append(spinner, text);
   }
