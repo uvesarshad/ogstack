@@ -49,11 +49,7 @@ Retried: HTTP 429, 500, 502, 503, 504, 529 and network failures, default 3 retri
 `ProviderHttpError`, `ProviderNetworkError`, `ProviderAbortError`, `ProviderTimeoutError`, `ProviderStreamError` keep the legacy shapes the UI inspects (`name === "AbortError"`, `message === "timeout"`, `status`, `body`). `describeProviderError(err)` returns a short plain-language message (context length, key, model, rate limit, overloaded, network, timeout, abort). The chat UI and skill runner have not adopted it yet.
 
 ## Safe CLI Subprocess Executors
-- CliProvider: Implements cli.ts to interact with local binaries like claude, codex, or gemini CLI.
-- Subprocess Hardening: Spawns processes with shell set to false. This prevents command injection vulnerabilities since argument arrays are handed directly to the operating system kernel, completely bypassing shell interpreters.
-- Windows Extension probe: On Windows systems, since shell: false does not automatically resolve shell command files, resolveBinary walks the environmental PATH and PATHEXT system settings, locating command extensions like .cmd, .bat, or .exe manually before calling spawn.
-- Parameter validation: Before spawning the binary, inputs are checked against SHELL_METACHAR_RX and MODEL_NAME_RX, instantly blocking execution if unsafe characters or whitespaces are found outside quotes.
-- JSONL parsing: When calling codex-cli, it buffers stdout chunks and parses individual JSONL lines to extract the assistant agent's streamed response.
+- CLI providers (claude-cli, codex-cli, gemini-cli) run as read-only subprocesses with shell: false, scrubbed environment, timeouts and abort-kill. Full rules, flags and the trust boundary: docs/api/cli-providers.md.
 
 ## Update Triggers
 - When a new API provider class is introduced under src/providers.

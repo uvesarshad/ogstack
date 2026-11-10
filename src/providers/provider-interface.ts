@@ -67,7 +67,7 @@ export function getProvider(settings: GStackSettings, cwd?: string): LLMProvider
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
-      return new CliProvider(provider as CliKind, model, settings.cliPath, cwd);
+      return new CliProvider(provider as CliKind, model, settings.cliPath, cwd, settings.allowAgentWrites === true);
     default:
       throw unknownProvider(provider);
   }

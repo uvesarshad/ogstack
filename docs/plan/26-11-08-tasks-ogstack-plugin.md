@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-08 · 0/125 done
+> Updated: 26-11-11 · 11/125 done
 
 # Tasks: ogstack plugin
 
@@ -21,7 +21,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A9, P1)** Stop doesn't cancel; Stop/double-send races corrupt stored turns. Fix: add `signal` to `LLMRequest` and thread it into all providers. Keep per-turn buffers local. Add a per-session in-flight lock at the top of `handleSend`. Keep "streaming" until the loop actually exits.
 - [ ] **(A10, P1)** Agent follow-ups lose everything earlier tool calls read. Fix: rebuild tool blocks from stored `toolCalls` (truncated), or inject a "notes already read: …" line.
 - [ ] **(A11, P1)** Skills without `{{VAULT_CONTEXT}}` get no note context. Fix: if the placeholder is missing, append the context block.
-- [ ] **(A12, P1)** Ollama silently truncates the prompt (no `num_ctx`). Fix: send `num_ctx` sized to the estimate, and surface error lines.
+- [x] **(A12, P1)** Ollama silently truncates the prompt (no `num_ctx`). Fix: send `num_ctx` sized to the estimate, and surface error lines.
 - [ ] **(A13, P1)** Fixed 120 s timeout cuts long replies and discards them. Fix: idle timeout reset per chunk plus a generous total cap. Persist partial text with an error marker.
 - [ ] **(A14, P1)** Failed turns leave a dangling message, vanishing error, no retry. Fix: persist an error placeholder (skipped on replay) or roll back the user message. Add Retry/Regenerate, and map status codes to plain language.
 - [ ] **(A15, P1)** No history budgeting; compaction is manual and miscounts. Fix: budget history to the model window (drop or summarize the oldest turns automatically), and count the system prompt.
@@ -60,9 +60,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A48, P1)** First launch silently installs ~50 skills from unpinned GitHub. Fix: make install opt-in, pin to a commit SHA with a manifest, or drop it.
 - [ ] **(A49, P1)** Prompt-injection exfiltration via rendered images. Fix: neutralize remote image/link targets in assistant output, and add excluded folders for tools and context.
 - [ ] **(A50, P1)** Agent write tools accept any path. Fix: allow writes only to configured folders and `.md` files; reject `..`, dot and `_agent` paths; add a diff confirmation and a snapshot.
-- [ ] **(A51, P1)** CLI providers bypass the write gate. Fix: pass explicit read-only permission flags per CLI, scrub the environment, and document the boundary.
-- [ ] **(A52, P1)** CLI provider: exit race, no timeout, can't cancel, stdin crash. Fix: finish on `close`, add a timeout plus kill on abort, attach a stdin error handler, and surface exit codes.
-- [ ] **(A53, P1)** CLI path validator rejects spaces and Windows paths. Fix: validate only NUL/newline/length, and run `.cmd` via `cmd.exe /d /s /c` with escaped arguments.
+- [x] **(A51, P1)** CLI providers bypass the write gate. Fix: pass explicit read-only permission flags per CLI, scrub the environment, and document the boundary.
+- [x] **(A52, P1)** CLI provider: exit race, no timeout, can't cancel, stdin crash. Fix: finish on `close`, add a timeout plus kill on abort, attach a stdin error handler, and surface exit codes.
+- [x] **(A53, P1)** CLI path validator rejects spaces and Windows paths. Fix: validate only NUL/newline/length, and run `.cmd` via `cmd.exe /d /s /c` with escaped arguments.
 - [ ] **(A54, P1)** YAML parser mis-reads `>-`, `|-` and list comments. Fix: accept `[|>][+-]?\d*`, strip comments in list items, and warn when the tool list resolves to empty.
 - [ ] **(A55, P1)** Release workflow and docs disagree; changelog claims false. Fix: pick one tag style, add typecheck and a version-sync check to the release job, and correct the changelog.
 
@@ -71,7 +71,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A56, P2)** Chat-file delimiter in content splits a message on reload. Fix: escape the marker on write.
 - [ ] **(A57, P2)** Empty sessions pile up; one global scratch thread. Fix: create the session lazily on first message, and allow multiple scratch chats.
 - [ ] **(A58, P2)** Full tool outputs stored inside chat files. Fix: truncate stored outputs or keep them in a side file.
-- [ ] **(A59, P2)** CLI transcript format and Codex output gaps.
+- [x] **(A59, P2)** CLI transcript format and Codex output gaps.
 - [ ] **(A60, P2)** Only outgoing links are followed. Fix: add backlinks (invert `resolvedLinks`) and section extraction.
 - [ ] **(A61, P2)** Live editor text and selection are ignored. Fix: prefer the editor value, and add a `<selection>` block.
 - [ ] **(A62, P2)** Relevance scoring formula is weak.
@@ -79,16 +79,16 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A64, P2)** Token estimate is wrong for CJK/emoji.
 - [ ] **(A65, P2)** No prompt caching; agent loop cost grows quadratically. Fix: cache the system prompt and tools, cap cumulative tool output, show usage.
 - [ ] **(A66, P2)** Agent tool allow-list not enforced; inputs unvalidated. Fix: reject names outside the resolved list and require string `content`.
-- [ ] **(A67, P2)** Retry policy is narrow.
+- [x] **(A67, P2)** Retry policy is narrow.
 - [ ] **(A68, P2)** Hard-coded, likely stale model defaults.
-- [ ] **(A69, P2)** Gemini key in URL query string. Fix: use the `x-goog-api-key` header and `encodeURIComponent`.
+- [x] **(A69, P2)** Gemini key in URL query string. Fix: use the `x-goog-api-key` header and `encodeURIComponent`.
 - [ ] **(A70, P2)** API keys stored in plaintext; saved per keystroke. Fix: use secret storage when available, and debounce saves.
-- [ ] **(A71, P2)** Stream-parser edge cases, copy-pasted five times. Fix: one shared reader with signal, idle timeout and error events.
+- [x] **(A71, P2)** Stream-parser edge cases, copy-pasted five times. Fix: one shared reader with signal, idle timeout and error events.
 - [ ] **(A72, P2)** `search_vault` / `list_notes` scale limits. Fix: use Obsidian's search/metadata index, sort by recency, paginate.
 - [ ] **(A73, P2)** Any vault rename reloads all skills.
 - [ ] **(A74, P2)** Startup does too much before layout is ready.
 - [ ] **(A75, P2)** Skill loader edge cases; `innerHTML` with skill names.
-- [ ] **(A76, P2)** Unknown provider value crashes the chat.
+- [x] **(A76, P2)** Unknown provider value crashes the chat.
 - [ ] **(A77, P2)** Markdown renderer component never loaded/unloaded.
 - [ ] **(A78, P2)** Insert/Append navigates away from what you were reading.
 - [ ] **(A79, P2)** Floating bar geometry and z-index problems.
@@ -130,13 +130,13 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Accessibility pass: focus-visible tokens, `inert` when hidden, combobox semantics, live regions, 32 px targets.
 - [ ] Status-bar indicator that is clickable and signals done/error.
 - [ ] Code-block copy buttons in replies.
-- [ ] One shared streaming core (SSE/NDJSON reader with AbortSignal, idle timeout, error events, usage, final flush, one retry policy) so the five providers become thin request builders.
+- [x] One shared streaming core (SSE/NDJSON reader with AbortSignal, idle timeout, error events, usage, final flush, one retry policy) so the five providers become thin request builders.
 - [ ] Native tool-calling adapters for OpenAI, Gemini, Grok and Ollama, so agent skills aren't Claude-only.
 - [ ] Per-skill `provider` / `model` / `max_output_tokens` frontmatter (already promised in CHANGELOG), plus a real output-token setting.
 - [ ] Prompt caching for the system prompt and tool definitions; per-run spend cap.
 - [ ] Use Obsidian's search/metadata index for `search_vault`.
 - [ ] Pinned-commit, opt-in skill installs with a manifest and hash list; replace the silent first-run download.
-- [ ] CLI providers: streaming JSON output modes, read-only permission presets, timeout/kill, Windows `.cmd` support, optional API fallback.
+- [x] CLI providers: streaming JSON output modes, read-only permission presets, timeout/kill, Windows `.cmd` support, optional API fallback.
 - [ ] Secure key storage (Obsidian secret storage / OS keychain when available) and a sync-safe mode that keeps keys out of data.json.
 - [ ] Build/release: eslint with the Obsidian plugin rules, `typecheck` script, version-bump script covering manifest/package/versions/CHANGELOG, aligned tag style, pinned `obsidian` types, newer esbuild/vitest, removal of the 2.7 MB dead data file.
 - [ ] Integration tests with recorded SSE fixtures (chunk splits, error events, max_tokens), and chat-lifecycle tests (note switch, edit, reload, sidebar session select, stop/resend).
