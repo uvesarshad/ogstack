@@ -3,24 +3,33 @@ import process from "process";
 import { builtinModules } from "node:module";
 import fs from "fs";
 import path from "path";
+import { resolveVaultPluginDir } from "./scripts/lib/vault-path.mjs";
 
 const prod = process.argv[2] === "production";
 
 // ── Read optional VAULT_PATH from .env ────────────────────────────────────────
+// The vault root must already exist and contain `.obsidian`; otherwise the vault
+// sync is skipped with a warning, so a typo in .env can't create stray folders.
 let vaultPluginDir = null;
-try {
-  const env = fs.readFileSync(".env", "utf8");
-  const match = env.match(/^VAULT_PATH=(.+)$/m);
+{
+  let env = null;
+  try {
+    env = fs.readFileSync(".env", "utf8");
+  } catch {
+    // No .env — outputs only to repo root
+  }
+  const match = env && env.match(/^VAULT_PATH=(.+)$/m);
   if (match) {
-    const raw = match[1].trim().replace(/^["']|["']$/g, "");
-    vaultPluginDir = path.join(raw, ".obsidian", "plugins", "ogstack");
-    if (!fs.existsSync(vaultPluginDir)) {
-      fs.mkdirSync(vaultPluginDir, { recursive: true });
-      console.log(`Created plugin folder: ${vaultPluginDir}`);
+    const { dir, warning } = resolveVaultPluginDir(match[1], fs);
+    if (warning) console.warn(`  ! ${warning}`);
+    if (dir) {
+      vaultPluginDir = dir;
+      if (!fs.existsSync(vaultPluginDir)) {
+        fs.mkdirSync(vaultPluginDir, { recursive: true });
+        console.log(`Created plugin folder: ${vaultPluginDir}`);
+      }
     }
   }
-} catch {
-  // No .env — outputs only to repo root
 }
 
 // Production builds always emit to the repo root (so `git clone` users and

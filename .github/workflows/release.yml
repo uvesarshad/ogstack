@@ -1,9 +1,11 @@
 name: Release
 
+# Obsidian and BRAT need the tag to equal the manifest version EXACTLY, with no
+# leading "v": push `0.3.0`, never `v0.3.0`. See RELEASING.md.
 on:
   push:
     tags:
-      - "v*"
+      - "[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: write
@@ -25,24 +27,42 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # manifest.json == package.json == tag; versions.json and CHANGELOG.md have the version.
+      - name: Check version sync
+        run: node scripts/check-version-sync.mjs "${GITHUB_REF_NAME}"
+
+      - name: Type check
+        run: npm run typecheck
+
       - name: Run tests
         run: npm test
 
       - name: Build
         run: npm run build
 
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          awk -v v="${GITHUB_REF_NAME}" '
+            index($0, "## [" v "]") == 1 { f = 1; next }
+            /^## \[/ { f = 0 }
+            f
+          ' CHANGELOG.md > release-notes.md
+          test -s release-notes.md || { echo "No CHANGELOG section for ${GITHUB_REF_NAME}"; exit 1; }
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
             main.js
+            manifest.json
             styles.css
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ github.ref_name }}
+          body_path: release-notes.md
           files: |
             main.js
             manifest.json
             styles.css
-          generate_release_notes: true
