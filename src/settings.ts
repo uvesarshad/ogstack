@@ -1,7 +1,12 @@
 import { App, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { getApiKey, getModel, hasCredentials, isCliProvider, isCloudProvider } from "./credentials";
 import { isSafeCliPath, isSafeModelName } from "./providers/cli";
-import { getProvider, getScoutProvider } from "./providers/provider-interface";
+import { DEFAULT_MODELS, defaultScoutModel, modelSuggestions } from "./providers/models";
+import { listOllamaModels } from "./providers/ollama";
+import { isDesktop } from "./providers/platform";
+import { estimatePrompt, describeScoutChoice } from "./providers/health";
+import { resolveScoutTarget } from "./providers/scout-target";
+import { getProvider, getProviderFor, getScoutProvider } from "./providers/provider-interface";
 import { describeProviderError } from "./skill-runner";
 import { getBarHotkeyLabel } from "./welcome-modal";
 
@@ -33,6 +38,8 @@ export interface GStackSettings {
   allowedWriteFolders: string[];
   // Output token cap sent to providers that support one (A30).
   maxOutputTokens: number;
+  // Agent runs stop once input + output tokens across all rounds pass this. 0 = no limit.
+  agentMaxRunTokens: number;
   hasSeenWelcome: boolean;
   // True once the bundled gstack skills were written; stops re-seeding (A33).
   gstackSkillsWritten: boolean;
@@ -88,6 +95,7 @@ export const DEFAULT_SETTINGS: GStackSettings = {
   excludeFrontmatterKey: "private",
   allowedWriteFolders: [],
   maxOutputTokens: 8192,
+  agentMaxRunTokens: 0,
   hasSeenWelcome: false,
   gstackSkillsWritten: false,
   cloudDisclosureAccepted: false,
@@ -116,6 +124,9 @@ export function migrateSettings(raw: Partial<GStackSettings> | null | undefined)
   merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
   merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
   merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
+
+  const cap = Number(merged.agentMaxRunTokens);
+  merged.agentMaxRunTokens = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
 
   const provider = merged.provider;
   if (merged.apiKeys[provider] === undefined && typeof merged.apiKey === "string" && merged.apiKey) {
@@ -160,26 +171,22 @@ const API_KEY_LINKS: Record<ProviderId, string> = {
   "gemini-cli": "Uses your Gemini CLI auth (run `gemini auth` in terminal first).",
 };
 
-// Local display hints only. The providers area exports DEFAULT_MODELS /
-// defaultScoutModel(); switch to those once they land.
-const MODEL_PLACEHOLDERS: Record<ProviderId, string> = {
-  claude: "claude-sonnet-4-6",
-  openai: "gpt-4o",
-  gemini: "gemini-2.0-flash",
-  grok: "grok-2-latest",
-  ollama: "llama3.2",
+// Display hints. API providers use the shared defaults (so a retired default is
+// fixed in one place, A68); the CLI providers pick their own model and take aliases.
+const CLI_PLACEHOLDERS: Partial<Record<ProviderId, string>> = {
   "claude-cli": "sonnet",
   "codex-cli": "gpt-5",
   "gemini-cli": "gemini-2.5-pro",
 };
 
-const SCOUT_MODEL_HINTS: Partial<Record<ProviderId, string>> = {
-  claude: "claude-haiku-4-5",
-  openai: "gpt-4o-mini",
-  gemini: "gemini-2.0-flash-lite",
-  grok: "grok-2-latest",
-  ollama: "a small local model such as llama3.2",
-};
+function modelPlaceholder(provider: ProviderId): string {
+  return DEFAULT_MODELS[provider] || CLI_PLACEHOLDERS[provider] || "";
+}
+
+function scoutModelHint(provider: ProviderId): string {
+  if (provider === "ollama") return "a small local model such as llama3.2";
+  return defaultScoutModel(provider);
+}
 
 // ── Validation helpers (audit A34, A81) ───────────────────────────
 
@@ -338,6 +345,41 @@ async function pingProvider(
   }
 }
 
+// Pings the ranking (Scout) provider.
+export async function testScoutConnection(
+  settings: GStackSettings,
+  cwd: string | undefined,
+  timeoutMs: number = TEST_TIMEOUT_MS
+): Promise<ConnectionResult> {
+  const inherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
+  const scoutId = (inherit ? settings.provider : settings.scoutProvider) as ProviderId;
+  const scoutHost = inherit ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost;
+  const scoutHasKey = inherit
+    ? hasCredentials(settings)
+    : !isCloudProvider(scoutId) || settings.scoutApiKey.trim() !== "" || getApiKey(settings, scoutId).trim() !== "";
+  if (!scoutHasKey) {
+    return { ok: false, level: "err", message: "Note ranking: no API key set for the ranking provider." };
+  }
+  const r = await pingProvider(() => getScoutProvider(settings, cwd), { provider: scoutId, ollamaHost: scoutHost }, timeoutMs);
+  return { ...r, message: `Note ranking: ${r.message}` };
+}
+
+// Pings any one provider with its own key and saved model (provider health panel).
+export async function testProviderConnection(
+  settings: GStackSettings,
+  provider: ProviderId,
+  cwd: string | undefined,
+  timeoutMs: number = TEST_TIMEOUT_MS
+): Promise<ConnectionResult> {
+  if (isCliProvider(provider) && !isDesktop()) {
+    return { ok: false, level: "err", message: "needs Obsidian Desktop; command-line providers cannot run on mobile." };
+  }
+  if (!hasCredentials(settings, provider)) {
+    return { ok: false, level: "err", message: `no API key set for ${PROVIDER_LABELS[provider]} — paste one in its settings first.` };
+  }
+  return pingProvider(() => getProviderFor(settings, { provider }, cwd), { provider, ollamaHost: settings.ollamaHost }, timeoutMs);
+}
+
 // Pings the main provider and, when it is on, the ranking (Scout) provider.
 export async function testConnection(
   settings: GStackSettings,
@@ -357,24 +399,7 @@ export async function testConnection(
     results.push({ ...r, message: `Main provider: ${r.message}` });
   }
 
-  if (settings.scoutEnabled) {
-    const inherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
-    const scoutId = (inherit ? settings.provider : settings.scoutProvider) as ProviderId;
-    const scoutHost = inherit ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost;
-    const scoutHasKey = inherit
-      ? hasCredentials(settings)
-      : !isCloudProvider(scoutId) || settings.scoutApiKey.trim() !== "" || getApiKey(settings, scoutId).trim() !== "";
-    if (!scoutHasKey) {
-      results.push({ ok: false, level: "err", message: "Note ranking: no API key set for the ranking provider." });
-    } else {
-      const r = await pingProvider(
-        () => getScoutProvider(settings, cwd),
-        { provider: scoutId, ollamaHost: scoutHost },
-        timeoutMs
-      );
-      results.push({ ...r, message: `Note ranking: ${r.message}` });
-    }
-  }
+  if (settings.scoutEnabled) results.push(await testScoutConnection(settings, cwd, timeoutMs));
   return results;
 }
 
@@ -389,8 +414,35 @@ interface PluginWithSettings extends Plugin {
   installGstackSkills?(): Promise<void>;
 }
 
+const CLI_DESKTOP_NOTE =
+  "Command-line providers (Claude Code, Codex, Gemini CLI) run a program on your computer, so they only work in Obsidian Desktop. On mobile, pick an API provider (Claude, OpenAI, Gemini, Grok) or a reachable Ollama server.";
+
+// Providers offered in a dropdown. Command-line ones are left out on mobile
+// (the one currently saved stays visible, marked, so nothing silently changes).
+function providerChoices(current: string, withInherit = false): Array<[string, string]> {
+  const desktop = isDesktop();
+  const out: Array<[string, string]> = [];
+  if (withInherit) out.push(["inherit", "Inherit from main provider"]);
+  for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+    if (isCliProvider(value) && !desktop) {
+      if (value === current) out.push([value, `${label} — desktop only, not available on mobile`]);
+      continue;
+    }
+    out.push([value, label]);
+  }
+  return out;
+}
+
+interface OllamaListing {
+  models: string[];
+  error?: string;
+}
+
 export class GStackSettingTab extends PluginSettingTab {
   plugin: PluginWithSettings;
+  // Installed Ollama models by host (filled by the Refresh buttons) so the
+  // picker survives re-renders. Never fetched automatically.
+  private ollamaListings = new Map<string, OllamaListing>();
 
   constructor(app: App, plugin: PluginWithSettings) {
     super(app, plugin);
@@ -412,6 +464,150 @@ export class GStackSettingTab extends PluginSettingTab {
     void this.plugin.flushSettings?.();
   }
 
+  // A pick-from-list row under a model text field. Free text stays allowed in the
+  // field above; choosing here fills it in. For Ollama the list is the set of
+  // models actually installed, loaded on demand with Refresh (a failure is shown
+  // in plain words and never blocks typing a name).
+  private addModelPicker(opts: {
+    name: string;
+    provider: ProviderId;
+    host: string;
+    current: () => string;
+    choose: (value: string) => void;
+    scout?: boolean;
+  }): void {
+    const { provider, host } = opts;
+    const isOllama = provider === "ollama";
+    const listing = isOllama ? this.ollamaListings.get(host) : undefined;
+    const setting = new Setting(this.containerEl).setName(opts.name);
+
+    const fallback = opts.scout ? scoutModelHint(provider) : DEFAULT_MODELS[provider];
+    const options: Array<[string, string]> = [
+      ["", fallback ? `Default (${fallback})` : "Default (the command-line tool picks its own)"],
+    ];
+    const names = isOllama && listing && !listing.error ? listing.models : modelSuggestions(provider);
+    for (const m of names) options.push([m, m]);
+    const current = opts.current();
+    if (current && !names.includes(current)) options.push([current, `${current} (custom)`]);
+
+    let desc = "Suggested models. You can also type any model name in the field above.";
+    if (isOllama) {
+      if (!listing) desc = "Press Refresh to list the models installed on your Ollama server. You can also type any model name in the field above.";
+      else if (listing.error) desc = `Could not load the model list: ${listing.error}. Start Ollama and press Refresh, or type a model name above.`;
+      else if (listing.models.length === 0) desc = `No models are installed on ${host} yet. Run “ollama pull llama3.2” in a terminal, then press Refresh.`;
+      else desc = `${listing.models.length} model${listing.models.length === 1 ? "" : "s"} installed on ${host}. You can also type any model name above.`;
+    }
+    setting.setDesc(desc);
+
+    setting.addDropdown((dd) => {
+      for (const [value, label] of options) dd.addOption(value, label);
+      dd.setValue(current);
+      dd.onChange((value) => opts.choose(value));
+    });
+
+    if (isOllama) {
+      setting.addButton((btn) => {
+        btn.setButtonText("Refresh").onClick(async () => {
+          btn.setDisabled(true);
+          try {
+            const found = await listOllamaModels(host);
+            this.ollamaListings.set(host, { models: found.map((m) => m.name) });
+          } catch (err: unknown) {
+            this.ollamaListings.set(host, {
+              models: [],
+              error: describeProviderError(err, { provider: "ollama", ollamaHost: host }),
+            });
+          } finally {
+            btn.setDisabled(false);
+          }
+          this.display();
+        });
+      });
+    }
+  }
+
+  private async activeNoteText(): Promise<string> {
+    try {
+      const file = this.app.workspace.getActiveFile();
+      if (!file) return "";
+      return (await this.app.vault.cachedRead(file)) ?? "";
+    } catch {
+      return "";
+    }
+  }
+
+  private vaultCwd(): string | undefined {
+    const adapter = this.app.vault.adapter as { getBasePath?: () => string; basePath?: string };
+    return typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+  }
+
+  // Provider health: one row per provider that is in use or set up, a note on the
+  // ranking model, and a size estimate against the context window.
+  private renderHealth(containerEl: HTMLElement, settings: GStackSettings): void {
+    new Setting(containerEl).setName("Provider health").setHeading();
+
+    const scout = settings.scoutEnabled ? resolveScoutTarget(settings) : null;
+    const shown: ProviderId[] = [];
+    for (const id of Object.keys(PROVIDER_LABELS) as ProviderId[]) {
+      const inUse = id === settings.provider || scout?.provider === id;
+      const ready = isCloudProvider(id) && getApiKey(settings, id).trim() !== "";
+      if (inUse || ready) shown.push(id);
+    }
+
+    for (const id of shown) {
+      const row = new Setting(containerEl).setName(PROVIDER_LABELS[id]);
+      const model = getModel(settings, id).trim() || DEFAULT_MODELS[id];
+      const who = id === settings.provider ? "Main provider" : "Also set up";
+      const base = `${who}. Model: ${model || "the command-line tool's own default"}.`;
+      if (isCliProvider(id) && !isDesktop()) {
+        row.setDesc(`${base} Not available on mobile.`);
+        continue;
+      }
+      const state = hasCredentials(settings, id) ? "Ready to test." : "No API key set yet.";
+      row.setDesc(`${base} ${state}`);
+      row.addButton((btn) => {
+        btn.setButtonText("Test").onClick(async () => {
+          btn.setDisabled(true);
+          row.setDesc(`${base} Testing…`);
+          try {
+            const r = await testProviderConnection(settings, id, this.vaultCwd());
+            row.setDesc(`${base} ${r.level === "ok" ? "✓" : r.level === "warn" ? "⚠" : "✕"} ${r.message}`);
+            row.settingEl.classList.toggle("mod-warning", r.level !== "ok");
+          } finally {
+            btn.setDisabled(false);
+          }
+        });
+      });
+    }
+
+    const scoutRow = new Setting(containerEl).setName("Note ranking model").setDesc(describeScoutChoice(settings));
+    if (settings.scoutEnabled) {
+      scoutRow.addButton((btn) => {
+        btn.setButtonText("Test").onClick(async () => {
+          btn.setDisabled(true);
+          const base = describeScoutChoice(settings);
+          scoutRow.setDesc(`${base} Testing…`);
+          try {
+            const r = await testScoutConnection(settings, this.vaultCwd());
+            scoutRow.setDesc(`${base} ${r.level === "ok" ? "✓" : r.level === "warn" ? "⚠" : "✕"} ${r.message}`);
+            scoutRow.settingEl.classList.toggle("mod-warning", r.level !== "ok");
+          } finally {
+            btn.setDisabled(false);
+          }
+        });
+      });
+    }
+
+    const sizeRow = new Setting(containerEl).setName("Request size").setDesc(estimatePrompt(settings).text);
+    // Refine with the open note once it is read; never blocks or fails the panel.
+    void this.activeNoteText().then((text) => {
+      if (!text) return;
+      const est = estimatePrompt(settings, text);
+      sizeRow.setDesc(est.text);
+      sizeRow.settingEl.classList.toggle("mod-warning", est.level !== "ok");
+    });
+  }
+
   display(): void {
     const { containerEl } = this;
     const settings = this.plugin.settings;
@@ -426,7 +622,7 @@ export class GStackSettingTab extends PluginSettingTab {
       .setName("AI provider")
       .setDesc("Which AI service runs your skills. Each provider keeps its own key and model.")
       .addDropdown((dd) => {
-        for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+        for (const [value, label] of providerChoices(provider)) {
           dd.addOption(value, label);
         }
         dd.setValue(provider);
@@ -457,29 +653,47 @@ export class GStackSettingTab extends PluginSettingTab {
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
 
-    const modelHelp = `Leave blank for the provider default (${MODEL_PLACEHOLDERS[provider]}).`;
+    if (!isDesktop()) {
+      containerEl.createEl("p", { cls: "setting-item-description gstack-cli-mobile-note", text: CLI_DESKTOP_NOTE });
+    }
+
+    const modelHelp = `Leave blank for the provider default (${modelPlaceholder(provider)}). Pick from the list below or type any model name.`;
     const modelSetting = new Setting(containerEl).setName("Model").setDesc(modelHelp);
+    let modelText: { setValue(v: string): unknown } | undefined;
+    // Shared by typing and picking, so both get the same validation and warning.
+    const applyModel = (value: string) => {
+      const trimmed = value.trim();
+      if (!isSafeModelName(trimmed)) {
+        modelSetting.setDesc("Model name rejected — allowed characters: letters, digits, ._:-/");
+        modelSetting.settingEl.classList.add("mod-warning");
+        return;
+      }
+      const warning = modelMismatchWarning(provider, trimmed);
+      modelSetting.setDesc(warning ?? modelHelp);
+      modelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
+      settings.models[provider] = trimmed;
+      this.saveSoon();
+    };
     modelSetting.addText((text) => {
-      text.setPlaceholder(`Default (${MODEL_PLACEHOLDERS[provider]})`).setValue(getModel(settings, provider));
-      text.onChange((value) => {
-        const trimmed = value.trim();
-        if (!isSafeModelName(trimmed)) {
-          modelSetting.setDesc("Model name rejected — allowed characters: letters, digits, ._:-/");
-          modelSetting.settingEl.classList.add("mod-warning");
-          return;
-        }
-        const warning = modelMismatchWarning(provider, trimmed);
-        modelSetting.setDesc(warning ?? modelHelp);
-        modelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
-        settings.models[provider] = trimmed;
-        this.saveSoon();
-      });
+      modelText = text;
+      text.setPlaceholder(`Default (${modelPlaceholder(provider)})`).setValue(getModel(settings, provider));
+      text.onChange(applyModel);
     });
     const initialWarning = modelMismatchWarning(provider, getModel(settings, provider));
     if (initialWarning) {
       modelSetting.setDesc(initialWarning);
       modelSetting.settingEl.classList.add("mod-warning");
     }
+    this.addModelPicker({
+      name: "Model list",
+      provider,
+      host: settings.ollamaHost,
+      current: () => getModel(settings, provider).trim(),
+      choose: (value) => {
+        modelText?.setValue(value);
+        applyModel(value);
+      },
+    });
 
     const ollamaHelp = "URL of your Ollama server. Streams tokens as the model generates.";
     const ollamaHostSetting = new Setting(containerEl).setName("Ollama host").setDesc(ollamaHelp);
@@ -540,7 +754,9 @@ export class GStackSettingTab extends PluginSettingTab {
         this.saveSoon();
       });
     });
-    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider));
+    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider) || !isDesktop());
+
+    this.renderHealth(containerEl, settings);
 
     // --- Context ---
     new Setting(containerEl).setName("Context").setHeading();
@@ -562,7 +778,7 @@ export class GStackSettingTab extends PluginSettingTab {
 
     const outTokensSetting = new Setting(containerEl)
       .setName("Max output tokens")
-      .setDesc("Upper limit on the length of each reply. If a reply hits this limit you get a notice that it was cut off.");
+      .setDesc("Upper limit on the length of each reply (in tokens). If a reply hits this limit you get a notice that it was cut off. A skill can set its own limit with max_output_tokens in its SKILL.md.");
     outTokensSetting.addSlider((slider) => {
       const valueEl = outTokensSetting.settingEl.createEl("span", { text: String(settings.maxOutputTokens) });
       valueEl.style.marginLeft = "8px";
@@ -602,31 +818,44 @@ export class GStackSettingTab extends PluginSettingTab {
       });
 
     const effectiveScout = (settings.scoutProvider === "inherit" || !settings.scoutProvider ? provider : settings.scoutProvider) as ProviderId;
-    const scoutHint = SCOUT_MODEL_HINTS[effectiveScout];
+    const scoutHint = scoutModelHint(effectiveScout);
     const scoutModelHelp = `Leave blank to use a small, cheap default for the ranking provider${scoutHint ? ` (for example ${scoutHint})` : ""}. Must be a model that provider offers.`;
     const scoutModelSetting = new Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);
+    let scoutText: { setValue(v: string): unknown } | undefined;
+    const applyScoutModel = (value: string) => {
+      const trimmed = value.trim();
+      if (!isSafeModelName(trimmed)) {
+        scoutModelSetting.setDesc("Model name rejected — allowed characters: letters, digits, ._:-/");
+        scoutModelSetting.settingEl.classList.add("mod-warning");
+        return;
+      }
+      const warning = modelMismatchWarning(effectiveScout, trimmed);
+      scoutModelSetting.setDesc(warning ?? scoutModelHelp);
+      scoutModelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
+      settings.scoutModel = trimmed;
+      this.saveSoon();
+    };
     scoutModelSetting.addText((text) => {
-      text.setPlaceholder("Default for the ranking provider").setValue(settings.scoutModel).onChange((value) => {
-        const trimmed = value.trim();
-        if (!isSafeModelName(trimmed)) {
-          scoutModelSetting.setDesc("Model name rejected — allowed characters: letters, digits, ._:-/");
-          scoutModelSetting.settingEl.classList.add("mod-warning");
-          return;
-        }
-        const warning = modelMismatchWarning(effectiveScout, trimmed);
-        scoutModelSetting.setDesc(warning ?? scoutModelHelp);
-        scoutModelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
-        settings.scoutModel = trimmed;
-        this.saveSoon();
-      });
+      scoutText = text;
+      text.setPlaceholder("Default for the ranking provider").setValue(settings.scoutModel).onChange(applyScoutModel);
+    });
+    this.addModelPicker({
+      name: "Ranking model list",
+      provider: effectiveScout,
+      host: settings.scoutProvider === "inherit" || !settings.scoutProvider ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost,
+      current: () => (settings.scoutModel ?? "").trim(),
+      scout: true,
+      choose: (value) => {
+        scoutText?.setValue(value);
+        applyScoutModel(value);
+      },
     });
 
     new Setting(containerEl)
       .setName("Ranking provider")
       .setDesc("Which provider runs the ranking. “Inherit” reuses your main provider and its key; pick another (for example a cheap Gemini key) if your main provider is a CLI.")
       .addDropdown((dd) => {
-        dd.addOption("inherit", "Inherit from main provider");
-        for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+        for (const [value, label] of providerChoices(settings.scoutProvider, true)) {
           dd.addOption(value, label);
         }
         dd.setValue(settings.scoutProvider);
@@ -666,7 +895,7 @@ export class GStackSettingTab extends PluginSettingTab {
         this.saveSoon();
       });
     });
-    scoutCliSetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCliProvider(sp));
+    scoutCliSetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCliProvider(sp) || !isDesktop());
 
     const scoutOllamaHelp = "Ollama URL for ranking, if ranking uses Ollama.";
     const scoutOllamaSetting = new Setting(containerEl).setName("Ranking Ollama host").setDesc(scoutOllamaHelp);
@@ -778,6 +1007,26 @@ export class GStackSettingTab extends PluginSettingTab {
           this.saveNow();
         });
       });
+
+    const tokenLimitHelp =
+      "Stops an agent run once it has used about this many tokens (your notes and the replies, counted over every step). Leave at 0 for no limit.";
+    const tokenLimitSetting = new Setting(containerEl).setName("Agent token limit").setDesc(tokenLimitHelp);
+    tokenLimitSetting.addText((text) => {
+      text.setPlaceholder("0 (no limit)").setValue(settings.agentMaxRunTokens > 0 ? String(settings.agentMaxRunTokens) : "");
+      text.onChange((value) => {
+        const v = value.trim();
+        const n = v === "" ? 0 : Number(v);
+        if (!Number.isInteger(n) || n < 0) {
+          tokenLimitSetting.setDesc("Enter a whole number of tokens, or 0 for no limit (not saved).");
+          tokenLimitSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        tokenLimitSetting.setDesc(tokenLimitHelp);
+        tokenLimitSetting.settingEl.classList.remove("mod-warning");
+        settings.agentMaxRunTokens = n;
+        this.saveSoon();
+      });
+    });
 
     new Setting(containerEl)
       .setName("Folders agents may write to")

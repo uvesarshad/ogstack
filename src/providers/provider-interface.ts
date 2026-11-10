@@ -1,5 +1,6 @@
 import { GStackSettings, ProviderId } from "../settings";
-import { getApiKey, getModel } from "../credentials";
+import { getApiKey, getModel, isCliProvider } from "../credentials";
+import { cliUnavailableOnMobile, isDesktop } from "./platform";
 import { ClaudeProvider } from "./claude";
 import { CliProvider, CliKind } from "./cli";
 import { GeminiProvider } from "./gemini";
@@ -7,6 +8,7 @@ import { GrokProvider } from "./grok";
 import { OllamaProvider } from "./ollama";
 import { OpenAIProvider } from "./openai";
 import { DEFAULT_MODELS, defaultScoutModel } from "./models";
+import { resolveScoutTarget } from "./scout-target";
 
 export { DEFAULT_MODELS, defaultScoutModel };
 
@@ -44,12 +46,38 @@ export interface LLMProvider {
 }
 
 function unknownProvider(p: unknown): Error {
-  return new Error(`Unknown provider "${String(p)}". Choose a provider in Settings → ogstack.`);
+  return new Error(
+    `Unknown provider "${String(p)}". Choose a provider in Settings → ogstack. Known providers: ${Object.keys(DEFAULT_MODELS).join(", ")}.`
+  );
 }
 
-export function getProvider(settings: GStackSettings, cwd?: string): LLMProvider {
-  const provider = settings.provider;
-  const model = getModel(settings, provider);
+export interface ProviderOverride {
+  /** Provider id to use instead of settings.provider (e.g. from a skill's frontmatter). */
+  provider?: string;
+  /** Model to use instead of that provider's saved model. */
+  model?: string;
+}
+
+/** True when `p` is one of the provider ids ogstack knows. */
+export function isKnownProvider(p: unknown): p is ProviderId {
+  return typeof p === "string" && Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, p);
+}
+
+/**
+ * Provider for one run, optionally overridden per skill. The key and the saved
+ * model are always looked up for the provider actually used (never borrowed from
+ * the main provider). An unknown provider id is a clear error.
+ */
+export function getProviderFor(
+  settings: GStackSettings,
+  override: ProviderOverride = {},
+  cwd?: string
+): LLMProvider {
+  const wanted = override.provider?.trim() || settings.provider;
+  if (!isKnownProvider(wanted)) throw unknownProvider(wanted);
+  const provider: ProviderId = wanted;
+  if (isCliProvider(provider) && !isDesktop()) throw cliUnavailableOnMobile(provider);
+  const model = override.model?.trim() || getModel(settings, provider);
   const key = getApiKey(settings, provider);
   switch (provider) {
     case "claude":
@@ -73,10 +101,9 @@ export function getProvider(settings: GStackSettings, cwd?: string): LLMProvider
   }
 }
 
-// Before per-provider scout defaults existed this Gemini model was saved as
-// everyone's scout model. Seen on a non-Gemini scout it is an untouched default,
-// not a choice the user made, so it is ignored there.
-const LEGACY_SCOUT_MODEL = "gemini-2.0-flash-lite";
+export function getProvider(settings: GStackSettings, cwd?: string): LLMProvider {
+  return getProviderFor(settings, {}, cwd);
+}
 
 export function getScoutProvider(settings: GStackSettings, cwd?: string): LLMProvider {
   // "inherit" means reuse the main provider's credentials (just with the scout model).
@@ -91,11 +118,7 @@ export function getScoutProvider(settings: GStackSettings, cwd?: string): LLMPro
   }
 
   // scoutModel if set, else the provider's cheap scout model, else the main model.
-  const explicit = (settings.scoutModel ?? "").trim();
-  const untouchedLegacy = explicit === LEGACY_SCOUT_MODEL && scoutProviderId !== "gemini";
-  const mainModel = getModel(settings, scoutProviderId) || DEFAULT_MODELS[scoutProviderId];
-  const scoutModel =
-    (explicit && !untouchedLegacy ? explicit : "") || defaultScoutModel(scoutProviderId) || mainModel;
+  const scoutModel = resolveScoutTarget(settings)?.model ?? DEFAULT_MODELS[scoutProviderId];
 
   switch (scoutProviderId) {
     case "claude":
@@ -111,6 +134,7 @@ export function getScoutProvider(settings: GStackSettings, cwd?: string): LLMPro
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
+      if (!isDesktop()) throw cliUnavailableOnMobile(scoutProviderId);
       return new CliProvider(scoutProviderId as CliKind, scoutModel, scoutCliPath, cwd);
     default:
       throw unknownProvider(scoutProviderId);

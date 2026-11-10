@@ -21,8 +21,18 @@ vi.mock("../context-builder", async () => {
     formatVaultContext: vi.fn(),
   };
 });
-vi.mock("../context-scout", () => ({ scoutContext: vi.fn(), applyScoutResults: vi.fn((ctx: unknown) => ctx) }));
-vi.mock("../providers/provider-interface", () => ({ getProvider: vi.fn(), getScoutProvider: vi.fn() }));
+vi.mock("../context-scout", () => ({
+  scoutContext: vi.fn(),
+  applyScoutResults: vi.fn((ctx: unknown) => ctx),
+  refillWithScoutResults: vi.fn(async (ctx: unknown) => ctx),
+}));
+vi.mock("../providers/provider-interface", () => {
+  const getProvider = vi.fn();
+  // getProviderFor is what runSkill calls; by default it hands back whatever the
+  // tests configured on getProvider, and records its override argument.
+  const getProviderFor = vi.fn((settings: unknown, _override: unknown, cwd: unknown) => getProvider(settings, cwd));
+  return { getProvider, getProviderFor, getScoutProvider: vi.fn() };
+});
 vi.mock("../welcome-modal", async () => {
   const actual = await vi.importActual<typeof import("../welcome-modal")>("../welcome-modal");
   return { ...actual, ensureCloudDisclosure: vi.fn() };
@@ -30,8 +40,8 @@ vi.mock("../welcome-modal", async () => {
 
 import { App, Editor, MarkdownView, TFile } from "obsidian";
 import { buildVaultContext, formatVaultContext } from "../context-builder";
-import { scoutContext } from "../context-scout";
-import { getProvider } from "../providers/provider-interface";
+import { refillWithScoutResults, scoutContext } from "../context-scout";
+import { getProvider, getProviderFor } from "../providers/provider-interface";
 import { ensureCloudDisclosure } from "../welcome-modal";
 import { describeProviderError, extractErrorDetail, resetScoutFailureNotice, runSkill } from "../skill-runner";
 import { migrateSettings, GStackSettings } from "../settings";
@@ -86,6 +96,8 @@ beforeEach(() => {
   vi.mocked(scoutContext).mockReset();
   vi.mocked(ensureCloudDisclosure).mockReset();
   vi.mocked(buildVaultContext).mockReset();
+  vi.mocked(getProviderFor).mockClear();
+  vi.mocked(refillWithScoutResults).mockClear();
 });
 
 describe("runSkill credentials (A37)", () => {
@@ -322,5 +334,113 @@ describe("describeProviderError (A87)", () => {
     expect(extractErrorDetail('{"message":"top"}')).toBe("top");
     expect(extractErrorDetail("x".repeat(500)).length).toBeLessThanOrEqual(160);
     expect(extractErrorDetail(undefined)).toBe("");
+  });
+});
+
+describe("runSkill Scout refill (A21-skill-runner)", () => {
+  it("refills the budget by final score instead of the old synchronous apply", async () => {
+    const { app, settings } = setup({ scoutEnabled: true });
+    const ctx = { candidates: [{ file: new TFile("b.md") }], activeNote: { path: "notes/a.md", content: "x" }, linkedNotes: [] };
+    vi.mocked(buildVaultContext).mockResolvedValue(ctx as never);
+    const results = [{ path: "b.md", score: 0.9, annotation: "relevant" }];
+    vi.mocked(scoutContext).mockResolvedValue(results as never);
+    const refilled = { ...ctx, marker: "refilled" };
+    vi.mocked(refillWithScoutResults).mockResolvedValue(refilled as never);
+    await runSkill(skill, app, settings, reporter());
+    expect(refillWithScoutResults).toHaveBeenCalledTimes(1);
+    const call = vi.mocked(refillWithScoutResults).mock.calls[0];
+    expect(call[0]).toBe(ctx);
+    expect(call[1]).toBe(results);
+    expect(call[2]).toBe(app);
+    expect(call[3]).toBe(0.5);
+    expect(call[4]?.signal).toBeInstanceOf(AbortSignal);
+    expect(vi.mocked(formatVaultContext).mock.calls.at(-1)?.[0]).toBe(refilled);
+  });
+
+  it("keeps the first-pass context when Scout returns nothing", async () => {
+    const { app, settings } = setup({ scoutEnabled: true });
+    const ctx = { candidates: [{ file: new TFile("b.md") }], activeNote: { path: "notes/a.md", content: "x" }, linkedNotes: [] };
+    vi.mocked(buildVaultContext).mockResolvedValue(ctx as never);
+    vi.mocked(scoutContext).mockResolvedValue(null as never);
+    await runSkill(skill, app, settings, reporter());
+    expect(refillWithScoutResults).not.toHaveBeenCalled();
+    expect(vi.mocked(formatVaultContext).mock.calls.at(-1)?.[0]).toBe(ctx);
+  });
+});
+
+describe("runSkill live editor context (A61-skill-runner)", () => {
+  it("passes the editor text and selection to buildVaultContext", async () => {
+    const { app, editor, settings } = setup();
+    (editor.getValue as ReturnType<typeof vi.fn>).mockReturnValue("unsaved edits");
+    (editor as unknown as { getSelection: () => string }).getSelection = () => "  picked words ";
+    await runSkill(skill, app, settings, reporter());
+    const options = vi.mocked(buildVaultContext).mock.calls[0][5];
+    expect(options?.liveText).toBe("unsaved edits");
+    expect(options?.selection).toBe("  picked words ");
+    expect(options?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("omits an empty selection", async () => {
+    const { app, editor, settings } = setup();
+    (editor as unknown as { getSelection: () => string }).getSelection = () => "   ";
+    await runSkill(skill, app, settings, reporter());
+    expect(vi.mocked(buildVaultContext).mock.calls[0][5]?.selection).toBeUndefined();
+  });
+
+  it("ignores an editor that shows a different note than the active file", async () => {
+    const { app, editor, settings } = setup();
+    const view = app.workspace.getActiveViewOfType(MarkdownView as never) as unknown as { file: TFile };
+    view.file = new TFile("other/note.md");
+    (editor.getValue as ReturnType<typeof vi.fn>).mockReturnValue("someone else's text");
+    await runSkill(skill, app, settings, reporter());
+    expect(vi.mocked(buildVaultContext).mock.calls[0][5]?.liveText).toBeUndefined();
+  });
+});
+
+describe("runSkill per-skill overrides", () => {
+  it("runs on the skill's provider and model with its own key, and its own output cap", async () => {
+    const { app, settings, captured } = setup({ apiKeys: { claude: "ck", openai: "ok" } });
+    await runSkill({ ...skill, provider: "openai", model: "gpt-4.1", maxOutputTokens: 777 }, app, settings, reporter());
+    expect(vi.mocked(getProviderFor).mock.calls[0][1]).toEqual({ provider: "openai", model: "gpt-4.1" });
+    expect(captured.request?.maxOutputTokens).toBe(777);
+  });
+
+  it("asks for the skill provider's key, not the main provider's", async () => {
+    const { app, settings } = setup({ apiKeys: { claude: "ck" } });
+    await runSkill({ ...skill, provider: "openai" }, app, settings, reporter());
+    expect(notices.join(" ")).toMatch(/add your openai API key/);
+    expect(getProviderFor).not.toHaveBeenCalled();
+  });
+
+  it("reports an unknown provider clearly and does nothing else", async () => {
+    const { app, settings } = setup();
+    const bar = reporter();
+    await runSkill({ ...skill, provider: "mystery" }, app, settings, bar);
+    expect(notices.join(" ")).toMatch(/provider "mystery".*does not know/);
+    expect(buildVaultContext).not.toHaveBeenCalled();
+  });
+
+  it("uses the settings output cap when the skill sets none", async () => {
+    const { app, settings, captured } = setup({ maxOutputTokens: 4096 });
+    await runSkill(skill, app, settings, reporter());
+    expect(captured.request?.maxOutputTokens).toBe(4096);
+  });
+
+  it("names the skill's provider when it fails", async () => {
+    const { app, settings, setProvider } = setup({ apiKeys: { claude: "ck", openai: "ok" } });
+    setProvider({ stream: async function* () { throw { status: 401, body: "" }; } });
+    const bar = reporter();
+    await runSkill({ ...skill, provider: "openai" }, app, settings, bar);
+    expect(bar.setError.mock.calls[0][0]).toContain("key for openai was rejected");
+  });
+
+  it("checks cloud disclosure against the skill's provider, writing the flag to real settings", async () => {
+    const { app, settings } = setup({ provider: "ollama", apiKeys: { openai: "ok" } });
+    await runSkill({ ...skill, provider: "openai" }, app, settings, reporter());
+    const host = vi.mocked(ensureCloudDisclosure).mock.calls[0][0];
+    expect(host.settings.provider).toBe("openai");
+    host.settings.cloudDisclosureAccepted = true;
+    expect(settings.cloudDisclosureAccepted).toBe(true);
+    expect(settings.provider).toBe("ollama");
   });
 });

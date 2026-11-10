@@ -15,7 +15,7 @@ import {
 // Anthropic content-block shapes for tool use (subset of the full schema).
 export type ClaudeContentBlock =
   | { type: "text"; text: string }
-  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> };
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; providerData?: unknown };
 
 export interface ClaudeMessage {
   role: "user" | "assistant";
@@ -23,7 +23,7 @@ export interface ClaudeMessage {
   // structured arrays for tool_use / tool_result rounds.
   content: string | Array<
     | { type: "text"; text: string }
-    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+    | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; providerData?: unknown }
     | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
   >;
 }
@@ -41,7 +41,10 @@ export interface ClaudeCompletion {
 
 export type ClaudeStreamEvent =
   | { type: "text"; text: string }
-  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  // `inputError` flags arguments that could not be parsed (the call is never run).
+  // `providerData` is opaque per-provider data that must be echoed back with the
+  // call on the next request (Gemini thought signatures); Claude never sets it.
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; inputError?: string; providerData?: unknown }
   | { type: "stop"; stopReason: string }
   // Wave-1 contract: providers emit usage (token counts) and in-stream errors
   // (e.g. overloaded_error) so the agent loop can surface them (audit A30/A65).

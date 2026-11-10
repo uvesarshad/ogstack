@@ -3,18 +3,23 @@
 > Scope: The vault tools an agent skill can call, the write gate, privacy filtering, output caps, and the Claude tool-use loop that runs them.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-12
 
 ## Overview
-Agent skills (`mode: agent`) run on Claude's tool-use API. `runClaudeAgent` (src/agent-loop.ts) streams each round, runs the tools the model asks for through `executeVaultTool` (src/tools/vault-tools.ts), and feeds the results back until the model stops. Tool input comes from the model, and the model may be steered by text inside notes (prompt injection). Every tool therefore treats its input as untrusted and fails closed.
+Agent skills (`mode: agent`) run a tool-use loop. `runAgent` (src/agent/run-agent.ts) picks the provider; `runClaudeAgent` (src/agent-loop.ts) is the Claude entry point it delegates to. Both drive one shared loop (src/agent/loop.ts) that streams each round, runs the tools the model asks for through `executeVaultTool` (src/tools/vault-tools.ts), and feeds the results back until the model stops. Tool input comes from the model, and the model may be steered by text inside notes (prompt injection). Every tool therefore treats its input as untrusted and fails closed.
 
-AGENT NOTE: the agent loop is Claude-only. CLI providers do not go through these tools (see A51 in the audit).
+AGENT NOTE: native tool calling works for claude, openai, grok, gemini and ollama (`supportsNativeTools`). CLI providers do not go through these tools (see A51 in the audit); `runAgent` returns an `unsupported_provider` error event for them.
 
 ## Files
 - src/tools/vault-tools.ts: tool schemas (`VAULT_TOOLS`), `resolveTools`, `validateToolInput`, `executeVaultTool`, and the read tools.
 - src/tools/write-gate.ts: `checkWritePath`, `gatedWrite`, snapshots, `confirmWrite` handling.
 - src/tools/tool-paths.ts: `normaliseVaultPath` and folder helpers (pure, no App access).
-- src/agent-loop.ts: `runClaudeAgent`, `buildPriorMessages`, the `AgentEvent` union.
+- src/agent-loop.ts: `runClaudeAgent` and re-exports (`buildPriorMessages`, `AgentEvent`, caps). Source-compatible entry point for callers.
+- src/agent/types.ts: `AgentEvent`, `AgentCommonArgs`, `ClaudeAgentArgs`, `AgentRunArgs`.
+- src/agent/shared.ts: caps, `buildPriorMessages`, usage maths and `runToolCalls`, the one guarded tool executor (allow-list, validation, write gate, privacy, caps).
+- src/agent/loop.ts: `runAgentLoop(args, adapter)`, the provider-neutral loop.
+- src/agent/run-agent.ts: `runAgent`, `supportsNativeTools`. src/agent/runtime.ts: `resolveSkillRuntime`.
+- src/agent/adapters/: `openai.ts` (OpenAI and Grok), `gemini.ts`, `ollama.ts`, plus `schema.ts` (schema conversion) and `stream.ts` (`streamWithMachine`, `WireMachine`).
 - src/privacy.ts: `isExcluded` / `isExcludedPath` (shared with context and mentions; frozen contract).
 
 ## Tools
@@ -81,11 +86,12 @@ The frontmatter flag applies even when the caller passes no privacy options.
 AGENT AVOID: adding fallbacks that "fix" a bad path. Refuse, and let the model retry.
 AGENT NOTE: whether `..` or symlinks escape the vault in real Obsidian **needs a live check**. Here `..` is refused before any vault call.
 
-## Agent loop (src/agent-loop.ts)
-`runClaudeAgent(args)` takes the existing arguments plus these optional ones:
+## Agent loop (src/agent/loop.ts, src/agent-loop.ts)
+`runClaudeAgent(args)` and `runAgent(args)` take the same arguments (`runAgent` adds `provider` and `ollamaHost`; a blank `model` means the provider default). Optional ones:
 - `excludeFolders`, `excludeFrontmatterKey`, `allowedWriteFolders`, `confirmWrite`, `snapshotFolder`: passed through to the tools;
 - `maxCumulativeToolChars` (default 120,000; clamped to 1,000-1,000,000);
-- `maxOutputTokens`: passed to `new ClaudeProvider(apiKey, model, { maxOutputTokens })`;
+- `maxOutputTokens`: output cap (Claude, Gemini `generationConfig`, Ollama `num_predict`). Not sent to OpenAI or Grok (see llm-providers.md);
+- `maxRunTokens` (settings.agentMaxRunTokens): see Per-run cap;
 - `priorMessages` entries may carry `toolCalls` (the `ToolCall` shape from chat-store.ts).
 
 Rounds and limits:
@@ -110,10 +116,15 @@ Rounds and limits:
   - `truncated_tool_call`: `max_tokens` arrived while a tool call was pending, so it was not run;
   - `no_tool_call`: stop reason `tool_use` but no call arrived;
   - `round_limit`;
-  - `tool_budget`.
-- `done {stopReason, rounds, usage, toolChars}`: emitted only on a clean finish, including after a `max_tokens` warning on plain text. `usage` is summed across rounds (per round, each field takes the max it reported).
+  - `tool_budget`;
+  - `run_cap`: the per-run token cap was exceeded (also carries `usage`);
+  - `unsupported_provider`: `runAgent` was given a CLI provider.
+- `done {stopReason, rounds, usage, toolChars, totalTokens?}`: emitted only on a clean finish, including after a `max_tokens` warning on plain text. `usage` is summed across rounds (per round, each field takes the max it reported); `totalTokens` is input + output across the run.
 
 The UI must treat a run that ends without `done` as incomplete.
+
+### Per-run cap
+`maxRunTokens` (> 0; unset, 0, negative or NaN = unlimited) stops the run with error `run_cap` as soon as input + output tokens across all rounds exceed it, checked on every usage event and after each round. Cache tokens are not counted (providers disagree on whether they are inside the input count). A dollar cap is not implemented: there is no price table.
 
 ### Cut-off tool calls (A30)
 A `tool_use` event carrying a string `inputError` (an optional field a provider may add when its JSON failed to parse), or a non-object `input`, is never executed. It gets an `is_error` tool_result. A call whose input fell back to `{}` fails validation when the tool has required fields.
@@ -132,10 +143,23 @@ An assistant message whose `toolCalls` all meet these conditions becomes `assist
 
 Outputs are truncated to 2,000 chars each, and replayed tool data totals at most 24,000 chars. Otherwise the message degrades to `[Notes already read: a.md, … . Other tools used: …]` ahead of the reply text. Empty messages are dropped and repeated roles merged, so tool_result blocks always directly follow their tool_use.
 
+## Provider adapters (src/agent/adapters/)
+The loop keeps history in the Anthropic block shape. An adapter converts it to its wire format, streams one round through the shared stream core, and yields neutral events (`text`, `tool_use`, `usage`, `error`, `stop`). A `WireMachine` (pure `feed(json)` / `end()`) does the parsing, so recorded streams are testable without a network. Adapters never run tools.
+- OpenAI and Grok: `delta.tool_calls` fragments keyed by `index` (id and name first, then argument text), assembled at stream end. `finish_reason` `tool_calls` (or `stop` with calls) maps to `tool_use`, `length` to `max_tokens`, `content_filter` to `refusal`. Arguments that do not parse become `inputError` (never run). Missing ids become `call_<n>`.
+- Gemini: `functionDeclarations` (schema trimmed to type/description/properties/required/enum/items); `functionCall` parts arrive whole; results go back as `functionResponse` parts. `thoughtSignature` rides along as opaque `providerData` on the tool_use block and is echoed back. Safety-type finish reasons and blocked prompts are errors.
+- Ollama: `/api/chat` with `tools`; `tool_calls` arrive whole with object arguments and no ids. HTTP 400 "does not support tools" becomes `OllamaToolsUnsupportedError` (a plain message naming the model). `num_ctx` is sized from messages plus tool definitions.
+- Error messages name the provider (`label`: Claude, OpenAI, Grok, Gemini, Ollama).
+
+AGENT NOTE: put security logic in `runToolCalls` (shared.ts) only; never in an adapter.
+AGENT UPDATE: adding a provider = a WireMachine + adapter, a case in `runAgent`, and fixtures in src/__tests__/agent-adapters.test.ts.
+
+## Skill overrides
+`resolveSkillRuntime(settings, skill)` (src/agent/runtime.ts) applies a skill's frontmatter `provider`, `model` and `max_output_tokens` over settings and returns `{provider, model, apiKey, ollamaHost, maxOutputTokens, maxRunTokens, overridden}`. The key and saved model come from the overridden provider, never the main one. An unknown provider throws a clear error. `runSkill` uses it; the chat path should pass its result to `runAgent`.
+
 ## Update Triggers
 - A tool is added, removed or re-parameterised in src/tools/vault-tools.ts.
 - Any write-gate or path rule changes (src/tools/write-gate.ts, src/tools/tool-paths.ts).
-- An `AgentEvent` variant, cap, or loop stop rule changes in src/agent-loop.ts.
+- An `AgentEvent` variant, cap, or loop stop rule changes in src/agent/ or src/agent-loop.ts.
 
 AGENT UPDATE: update docs/modules/agent-tools.md and the tools section of docs/modules/skill-system.md when tools, the write gate, caps, or agent events change.
 

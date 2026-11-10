@@ -1,10 +1,11 @@
 import { App, Editor, MarkdownView, Notice } from "obsidian";
-import { buildVaultContext, formatVaultContext, injectVaultContext } from "./context-builder";
-import { applyScoutResults, scoutContext } from "./context-scout";
+import { BuildContextOptions, buildVaultContext, formatVaultContext, injectVaultContext } from "./context-builder";
+import { refillWithScoutResults, scoutContext } from "./context-scout";
+import { resolveSkillRuntime, SkillRuntime } from "./agent/runtime";
 import { hasCredentials } from "./credentials";
 import { FloatingInput, ProgressReporter } from "./floating-input";
 import { routeOutput } from "./output-router";
-import { getProvider, StopInfo } from "./providers/provider-interface";
+import { getProviderFor, StopInfo } from "./providers/provider-interface";
 import type { GStackSettings } from "./settings";
 import { Skill } from "./skill-loader";
 import { CloudDisclosurePlugin, ensureCloudDisclosure } from "./welcome-modal";
@@ -123,8 +124,19 @@ export async function runSkill(
 
   const outputMode = skill.output ?? settings.outputMode;
 
-  if (!hasCredentials(settings)) {
-    new Notice(`ogstack: add your ${settings.provider} API key in Settings → ogstack to run skills`);
+  // Per-skill overrides (frontmatter provider / model / max_output_tokens).
+  let runtime: SkillRuntime;
+  try {
+    runtime = resolveSkillRuntime(settings, skill);
+  } catch (err) {
+    new Notice(`ogstack: ${(err as Error).message}`);
+    return;
+  }
+  // Errors and notices name the provider that actually runs, not the main one.
+  const runSettings: GStackSettings = runtime.provider === settings.provider ? settings : { ...settings, provider: runtime.provider };
+
+  if (!hasCredentials(settings, runtime.provider)) {
+    new Notice(`ogstack: add your ${runtime.provider} API key in Settings → ogstack to run skills`);
     return;
   }
 
@@ -134,7 +146,19 @@ export async function runSkill(
     settings,
     saveSettings: async () => {},
   };
-  if (!(await ensureCloudDisclosure(disclosurePlugin))) {
+  // The notice depends on the provider this skill really uses; writes (the
+  // "accepted" flag) still land on the real settings object.
+  const disclosureHost: CloudDisclosurePlugin =
+    runtime.provider === settings.provider
+      ? disclosurePlugin
+      : {
+          app: disclosurePlugin.app,
+          saveSettings: () => disclosurePlugin.saveSettings(),
+          settings: new Proxy(disclosurePlugin.settings, {
+            get: (t, k, r) => (k === "provider" ? runtime.provider : Reflect.get(t, k, r)),
+          }),
+        };
+  if (!(await ensureCloudDisclosure(disclosureHost))) {
     new Notice("ogstack: skill not run — notes were not sent to the cloud provider");
     return;
   }
@@ -165,12 +189,25 @@ export async function runSkill(
     setActivity?.("streaming");
     bar.setRunning("ogstack: building context…");
 
+    // A61: use what is on screen (unsaved edits, selection), not just the saved file.
+    const liveView = app.workspace.getActiveViewOfType(MarkdownView);
+    const liveEditor = liveView?.editor;
+    const viewsActiveNote = !liveView?.file || liveView.file.path === activeFile.path;
+    const contextOptions: BuildContextOptions = { signal };
+    if (liveEditor && viewsActiveNote) {
+      const liveText = typeof liveEditor.getValue === "function" ? liveEditor.getValue() : undefined;
+      if (typeof liveText === "string") contextOptions.liveText = liveText;
+      const selection = typeof liveEditor.getSelection === "function" ? liveEditor.getSelection() : undefined;
+      if (typeof selection === "string" && selection.trim()) contextOptions.selection = selection;
+    }
+
     const ctx = await buildVaultContext(
       app,
       activeFile,
       settings,
       skill.maxDepth,
-      skill.maxTokens ?? settings.maxTokens
+      skill.maxTokens ?? settings.maxTokens,
+      contextOptions
     );
     if (!ctx) {
       bar.destroy();
@@ -193,7 +230,9 @@ export async function runSkill(
         },
       });
       if (scoutResults && scoutResults.length > 0) {
-        finalCtx = applyScoutResults(ctx, scoutResults);
+        // A21: refill the budget by final score so high-scoring notes the first
+        // pass left out can come in (and low-scoring ones collapse first).
+        finalCtx = await refillWithScoutResults(ctx, scoutResults, app, 0.5, { signal });
       }
     }
 
@@ -203,12 +242,12 @@ export async function runSkill(
 
     const adapter = app.vault.adapter as { getBasePath?: () => string; basePath?: string };
     const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-    const provider = getProvider(settings, cwd);
+    const provider = getProviderFor(settings, { provider: runtime.provider, model: skill.model }, cwd);
     const tokenStream = provider.stream({
       systemPrompt,
       userMessage: "Execute this skill now.",
       signal,
-      maxOutputTokens: settings.maxOutputTokens,
+      maxOutputTokens: runtime.maxOutputTokens,
       onStop: (info) => {
         stopNote = stopNotice(info);
       },
@@ -244,7 +283,7 @@ export async function runSkill(
       bar.setError("ogstack: stopped");
       setActivity?.("idle");
     } else {
-      bar.setError(`ogstack: ${describeProviderError(err, settings)}`);
+      bar.setError(`ogstack: ${describeProviderError(err, runSettings)}`);
       setActivity?.("error");
     }
   } finally {
