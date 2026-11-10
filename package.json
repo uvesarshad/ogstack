@@ -5,9 +5,12 @@
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "node esbuild.config.mjs production",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && node esbuild.config.mjs production",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "bump-version": "node scripts/bump-version.mjs",
+    "check-version": "node scripts/check-version-sync.mjs"
   },
   "keywords": [],
   "author": "Uves Arshad",
@@ -15,9 +18,9 @@
   "devDependencies": {
     "@types/jsdom": "^28.0.3",
     "@types/node": "^20.0.0",
-"esbuild": "^0.20.0",
+    "esbuild": "^0.20.0",
     "jsdom": "^29.1.1",
-    "obsidian": "latest",
+    "obsidian": "1.12.3",
     "tslib": "^2.6.0",
     "typescript": "^5.3.0",
     "vitest": "^1.0.0"
