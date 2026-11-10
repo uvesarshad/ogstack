@@ -183,6 +183,13 @@ export class ChatStore {
     this.notify();
   }
 
+  // Wave-2 contract (audit A7): copy a session's file to a backup location before
+  // a destructive rewrite (compaction). Returns the backup path, or null when the
+  // backup could not be made — callers must then refuse to proceed.
+  async backupSession(_id: string): Promise<string | null> {
+    return null;
+  }
+
   async deleteSession(id: string): Promise<void> {
     const path = this.sessionPaths.get(id);
     this.sessions = this.sessions.filter((s) => s.id !== id);
