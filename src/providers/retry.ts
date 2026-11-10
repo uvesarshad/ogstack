@@ -9,6 +9,7 @@
 // the caller's signal has aborted. A timed-out attempt is retried at most once.
 
 import { ProviderAbortError, ProviderNetworkError, ProviderTimeoutError, isAbortError } from "./errors";
+import { transportFetch } from "./transport";
 
 export const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 500, 502, 503, 504, 529]);
 
@@ -87,7 +88,13 @@ export async function fetchWithRetry(
   options: RetryOptions = {}
 ): Promise<Response> {
   return retryLoop(
-    () => fetch(url, options.signal ? { ...init, signal: options.signal } : init),
+    () =>
+      transportFetch(url, {
+        method: init.method,
+        headers: init.headers as Record<string, string> | undefined,
+        body: typeof init.body === "string" ? init.body : undefined,
+        signal: options.signal ?? init.signal ?? undefined,
+      }),
     options
   );
 }

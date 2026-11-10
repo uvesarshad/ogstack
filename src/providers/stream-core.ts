@@ -16,6 +16,7 @@ import {
   isAbortError,
 } from "./errors";
 import { RetryOptions, retryLoop } from "./retry";
+import { transportFetch } from "./transport";
 
 export const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 export const DEFAULT_TOTAL_TIMEOUT_MS = 600_000;
@@ -70,6 +71,16 @@ export class TimeoutGuard {
     if (this.stopped) return;
     if (this.idleTimer) clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.fire("idle"), this.idleMs);
+  }
+
+  /**
+   * Pause the idle timer while a non-streaming (requestUrl) request is in
+   * flight: nothing can arrive until the whole reply is ready. The total cap
+   * still applies, and the next touch() re-arms the idle timer.
+   */
+  suspendIdle(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = undefined;
   }
 
   stop(): void {
@@ -136,12 +147,16 @@ export async function openStream(spec: StreamHttpSpec): Promise<StreamHandle> {
     if (spec.signal?.aborted) ctl.abort();
 
     try {
-      return await fetch(spec.url, {
-        method: "POST",
-        headers: spec.headers,
-        body: JSON.stringify(spec.body),
-        signal: ctl.signal,
-      });
+      return await transportFetch(
+        spec.url,
+        {
+          method: "POST",
+          headers: spec.headers,
+          body: JSON.stringify(spec.body),
+          signal: ctl.signal,
+        },
+        { onCompatibility: () => guard.suspendIdle() }
+      );
     } catch (err) {
       dispose();
       const t = guard.error();

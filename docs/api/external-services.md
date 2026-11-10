@@ -33,7 +33,7 @@ ogstack connects directly to remote artificial intelligence model servers and co
 - Purpose: Primary completions and agent tool calling (same OpenAI-compatible adapter).
 - Owner: GrokProvider in src/providers/grok.ts.
 - Credentials: `apiKeys.grok`.
-- CORS risk (A8): no special browser-access header is documented for api.x.ai, so none is sent. Not verified live; if Obsidian's renderer is blocked, a non-streaming `requestUrl` fallback is the likely fix.
+- CORS risk (A8): no special browser-access header is documented for api.x.ai, so none is sent. Not verified live; if Obsidian's renderer blocks the call, the shared transport (transport.ts) retries it through `requestUrl` automatically (non-streaming, one chunk).
 
 ### Ollama Local Server
 - Purpose: Offline completions.
@@ -53,6 +53,7 @@ Used only on a user action, never at startup. Unauthenticated; no token is sent.
 ## Fallback Behaviors
 - Context Scout Outages: If the scout provider is unreachable, returns 429 throttles, or times out (8 seconds ceiling), scoutContext reports the failure once (a warning in the chat) and the pipeline continues with metadata-only BFS scoring. Scout retries are off (`maxRetries: 0`).
 - Cloud API Failures: Provider errors are typed (HTTP status, timeout idle/total, abort, in-stream error). `describeProviderError` (src/providers/errors.ts) turns any of them into a short plain-language message, which the chat shows with the partial reply kept when there is one. See docs/api/llm-providers.md.
+- CORS / blocked requests (A8): all provider calls use `fetch` first; a bare network-level `TypeError` triggers one retry through Obsidian's `requestUrl` (bypasses CORS), remembered per origin for the session. Replies then arrive in one chunk instead of streaming. See docs/api/llm-providers.md (Transport).
 - Stream timeouts: an idle timeout (60 s with no data) plus a 10 minute total cap replace the old fixed 120 s wall clock.
 
 ## Update Triggers

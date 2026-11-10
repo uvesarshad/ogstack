@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { requestUrl } from "obsidian";
+import { resetTransportCache } from "../../providers/transport";
 import { OpenAIProvider } from "../../providers/openai";
 import { GrokProvider } from "../../providers/grok";
 import { GeminiProvider } from "../../providers/gemini";
@@ -212,6 +214,8 @@ describe("OllamaProvider", () => {
   });
 
   it("listOllamaModels reports an unreachable server as status 0 and HTTP errors by status", async () => {
+    resetTransportCache();
+    vi.mocked(requestUrl).mockReset().mockRejectedValue(new Error("offline")); // fallback fails too
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("fetch failed")));
     await expect(listOllamaModels("http://h")).rejects.toMatchObject({ status: 0 });
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("boom", { status: 500 })));
