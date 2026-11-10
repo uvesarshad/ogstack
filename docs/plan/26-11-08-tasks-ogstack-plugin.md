@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 36/125 done
+> Updated: 26-11-11 · 39/125 done
 
 # Tasks: ogstack plugin
 
@@ -28,7 +28,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A16, P1)** ASK questions hidden in agent chats and after reload. Fix: derive the "waiting for answer" state from the last stored message. Route ASK answers through the same dispatcher as send. Hide partial tags while streaming.
 - [ ] **(A17, P1)** Leaving the sidebar chat mid-reply kills and truncates it. Fix: let the turn finish in the background, or mark truncated messages.
 - [ ] **(A18, P1)** Renaming or deleting a note strands its chats. Fix: update `notePath`/`noteTitle` on vault rename, and offer cleanup on delete.
-- [ ] **(A19, P1)** Chat store never reloads; synced/edited chats get overwritten. Fix: watch `_agent/chats`, compare mtime before writing, and queue writes per session.
+- [x] **(A19, P1)** Chat store never reloads; synced/edited chats get overwritten. Fix: watch `_agent/chats`, compare mtime before writing, and queue writes per session.
 - [x] **(A20, P1)** Default Scout config fails silently on every skill run. Fix: pick a scout model per provider (or keep Scout off unless configured), cancel on timeout, show a one-time notice on failure.
 - [ ] **(A21, P1)** Scout can't rescue dropped notes and hides content it scores low. Fix: score candidates before the budget fill, then fill by final score. Hide content only when the budget requires it.
 - [ ] **(A22, P1)** `$` patterns in notes corrupt the skill prompt. Fix: use a function replacer `() => vaultStr`.
@@ -68,9 +68,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 
 ## P2 · nice to have
 
-- [ ] **(A56, P2)** Chat-file delimiter in content splits a message on reload. Fix: escape the marker on write.
+- [x] **(A56, P2)** Chat-file delimiter in content splits a message on reload. Fix: escape the marker on write.
 - [ ] **(A57, P2)** Empty sessions pile up; one global scratch thread. Fix: create the session lazily on first message, and allow multiple scratch chats.
-- [ ] **(A58, P2)** Full tool outputs stored inside chat files. Fix: truncate stored outputs or keep them in a side file.
+- [x] **(A58, P2)** Full tool outputs stored inside chat files. Fix: truncate stored outputs or keep them in a side file.
 - [x] **(A59, P2)** CLI transcript format and Codex output gaps.
 - [ ] **(A60, P2)** Only outgoing links are followed. Fix: add backlinks (invert `resolvedLinks`) and section extraction.
 - [ ] **(A61, P2)** Live editor text and selection are ignored. Fix: prefer the editor value, and add a `<selection>` block.

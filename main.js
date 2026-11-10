@@ -32,7 +32,7 @@ __export(main_exports, {
   writeGstackSkills: () => writeGstackSkills
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian14 = require("obsidian");
+var import_obsidian15 = require("obsidian");
 
 // src/getting-started.ts
 var GETTING_STARTED_NOTE = `# Welcome to ogstack \u2726
@@ -5644,6 +5644,9 @@ function formatProviderError(e, provider) {
   return (_c = e.message) != null ? _c : `Could not reach ${provider}.`;
 }
 
+// src/chat-store.ts
+var import_obsidian6 = require("obsidian");
+
 // src/yaml-mini.ts
 function parseYamlFrontmatter(input) {
   var _a, _b;
@@ -5811,6 +5814,9 @@ function parseQuoted(s, quote) {
 // src/chat-store.ts
 var MESSAGE_STATUSES = ["ok", "error", "partial", "stopped"];
 var CHATS_FOLDER = "_agent/chats";
+var BACKUPS_FOLDER = `${CHATS_FOLDER}/backups`;
+var MAX_STORED_TOOL_OUTPUT = 2e3;
+var TRASH_TTL_MS = 3e4;
 var SCRATCH_NOTE_PATH2 = "__ogstack_scratch__";
 var MSG_DELIM_RX = /<!--\s*ogstack:msg\s+role=(user|assistant)\s+time=(\d+)\s*-->\r?\n?/g;
 var META_BLOCK_RX = /^<!--\s*ogstack:meta\s+(\{[^\r\n]*\})\s*-->\r?\n?/;
@@ -5823,6 +5829,14 @@ var ChatStore = class {
     this.sessionPaths = /* @__PURE__ */ new Map();
     // sessionId -> file path
     this.listeners = /* @__PURE__ */ new Set();
+    // Per-session write queues (A19): writes to one session never overlap.
+    this.queues = /* @__PURE__ */ new Map();
+    this.pendingWrites = /* @__PURE__ */ new Map();
+    // What we last wrote or read for each file; used to spot outside changes.
+    this.known = /* @__PURE__ */ new Map();
+    // Extra files carrying the same session id (sync conflict copies), per id.
+    this.duplicatePaths = /* @__PURE__ */ new Map();
+    this.trash = /* @__PURE__ */ new Map();
   }
   async load() {
     await this.migrateFromDataJsonIfNeeded();
@@ -5864,9 +5878,32 @@ var ChatStore = class {
     this.sessions.push(session);
     const path = this.buildFilePath(session);
     this.sessionPaths.set(session.id, path);
-    await this.writeSessionFile(session, path);
+    await this.writeSessionFile(session, { path });
     this.notify();
     return session;
+  }
+  // Lazy flow (A57): UIs show an empty state without a session and call this when
+  // the first message is about to be sent. Returns the existing session when
+  // `existingId` still resolves, otherwise creates one. Nothing is written until then.
+  async getOrCreateSessionForFirstMessage(notePath, noteTitle2, existingId) {
+    if (existingId) {
+      const found = this.getSession(existingId);
+      if (found)
+        return found;
+    }
+    return this.createSession(notePath, noteTitle2);
+  }
+  // Scratch chats (no note) are unlimited; each call starts a fresh one.
+  async createScratchSession(noteTitle2 = "Scratch") {
+    return this.createSession(SCRATCH_NOTE_PATH2, noteTitle2);
+  }
+  // Removes sessions with no messages (leftovers from the old eager flow).
+  // Never called automatically. `exceptId` keeps the one currently on screen.
+  async deleteEmptySessions(exceptId) {
+    const empties = this.sessions.filter((s) => s.messages.length === 0 && s.id !== exceptId);
+    for (const s of empties)
+      await this.deleteSession(s.id);
+    return empties.length;
   }
   async addMessage(sessionId, role, content, toolCalls) {
     const session = this.sessions.find((s) => s.id === sessionId);
@@ -5924,20 +5961,39 @@ var ChatStore = class {
       return;
     session.messages = messages;
     session.updatedAt = Date.now();
-    await this.writeSessionFile(session);
+    await this.writeSessionFile(session, { replace: true });
     this.notify();
   }
-  // Wave-2 contract (audit A7): copy a session's file to a backup location before
-  // a destructive rewrite (compaction). Returns the backup path, or null when the
+  // Copy a session's file to _agent/chats/backups/<file>.<timestamp>.bak.md before a
+  // destructive rewrite (compaction). Returns the backup path, or null when the
   // backup could not be made — callers must then refuse to proceed.
-  async backupSession(_id) {
-    return null;
+  async backupSession(id) {
+    var _a;
+    const session = this.getSession(id);
+    const path = this.sessionPaths.get(id);
+    if (!session || !path)
+      return null;
+    try {
+      await ((_a = this.queues.get(id)) == null ? void 0 : _a.catch(() => void 0));
+      const adapter = this.plugin.app.vault.adapter;
+      let content;
+      try {
+        content = await adapter.exists(path) ? await adapter.read(path) : serializeChat(session);
+      } catch (e) {
+        content = serializeChat(session);
+      }
+      return await this.writeBackupFile(path, content, "bak");
+    } catch (err2) {
+      console.warn(`ogstack: could not back up chat ${id}`, err2);
+      return null;
+    }
   }
   async deleteSession(id) {
     const path = this.sessionPaths.get(id);
     this.sessions = this.sessions.filter((s) => s.id !== id);
     this.sessionPaths.delete(id);
     if (path) {
+      this.known.delete(path);
       try {
         const adapter = this.plugin.app.vault.adapter;
         if (await adapter.exists(path))
@@ -5947,6 +6003,238 @@ var ChatStore = class {
       }
     }
     this.notify();
+  }
+  // ── Chat management (A45) ───────────────────────────────────────
+  // Rename a chat. An empty or blank title clears it (display falls back to the
+  // auto title). Does not change updatedAt, so the list order stays put.
+  async setTitle(id, title) {
+    const session = this.getSession(id);
+    if (!session)
+      return;
+    const t = title.trim();
+    if (t)
+      session.title = t;
+    else
+      delete session.title;
+    await this.writeSessionFile(session);
+    this.notify();
+  }
+  // Title to show in lists: explicit title, else derived from the first user
+  // message, else the note title. Derived titles are never persisted.
+  getDisplayTitle(session) {
+    return displayTitleOf(session);
+  }
+  // Flips the pin flag and returns the new state (undefined when no such chat).
+  async togglePin(id) {
+    const session = this.getSession(id);
+    if (!session)
+      return void 0;
+    if (session.pinned)
+      delete session.pinned;
+    else
+      session.pinned = true;
+    await this.writeSessionFile(session);
+    this.notify();
+    return !!session.pinned;
+  }
+  // Case-insensitive search over titles and message text. Every whitespace
+  // separated term must match somewhere. Empty query returns every chat.
+  searchSessions(query) {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = this.getSessions();
+    if (terms.length === 0)
+      return all;
+    return all.filter((s) => {
+      var _a;
+      const hay = [(_a = s.title) != null ? _a : "", displayTitleOf(s), s.noteTitle, ...s.messages.map((m) => m.content)].join("\n").toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
+  }
+  // Short plain-text preview of the latest message, tags and markdown stripped.
+  previewOf(session, maxLen = 100) {
+    return previewOf2(session, maxLen);
+  }
+  // Soft delete: removes the chat (file included) but keeps an in-memory snapshot
+  // for TRASH_TTL_MS so a UI "undo" toast can bring it back. Returns the token.
+  async trashSession(id) {
+    var _a, _b;
+    const session = this.getSession(id);
+    if (!session)
+      return null;
+    this.purgeTrash();
+    const path = (_a = this.sessionPaths.get(id)) != null ? _a : this.buildFilePath(session);
+    await ((_b = this.queues.get(id)) == null ? void 0 : _b.catch(() => void 0));
+    const token = `trash-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    this.trash.set(token, { session, path, expires: Date.now() + TRASH_TTL_MS });
+    await this.deleteSession(id);
+    return token;
+  }
+  async restoreSession(token) {
+    this.purgeTrash();
+    const entry = this.trash.get(token);
+    if (!entry)
+      return null;
+    this.trash.delete(token);
+    const { session, path } = entry;
+    const existing = this.getSession(session.id);
+    if (existing)
+      return existing;
+    this.sessions.push(session);
+    this.sessionPaths.set(session.id, path);
+    await this.writeSessionFile(session, { path, replace: true });
+    this.notify();
+    return session;
+  }
+  purgeTrash() {
+    const now = Date.now();
+    for (const [t, e] of this.trash)
+      if (e.expires <= now)
+        this.trash.delete(t);
+  }
+  // One markdown document containing every chat, newest first.
+  exportAll() {
+    var _a;
+    const out = ["# ogstack chat export", ""];
+    for (const s of this.getSessions()) {
+      out.push(`## ${displayTitleOf(s).replace(/\n+/g, " ")}`);
+      out.push(
+        `- note: ${s.notePath === SCRATCH_NOTE_PATH2 ? "(none)" : s.notePath}`,
+        `- created: ${new Date(s.createdAt).toISOString()}`,
+        `- updated: ${new Date(s.updatedAt).toISOString()}`,
+        ""
+      );
+      for (const m of s.messages) {
+        out.push(`**${m.role}** (${new Date(m.timestamp).toISOString()})`, "", m.content, "");
+        if ((_a = m.toolCalls) == null ? void 0 : _a.length)
+          out.push(`_tools: ${m.toolCalls.map((t) => t.name).join(", ")}_`, "");
+      }
+    }
+    return out.join("\n");
+  }
+  // ── Note rename / delete (A18) ──────────────────────────────────
+  // Follow a renamed note: sessions attached to oldPath (or bound to it, or
+  // mentioning it) move to newPath; matching sessions also adopt newTitle.
+  // Also handles a renamed folder (paths under oldPath/ get the new prefix).
+  // Returns the number of sessions changed.
+  async handleNoteRename(oldPath, newPath, newTitle) {
+    var _a;
+    const remap = (p) => {
+      if (!p)
+        return p;
+      if (p === oldPath)
+        return newPath;
+      if (p.startsWith(oldPath + "/"))
+        return newPath + p.slice(oldPath.length);
+      return p;
+    };
+    const changed = [];
+    for (const s of this.sessions) {
+      let dirty = false;
+      if (s.notePath !== SCRATCH_NOTE_PATH2) {
+        const np = remap(s.notePath);
+        if (np !== s.notePath) {
+          s.noteTitle = s.notePath === oldPath ? newTitle : basename(np);
+          s.notePath = np;
+          delete s.orphaned;
+          dirty = true;
+        }
+      }
+      const bp = remap(s.boundNotePath);
+      if (bp !== s.boundNotePath) {
+        s.boundNotePath = bp;
+        dirty = true;
+      }
+      if ((_a = s.mentionedPaths) == null ? void 0 : _a.some((p) => remap(p) !== p)) {
+        s.mentionedPaths = s.mentionedPaths.map((p) => remap(p));
+        dirty = true;
+      }
+      if (dirty)
+        changed.push(s);
+    }
+    for (const s of changed)
+      await this.writeSessionFile(s);
+    if (changed.length > 0)
+      this.notify();
+    return changed.length;
+  }
+  // A note (or folder) was deleted: flag its chats as orphaned. Never deletes.
+  async handleNoteDelete(path) {
+    const changed = this.sessions.filter(
+      (s) => s.notePath !== SCRATCH_NOTE_PATH2 && !s.orphaned && (s.notePath === path || s.notePath.startsWith(path + "/"))
+    );
+    for (const s of changed) {
+      s.orphaned = true;
+      await this.writeSessionFile(s);
+    }
+    if (changed.length > 0)
+      this.notify();
+    return changed.length;
+  }
+  // A note appeared at a path (e.g. restored from trash): its chats are no longer orphans.
+  async handleNoteCreate(path) {
+    const changed = this.sessions.filter((s) => s.orphaned && s.notePath === path);
+    for (const s of changed) {
+      delete s.orphaned;
+      await this.writeSessionFile(s);
+    }
+    if (changed.length > 0)
+      this.notify();
+    return changed.length;
+  }
+  getOrphanedSessions() {
+    return this.getSessions().filter((s) => s.orphaned);
+  }
+  // Explicit cleanup, only ever called from a user action. Returns how many were removed.
+  async deleteOrphans() {
+    const orphans = this.getOrphanedSessions();
+    for (const s of orphans)
+      await this.deleteSession(s.id);
+    return orphans.length;
+  }
+  // ── Outside changes (A19) ───────────────────────────────────────
+  // True when a vault path is a chat file this store owns (backups excluded).
+  isChatFilePath(path) {
+    return path.startsWith(CHATS_FOLDER + "/") && !path.startsWith(BACKUPS_FOLDER + "/") && !path.slice(CHATS_FOLDER.length + 1).includes("/") && path.endsWith(".md");
+  }
+  // Vault event entry point. With a path: re-read that one file; without: rescan
+  // the whole folder. Echoes of our own writes are recognised and ignored.
+  async reloadFromDisk(path) {
+    var _a, _b;
+    try {
+      if (path === void 0) {
+        await this.scanFolder();
+        this.notify();
+        return;
+      }
+      if (!this.isChatFilePath(path))
+        return;
+      const adapter = this.plugin.app.vault.adapter;
+      if (!await adapter.exists(path)) {
+        await this.reloadFromDisk();
+        return;
+      }
+      const content = await adapter.read(path);
+      if (((_a = this.known.get(path)) == null ? void 0 : _a.content) === content)
+        return;
+      const parsed = parseChatFile(content);
+      if (!parsed)
+        return;
+      const existing = this.getSession(parsed.id);
+      if (existing && this.sessionPaths.get(parsed.id) === path && !this.duplicatePaths.has(parsed.id)) {
+        await this.rememberFile(path, content);
+        if (((_b = this.pendingWrites.get(parsed.id)) != null ? _b : 0) > 0) {
+          adoptSession(existing, mergeSessions(existing, parsed));
+        } else {
+          adoptSession(existing, parsed);
+        }
+        this.notify();
+        return;
+      }
+      await this.scanFolder();
+      this.notify();
+    } catch (err2) {
+      console.warn(`ogstack: could not reload chat file ${path != null ? path : "(folder)"}`, err2);
+    }
   }
   // ── File I/O ────────────────────────────────────────────────────
   async ensureChatsFolder() {
@@ -5964,16 +6252,20 @@ var ChatStore = class {
       }
     }
   }
+  // Reads every chat file, resolves duplicate ids deterministically, and
+  // reconciles the in-memory cache. Sessions with writes in flight are merged,
+  // not replaced, so a rescan can never drop unsaved local turns.
   async scanFolder() {
+    var _a, _b, _c;
     const adapter = this.plugin.app.vault.adapter;
     if (!await adapter.exists(CHATS_FOLDER))
       return;
     const listing = await adapter.list(CHATS_FOLDER);
-    const mdFiles = listing.files.filter((f) => f.endsWith(".md"));
+    const mdFiles = listing.files.filter((f) => this.isChatFilePath(f)).sort();
     const results = await Promise.allSettled(
       mdFiles.map(async (filePath) => ({ filePath, content: await adapter.read(filePath) }))
     );
-    const loaded = [];
+    const byId = /* @__PURE__ */ new Map();
     for (const r of results) {
       if (r.status === "rejected") {
         console.warn("ogstack: could not read a chat file during scan", r.reason);
@@ -5984,10 +6276,46 @@ var ChatStore = class {
         const session = parseChatFile(content);
         if (!session)
           continue;
-        loaded.push(session);
-        this.sessionPaths.set(session.id, filePath);
+        const list = (_a = byId.get(session.id)) != null ? _a : [];
+        list.push({ filePath, content, session });
+        byId.set(session.id, list);
       } catch (err2) {
         console.warn(`ogstack: could not parse chat file ${filePath}`, err2);
+      }
+    }
+    const loaded = [];
+    this.duplicatePaths.clear();
+    for (const [id, entries] of byId) {
+      entries.sort(
+        (a, b) => b.session.updatedAt - a.session.updatedAt || b.session.messages.length - a.session.messages.length || (a.filePath < b.filePath ? -1 : a.filePath > b.filePath ? 1 : 0)
+      );
+      const winner = entries[0];
+      let resolved = winner.session;
+      for (const loser of entries.slice(1))
+        resolved = mergeSessions(resolved, loser.session);
+      if (entries.length > 1)
+        this.duplicatePaths.set(id, entries.slice(1).map((e) => e.filePath));
+      const existing = this.getSession(id);
+      const pending = ((_b = this.pendingWrites.get(id)) != null ? _b : 0) > 0;
+      if (existing) {
+        adoptSession(existing, pending ? mergeSessions(existing, resolved) : resolved);
+        loaded.push(existing);
+      } else {
+        loaded.push(resolved);
+      }
+      this.sessionPaths.set(id, winner.filePath);
+      await this.rememberFile(winner.filePath, winner.content);
+    }
+    for (const s of this.sessions) {
+      if (!byId.has(s.id) && ((_c = this.pendingWrites.get(s.id)) != null ? _c : 0) > 0)
+        loaded.push(s);
+    }
+    for (const id of [...this.sessionPaths.keys()]) {
+      if (!loaded.some((s) => s.id === id)) {
+        const p = this.sessionPaths.get(id);
+        this.sessionPaths.delete(id);
+        if (p)
+          this.known.delete(p);
       }
     }
     this.sessions = loaded;
@@ -5996,12 +6324,111 @@ var ChatStore = class {
     const slug = session.notePath === SCRATCH_NOTE_PATH2 || !session.notePath ? "_scratch" : slugify(session.noteTitle || basename(session.notePath));
     return `${CHATS_FOLDER}/${slug}__${session.id}.md`;
   }
-  async writeSessionFile(session, explicitPath) {
-    var _a;
-    const path = (_a = explicitPath != null ? explicitPath : this.sessionPaths.get(session.id)) != null ? _a : this.buildFilePath(session);
+  async statMtime(path) {
+    const adapter = this.plugin.app.vault.adapter;
+    if (typeof adapter.stat !== "function")
+      return void 0;
+    try {
+      const st = await adapter.stat(path);
+      return st ? st.mtime : null;
+    } catch (e) {
+      return void 0;
+    }
+  }
+  async rememberFile(path, content) {
+    const mtime = await this.statMtime(path);
+    this.known.set(path, { content, ...typeof mtime === "number" ? { mtime } : {} });
+  }
+  // Returns the on-disk content when it changed since we last wrote/read it
+  // (mtime fast path, content comparison as the authority), else null.
+  async externalChange(path) {
+    const adapter = this.plugin.app.vault.adapter;
+    const known = this.known.get(path);
+    const mtime = await this.statMtime(path);
+    if (mtime === null)
+      return null;
+    if (known && typeof mtime === "number" && known.mtime === mtime)
+      return null;
+    if (!await adapter.exists(path))
+      return null;
+    const disk = await adapter.read(path);
+    if (known && disk === known.content) {
+      if (typeof mtime === "number")
+        this.known.set(path, { content: disk, mtime });
+      return null;
+    }
+    return disk;
+  }
+  // Queue a write for this session. Serialization happens when the write runs,
+  // so queued writes always persist the newest in-memory state.
+  writeSessionFile(session, opts = {}) {
+    var _a, _b;
+    const id = session.id;
+    const prev = (_a = this.queues.get(id)) != null ? _a : Promise.resolve();
+    this.pendingWrites.set(id, ((_b = this.pendingWrites.get(id)) != null ? _b : 0) + 1);
+    const run = prev.catch(() => void 0).then(() => this.doWrite(session, opts));
+    this.queues.set(id, run);
+    const done = () => {
+      var _a2;
+      const n = ((_a2 = this.pendingWrites.get(id)) != null ? _a2 : 1) - 1;
+      if (n <= 0)
+        this.pendingWrites.delete(id);
+      else
+        this.pendingWrites.set(id, n);
+      if (this.queues.get(id) === run)
+        this.queues.delete(id);
+    };
+    run.then(done, done);
+    return run;
+  }
+  async doWrite(session, opts) {
+    var _a, _b;
+    const adapter = this.plugin.app.vault.adapter;
+    const path = (_b = (_a = opts.path) != null ? _a : this.sessionPaths.get(session.id)) != null ? _b : this.buildFilePath(session);
     this.sessionPaths.set(session.id, path);
     await this.ensureChatsFolder();
-    await this.plugin.app.vault.adapter.write(path, serializeChat(session));
+    let merged = false;
+    const disk = await this.externalChange(path);
+    if (disk !== null) {
+      const remote = parseChatFile(disk);
+      if (opts.replace || !remote || remote.id !== session.id) {
+        try {
+          await this.writeBackupFile(path, disk, "conflict");
+        } catch (err2) {
+          console.warn(`ogstack: could not save conflict copy of ${path}`, err2);
+        }
+      } else {
+        adoptSession(session, mergeSessions(session, remote));
+        merged = true;
+      }
+    }
+    const content = serializeChat(session);
+    await adapter.write(path, content);
+    await this.rememberFile(path, content);
+    if (merged)
+      this.notify();
+  }
+  async writeBackupFile(sourcePath, content, kind) {
+    var _a;
+    const adapter = this.plugin.app.vault.adapter;
+    await this.ensureChatsFolder();
+    if (!await adapter.exists(BACKUPS_FOLDER)) {
+      try {
+        await adapter.mkdir(BACKUPS_FOLDER);
+      } catch (e) {
+      }
+    }
+    const file = ((_a = sourcePath.split("/").pop()) != null ? _a : sourcePath).replace(/\.md$/, "");
+    const stamp = Date.now();
+    let dest = `${BACKUPS_FOLDER}/${file}.${stamp}.${kind}.md`;
+    for (let n = 1; await adapter.exists(dest); n++) {
+      dest = `${BACKUPS_FOLDER}/${file}.${stamp}-${n}.${kind}.md`;
+    }
+    await adapter.write(dest, content);
+    if (kind === "bak" && await adapter.read(dest) !== content) {
+      throw new Error("backup verification failed");
+    }
+    return dest;
   }
   // ── Migration ──────────────────────────────────────────────────
   async migrateFromDataJsonIfNeeded() {
@@ -6033,6 +6460,103 @@ var ChatStore = class {
     }
   }
 };
+function registerChatStoreEvents(plugin) {
+  const vault = plugin.app.vault;
+  const store = () => plugin.chatStore;
+  const inBackups = (p) => p.startsWith(BACKUPS_FOLDER + "/");
+  const isChatsArea = (p) => p.startsWith(CHATS_FOLDER + "/") || p === CHATS_FOLDER;
+  const isNote = (f) => f instanceof import_obsidian6.TFile && f.extension === "md";
+  const guard = (p) => {
+    p.catch((e) => console.warn("ogstack: chat store event failed", e));
+  };
+  plugin.registerEvent(vault.on("create", (file) => {
+    if (isChatsArea(file.path)) {
+      if (store().isChatFilePath(file.path))
+        guard(store().reloadFromDisk(file.path));
+    } else if (isNote(file)) {
+      guard(store().handleNoteCreate(file.path));
+    }
+  }));
+  plugin.registerEvent(vault.on("modify", (file) => {
+    if (store().isChatFilePath(file.path))
+      guard(store().reloadFromDisk(file.path));
+  }));
+  plugin.registerEvent(vault.on("delete", (file) => {
+    if (isChatsArea(file.path)) {
+      if (!inBackups(file.path))
+        guard(store().reloadFromDisk());
+    } else if (isNote(file) || file instanceof import_obsidian6.TFolder) {
+      guard(store().handleNoteDelete(file.path));
+    }
+  }));
+  plugin.registerEvent(vault.on("rename", (file, oldPath) => {
+    if (isChatsArea(file.path) || isChatsArea(oldPath)) {
+      if (!(inBackups(file.path) && inBackups(oldPath)))
+        guard(store().reloadFromDisk());
+    } else if (isNote(file)) {
+      guard(store().handleNoteRename(oldPath, file.path, file.basename));
+    } else if (file instanceof import_obsidian6.TFolder) {
+      guard(store().handleNoteRename(oldPath, file.path, file.name));
+    }
+  }));
+}
+function messageKeys(msgs) {
+  const seen = /* @__PURE__ */ new Map();
+  return msgs.map((m) => {
+    var _a;
+    const base = `${m.role}:${m.timestamp}`;
+    const n = (_a = seen.get(base)) != null ? _a : 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  });
+}
+function mergeSessions(local, remote) {
+  const have = new Set(messageKeys(local.messages));
+  const extra = [];
+  messageKeys(remote.messages).forEach((k, i) => {
+    if (!have.has(k))
+      extra.push(remote.messages[i]);
+  });
+  const messages = [...local.messages, ...extra].map((m, i) => ({ m, i })).sort((a, b) => a.m.timestamp - b.m.timestamp || a.i - b.i).map((x) => x.m);
+  const base = remote.updatedAt > local.updatedAt ? remote : local;
+  return {
+    ...base,
+    messages,
+    createdAt: Math.min(local.createdAt, remote.createdAt),
+    updatedAt: Math.max(local.updatedAt, remote.updatedAt)
+  };
+}
+function adoptSession(target, src) {
+  if (target === src)
+    return;
+  const t = target;
+  for (const k of Object.keys(t)) {
+    if (!(k in src))
+      delete t[k];
+  }
+  Object.assign(target, src);
+}
+function stripMarkup(text) {
+  return text.replace(/```[\s\S]*?```/g, " ").replace(/<!--[\s\S]*?-->/g, " ").replace(/<\/?[A-Za-z][^>\n]*>/g, " ").replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "").replace(/(\*\*|__|~~|`|\*)/g, "").replace(/\s+/g, " ").trim();
+}
+function clip(s, max) {
+  return s.length > max ? s.slice(0, Math.max(1, max - 1)).trimEnd() + "\u2026" : s;
+}
+function deriveTitle(session, maxLen = 60) {
+  const first = session.messages.find((m) => m.role === "user" && stripMarkup(m.content));
+  return first ? clip(stripMarkup(first.content), maxLen) : "";
+}
+function displayTitleOf(session) {
+  return session.title || deriveTitle(session) || session.noteTitle || "Chat";
+}
+function previewOf2(session, maxLen = 100) {
+  for (let i = session.messages.length - 1; i >= 0; i--) {
+    const t = stripMarkup(session.messages[i].content);
+    if (t)
+      return clip(t, maxLen);
+  }
+  return "";
+}
 function getMessagesForReplay(session) {
   return session.messages.filter((m) => {
     const empty = !m.content || m.content.trim() === "";
@@ -6044,6 +6568,28 @@ function getMessagesForReplay(session) {
       return false;
     return true;
   });
+}
+var ZWSP = "\u200B";
+function escapeContent(text) {
+  return text.replace(/<!--(\u200b*)(\s*)ogstack:/g, `<!--${ZWSP}$1$2ogstack:`);
+}
+function unescapeContent(text) {
+  return text.replace(/<!--\u200b(\u200b*)(\s*)ogstack:/g, "<!--$1$2ogstack:");
+}
+function truncateToolOutput(output) {
+  const text = typeof output === "string" ? output : String(output != null ? output : "");
+  if (text.length <= MAX_STORED_TOOL_OUTPUT)
+    return text;
+  const marker = `
+\u2026[truncated ${text.length} chars]`;
+  return text.slice(0, MAX_STORED_TOOL_OUTPUT - marker.length) + marker;
+}
+function encodeTools(calls) {
+  const json = JSON.stringify(calls.map((c) => ({ ...c, output: truncateToolOutput(c.output) }))).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  return `<!-- ogstack:tools
+${json}
+-->
+`;
 }
 function encodeMeta(m) {
   const meta = {};
@@ -6073,17 +6619,15 @@ function serializeChat(session) {
     ...session.title ? [`title: ${yamlScalar(session.title)}`] : [],
     ...session.pinned ? ["pinned: true"] : [],
     ...session.followNote !== void 0 ? [`followNote: ${session.followNote ? "true" : "false"}`] : [],
+    ...session.orphaned ? ["orphaned: true"] : [],
     "---",
     ""
   ];
   const body = session.messages.map((m) => {
     const header = `<!-- ogstack:msg role=${m.role} time=${m.timestamp} -->
 `;
-    const tools = m.toolCalls && m.toolCalls.length > 0 ? `<!-- ogstack:tools
-${JSON.stringify(m.toolCalls)}
--->
-` : "";
-    return `${header}${encodeMeta(m)}${tools}${m.content}
+    const tools = m.toolCalls && m.toolCalls.length > 0 ? encodeTools(m.toolCalls) : "";
+    return `${header}${encodeMeta(m)}${tools}${escapeContent(m.content)}
 `;
   }).join("\n");
   return fmLines.join("\n") + body;
@@ -6103,9 +6647,10 @@ function parseChatFile(content) {
   const parts = body.split(MSG_DELIM_RX);
   const messages = [];
   for (let i = 1; i + 2 < parts.length || i + 1 < parts.length; i += 3) {
+    const isLast = i + 3 >= parts.length;
     const role = parts[i];
     const time = parseInt(parts[i + 1], 10);
-    let msgBody = ((_a = parts[i + 2]) != null ? _a : "").replace(/[\r\n]+$/, "");
+    let msgBody = ((_a = parts[i + 2]) != null ? _a : "").replace(isLast ? /(?:\r?\n)?$/ : /(?:\r?\n){0,2}$/, "");
     if (role !== "user" && role !== "assistant")
       continue;
     let status;
@@ -6136,7 +6681,7 @@ function parseChatFile(content) {
     }
     messages.push({
       role,
-      content: msgBody,
+      content: unescapeContent(msgBody),
       timestamp: isNaN(time) ? Date.now() : time,
       ...toolCalls ? { toolCalls } : {},
       ...status ? { status } : {},
@@ -6167,7 +6712,8 @@ function parseChatFile(content) {
     ...mentionedPaths ? { mentionedPaths } : {},
     ...fm.title ? { title: fm.title } : {},
     ...fm.pinned === "true" ? { pinned: true } : {},
-    ...fm.followNote === "true" || fm.followNote === "false" ? { followNote: fm.followNote === "true" } : {}
+    ...fm.followNote === "true" || fm.followNote === "false" ? { followNote: fm.followNote === "true" } : {},
+    ...fm.orphaned === "true" ? { orphaned: true } : {}
   };
 }
 function yamlScalar(s) {
@@ -6189,10 +6735,10 @@ function basename(path) {
 }
 
 // src/settings.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 
 // src/skill-runner.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 
 // src/floating-input.ts
 var FloatingInput = class {
@@ -6370,7 +6916,7 @@ var FloatingInput = class {
 };
 
 // src/output-router.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 function advance(cursor, token) {
   const lines = token.split("\n");
   if (lines.length === 1)
@@ -6387,7 +6933,7 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
   var _a, _b, _c;
   const editor = getEditor();
   if (!editor) {
-    new import_obsidian6.Notice("ogstack: open a note first");
+    new import_obsidian7.Notice("ogstack: open a note first");
     await ((_a = tokens.return) == null ? void 0 : _a.call(tokens, void 0));
     return "stopped";
   }
@@ -6399,13 +6945,13 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
     received++;
     const current = app.workspace.getActiveFile();
     if ((current == null ? void 0 : current.path) !== ctx.activeNotePath) {
-      new import_obsidian6.Notice("ogstack: reply stopped \u2014 you switched to another note");
+      new import_obsidian7.Notice("ogstack: reply stopped \u2014 you switched to another note");
       return "stopped";
     }
     try {
       editor.replaceRange(token, cursor);
     } catch (e) {
-      new import_obsidian6.Notice("ogstack: reply stopped \u2014 the note was closed");
+      new import_obsidian7.Notice("ogstack: reply stopped \u2014 the note was closed");
       return "stopped";
     }
     cursor = advance(cursor, token);
@@ -6413,7 +6959,7 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
   if ((_c = options.signal) == null ? void 0 : _c.aborted)
     return "stopped";
   if (received === 0)
-    new import_obsidian6.Notice("ogstack: the model returned no text");
+    new import_obsidian7.Notice("ogstack: the model returned no text");
   return "completed";
 }
 async function routeNewNote(tokens, ctx, app, options) {
@@ -6435,7 +6981,7 @@ async function routeNewNote(tokens, ctx, app, options) {
     try {
       editor.replaceRange(token, cursor);
     } catch (e) {
-      new import_obsidian6.Notice("ogstack: reply stopped \u2014 the output note was closed");
+      new import_obsidian7.Notice("ogstack: reply stopped \u2014 the output note was closed");
       return "stopped";
     }
     cursor = advance(cursor, token);
@@ -6443,7 +6989,7 @@ async function routeNewNote(tokens, ctx, app, options) {
   if ((_b = options.signal) == null ? void 0 : _b.aborted)
     return "stopped";
   if (received === 0)
-    new import_obsidian6.Notice("ogstack: the model returned no text");
+    new import_obsidian7.Notice("ogstack: the model returned no text");
   return "completed";
 }
 async function createOutputNote(ctx, app) {
@@ -6459,15 +7005,15 @@ async function createOutputNote(ctx, app) {
     file = await app.vault.create(finalPath, "");
   } catch (err2) {
     const msg = err2 instanceof Error ? err2.message : String(err2);
-    new import_obsidian6.Notice(`ogstack: could not create output note \u2014 ${msg}`);
+    new import_obsidian7.Notice(`ogstack: could not create output note \u2014 ${msg}`);
     return null;
   }
   const leaf = app.workspace.getLeaf("split");
   const typedLeaf = leaf;
   await typedLeaf.openFile(file);
-  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian6.MarkdownView)) == null ? void 0 : _b.editor;
+  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian7.MarkdownView)) == null ? void 0 : _b.editor;
   if (!editor) {
-    new import_obsidian6.Notice("ogstack: could not open the output note editor");
+    new import_obsidian7.Notice("ogstack: could not open the output note editor");
     return null;
   }
   return editor;
@@ -6480,7 +7026,7 @@ function capitalize(s) {
 }
 
 // src/welcome-modal.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 var DEFAULT_HOTKEY_LABEL = "Ctrl/Cmd+Shift+Space";
 var SHOW_BAR_COMMAND = "show-ai-bar";
 function isMac() {
@@ -6520,7 +7066,7 @@ function openPluginSettings(app, pluginId) {
   setting.openTabById(pluginId);
   return true;
 }
-var WelcomeModal = class extends import_obsidian7.Modal {
+var WelcomeModal = class extends import_obsidian8.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -6598,7 +7144,7 @@ var WelcomeModal = class extends import_obsidian7.Modal {
     void this.plugin.saveSettings();
   }
 };
-var InstallSkillsModal = class extends import_obsidian7.Modal {
+var InstallSkillsModal = class extends import_obsidian8.Modal {
   constructor(app, preview, onDecision) {
     super(app);
     this.preview = preview;
@@ -6641,7 +7187,7 @@ var InstallSkillsModal = class extends import_obsidian7.Modal {
     }
   }
 };
-var CloudDisclosureModal = class extends import_obsidian7.Modal {
+var CloudDisclosureModal = class extends import_obsidian8.Modal {
   constructor(app, providerName, onDecision) {
     super(app);
     this.providerName = providerName;
@@ -6733,14 +7279,14 @@ function extractErrorDetail(body) {
         return "";
       };
       const found = pick(Array.isArray(j) ? j[0] : j);
-      return found ? clip(found) : "";
+      return found ? clip2(found) : "";
     } catch (e) {
       return "";
     }
   }
-  return clip(text.split("\n")[0]);
+  return clip2(text.split("\n")[0]);
 }
-function clip(s) {
+function clip2(s) {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > MAX_DETAIL ? `${one.slice(0, MAX_DETAIL - 1)}\u2026` : one;
 }
@@ -6786,12 +7332,12 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
   var _a, _b, _c, _d;
   const activeFile = app.workspace.getActiveFile();
   if (!activeFile) {
-    new import_obsidian8.Notice("ogstack: open a note first");
+    new import_obsidian9.Notice("ogstack: open a note first");
     return;
   }
   const outputMode = (_a = skill.output) != null ? _a : settings.outputMode;
   if (!hasCredentials(settings)) {
-    new import_obsidian8.Notice(`ogstack: add your ${settings.provider} API key in Settings \u2192 ogstack to run skills`);
+    new import_obsidian9.Notice(`ogstack: add your ${settings.provider} API key in Settings \u2192 ogstack to run skills`);
     return;
   }
   const disclosurePlugin = (_b = options.plugin) != null ? _b : {
@@ -6801,12 +7347,12 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
     }
   };
   if (!await ensureCloudDisclosure(disclosurePlugin)) {
-    new import_obsidian8.Notice("ogstack: skill not run \u2014 notes were not sent to the cloud provider");
+    new import_obsidian9.Notice("ogstack: skill not run \u2014 notes were not sent to the cloud provider");
     return;
   }
   if (outputMode === "inline") {
     if (inlineMutex.get(activeFile.path)) {
-      new import_obsidian8.Notice(`ogstack: ${skill.name} is already running on this note`);
+      new import_obsidian9.Notice(`ogstack: ${skill.name} is already running on this note`);
       return;
     }
     inlineMutex.set(activeFile.path, true);
@@ -6827,7 +7373,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
   try {
     let getEditor = function() {
       var _a2;
-      const view = app.workspace.getActiveViewOfType(import_obsidian8.MarkdownView);
+      const view = app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView);
       return (_a2 = view == null ? void 0 : view.editor) != null ? _a2 : null;
     };
     setActivity == null ? void 0 : setActivity("streaming");
@@ -6853,8 +7399,8 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
           if (scoutFailureNotified)
             return;
           scoutFailureNotified = true;
-          new import_obsidian8.Notice(
-            `ogstack: smart note ranking is unavailable (${clip(String(reason))}) \u2014 using plain link order. Check \u201CRanking model\u201D in Settings \u2192 ogstack.`
+          new import_obsidian9.Notice(
+            `ogstack: smart note ranking is unavailable (${clip2(String(reason))}) \u2014 using plain link order. Check \u201CRanking model\u201D in Settings \u2192 ogstack.`
           );
         }
       });
@@ -6886,7 +7432,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
       { signal }
     );
     if (stopNote)
-      new import_obsidian8.Notice(stopNote);
+      new import_obsidian9.Notice(stopNote);
     if (result === "stopped") {
       bar.setError("ogstack: stopped before the reply finished");
       setActivity == null ? void 0 : setActivity("error");
@@ -7171,7 +7717,7 @@ async function testConnection(settings, cwd, timeoutMs = TEST_TIMEOUT_MS) {
   }
   return results;
 }
-var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
+var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -7197,8 +7743,8 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
     const settings = this.plugin.settings;
     containerEl.empty();
     const provider = settings.provider;
-    new import_obsidian9.Setting(containerEl).setName("Provider").setHeading();
-    new import_obsidian9.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills. Each provider keeps its own key and model.").addDropdown((dd) => {
+    new import_obsidian10.Setting(containerEl).setName("Provider").setHeading();
+    new import_obsidian10.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills. Each provider keeps its own key and model.").addDropdown((dd) => {
       for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
         dd.addOption(value, label);
       }
@@ -7209,7 +7755,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
         this.display();
       });
     });
-    const keySetting = new import_obsidian9.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[provider]);
+    const keySetting = new import_obsidian10.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[provider]);
     keySetting.addText((text) => {
       text.setPlaceholder("Paste your API key here").setValue(getApiKey(settings, provider));
       text.inputEl.type = "password";
@@ -7226,7 +7772,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
     const modelHelp = `Leave blank for the provider default (${MODEL_PLACEHOLDERS[provider]}).`;
-    const modelSetting = new import_obsidian9.Setting(containerEl).setName("Model").setDesc(modelHelp);
+    const modelSetting = new import_obsidian10.Setting(containerEl).setName("Model").setDesc(modelHelp);
     modelSetting.addText((text) => {
       text.setPlaceholder(`Default (${MODEL_PLACEHOLDERS[provider]})`).setValue(getModel(settings, provider));
       text.onChange((value) => {
@@ -7249,7 +7795,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
       modelSetting.settingEl.classList.add("mod-warning");
     }
     const ollamaHelp = "URL of your Ollama server. Streams tokens as the model generates.";
-    const ollamaHostSetting = new import_obsidian9.Setting(containerEl).setName("Ollama host").setDesc(ollamaHelp);
+    const ollamaHostSetting = new import_obsidian10.Setting(containerEl).setName("Ollama host").setDesc(ollamaHelp);
     ollamaHostSetting.addText((text) => {
       text.setPlaceholder(DEFAULT_OLLAMA_HOST).setValue(settings.ollamaHost);
       text.onChange((value) => {
@@ -7267,7 +7813,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
       });
     });
     ollamaHostSetting.settingEl.classList.toggle("gstack-hidden", provider !== "ollama");
-    const testSetting = new import_obsidian9.Setting(containerEl).setName("Test connection").setDesc("Send a short ping to verify your key, model and network (gives up after 15 seconds). Also checks the note-ranking model when it is on.");
+    const testSetting = new import_obsidian10.Setting(containerEl).setName("Test connection").setDesc("Send a short ping to verify your key, model and network (gives up after 15 seconds). Also checks the note-ranking model when it is on.");
     const testResult = containerEl.createEl("p", { cls: "gstack-test-connection-result" });
     testSetting.addButton((btn) => {
       btn.setButtonText("Test").onClick(async () => {
@@ -7287,7 +7833,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
       });
     });
     const cliHelp = "Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. The path must be a single line (max 1024 characters).";
-    const cliPathSetting = new import_obsidian9.Setting(containerEl).setName("CLI binary path").setDesc(cliHelp);
+    const cliPathSetting = new import_obsidian10.Setting(containerEl).setName("CLI binary path").setDesc(cliHelp);
     cliPathSetting.addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(settings.cliPath).onChange((value) => {
         const trimmed = value.trim();
@@ -7303,8 +7849,8 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
       });
     });
     cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider));
-    new import_obsidian9.Setting(containerEl).setName("Context").setHeading();
-    const maxTokensSetting = new import_obsidian9.Setting(containerEl).setName("Token budget").setDesc(
+    new import_obsidian10.Setting(containerEl).setName("Context").setHeading();
+    const maxTokensSetting = new import_obsidian10.Setting(containerEl).setName("Token budget").setDesc(
       "How much linked-note text (in tokens) is added to each request. When the budget is used up, the lowest-ranked notes are left out. Your active note is always included in full, so a request can be larger than this."
     );
     maxTokensSetting.addSlider((slider) => {
@@ -7316,7 +7862,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
         this.saveSoon();
       });
     });
-    const outTokensSetting = new import_obsidian9.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply. If a reply hits this limit you get a notice that it was cut off.");
+    const outTokensSetting = new import_obsidian10.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply. If a reply hits this limit you get a notice that it was cut off.");
     outTokensSetting.addSlider((slider) => {
       const valueEl = outTokensSetting.settingEl.createEl("span", { text: String(settings.maxOutputTokens) });
       valueEl.style.marginLeft = "8px";
@@ -7326,7 +7872,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
         this.saveSoon();
       });
     });
-    const decaySetting = new import_obsidian9.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are ranked lower when assembling context.");
+    const decaySetting = new import_obsidian10.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are ranked lower when assembling context.");
     decaySetting.addSlider((slider) => {
       const valueEl = decaySetting.settingEl.createEl("span", { text: `${settings.contextDecayDays} days` });
       valueEl.style.marginLeft = "8px";
@@ -7336,8 +7882,8 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
         this.saveSoon();
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Smart note ranking").setHeading();
-    new import_obsidian9.Setting(containerEl).setName("Rank linked notes with a small model").setDesc(
+    new import_obsidian10.Setting(containerEl).setName("Smart note ranking").setHeading();
+    new import_obsidian10.Setting(containerEl).setName("Rank linked notes with a small model").setDesc(
       "Before your question is sent, a small, fast model scores how relevant each linked note is (using a short preview of each), so off-topic notes are left out. This costs one extra small request per run; turn it off to rely on the built-in link and recency scoring only. Internally called the Context Scout."
     ).addToggle((toggle) => {
       toggle.setValue(settings.scoutEnabled).onChange((value) => {
@@ -7348,7 +7894,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
     const effectiveScout = settings.scoutProvider === "inherit" || !settings.scoutProvider ? provider : settings.scoutProvider;
     const scoutHint = SCOUT_MODEL_HINTS[effectiveScout];
     const scoutModelHelp = `Leave blank to use a small, cheap default for the ranking provider${scoutHint ? ` (for example ${scoutHint})` : ""}. Must be a model that provider offers.`;
-    const scoutModelSetting = new import_obsidian9.Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);
+    const scoutModelSetting = new import_obsidian10.Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);
     scoutModelSetting.addText((text) => {
       text.setPlaceholder("Default for the ranking provider").setValue(settings.scoutModel).onChange((value) => {
         const trimmed = value.trim();
@@ -7364,7 +7910,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
         this.saveSoon();
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Ranking provider").setDesc("Which provider runs the ranking. \u201CInherit\u201D reuses your main provider and its key; pick another (for example a cheap Gemini key) if your main provider is a CLI.").addDropdown((dd) => {
+    new import_obsidian10.Setting(containerEl).setName("Ranking provider").setDesc("Which provider runs the ranking. \u201CInherit\u201D reuses your main provider and its key; pick another (for example a cheap Gemini key) if your main provider is a CLI.").addDropdown((dd) => {
       dd.addOption("inherit", "Inherit from main provider");
       for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
         dd.addOption(value, label);
@@ -7377,7 +7923,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
       });
     });
     const sp = settings.scoutProvider;
-    const scoutKeySetting = new import_obsidian9.Setting(containerEl).setName("Ranking API key").setDesc("API key for the ranking provider (only needed when it differs from your main provider).").addText((text) => {
+    const scoutKeySetting = new import_obsidian10.Setting(containerEl).setName("Ranking API key").setDesc("API key for the ranking provider (only needed when it differs from your main provider).").addText((text) => {
       text.setPlaceholder("Paste ranking API key").setValue(settings.scoutApiKey);
       text.inputEl.type = "password";
       text.onChange((value) => {
@@ -7386,7 +7932,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
       });
     });
     scoutKeySetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCloudProvider(sp));
-    const scoutCliSetting = new import_obsidian9.Setting(containerEl).setName("Ranking CLI path").setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. The path must be a single line (max 1024 characters).");
+    const scoutCliSetting = new import_obsidian10.Setting(containerEl).setName("Ranking CLI path").setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. The path must be a single line (max 1024 characters).");
     scoutCliSetting.addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(settings.scoutCliPath).onChange((value) => {
         const trimmed = value.trim();
@@ -7401,7 +7947,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
     });
     scoutCliSetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCliProvider(sp));
     const scoutOllamaHelp = "Ollama URL for ranking, if ranking uses Ollama.";
-    const scoutOllamaSetting = new import_obsidian9.Setting(containerEl).setName("Ranking Ollama host").setDesc(scoutOllamaHelp);
+    const scoutOllamaSetting = new import_obsidian10.Setting(containerEl).setName("Ranking Ollama host").setDesc(scoutOllamaHelp);
     scoutOllamaSetting.addText((text) => {
       text.setPlaceholder(DEFAULT_OLLAMA_HOST).setValue(settings.scoutOllamaHost).onChange((value) => {
         var _a2;
@@ -7418,23 +7964,23 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
       });
     });
     scoutOllamaSetting.settingEl.classList.toggle("gstack-hidden", sp !== "ollama");
-    new import_obsidian9.Setting(containerEl).setName("Privacy").setHeading();
-    new import_obsidian9.Setting(containerEl).setName("Excluded folders").setDesc("Notes in these folders are never sent to an AI provider. Separate folders with commas, for example: Journal, Private/Diary.").addText((text) => {
+    new import_obsidian10.Setting(containerEl).setName("Privacy").setHeading();
+    new import_obsidian10.Setting(containerEl).setName("Excluded folders").setDesc("Notes in these folders are never sent to an AI provider. Separate folders with commas, for example: Journal, Private/Diary.").addText((text) => {
       text.setPlaceholder("Journal, Private").setValue(formatFolderList(settings.excludeFolders));
       text.onChange((value) => {
         settings.excludeFolders = parseFolderList(value);
         this.saveSoon();
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Private-note frontmatter key").setDesc("A note whose frontmatter has this key set to true (for example private: true) is never sent. Leave blank to turn this off.").addText((text) => {
+    new import_obsidian10.Setting(containerEl).setName("Private-note frontmatter key").setDesc("A note whose frontmatter has this key set to true (for example private: true) is never sent. Leave blank to turn this off.").addText((text) => {
       text.setPlaceholder("private").setValue(settings.excludeFrontmatterKey);
       text.onChange((value) => {
         settings.excludeFrontmatterKey = value.trim();
         this.saveSoon();
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Chat").setHeading();
-    new import_obsidian9.Setting(containerEl).setName("Send key").setDesc("Which key sends your message. The other combination inserts a new line.").addDropdown((dd) => {
+    new import_obsidian10.Setting(containerEl).setName("Chat").setHeading();
+    new import_obsidian10.Setting(containerEl).setName("Send key").setDesc("Which key sends your message. The other combination inserts a new line.").addDropdown((dd) => {
       dd.addOption("enter", "Enter (Shift+Enter for new line)");
       dd.addOption("mod-enter", "Ctrl/Cmd+Enter (Enter for new line)");
       dd.setValue(settings.sendKey);
@@ -7443,29 +7989,29 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
         this.saveNow();
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Open the AI bar").setDesc(
+    new import_obsidian10.Setting(containerEl).setName("Open the AI bar").setDesc(
       `Run the command \u201Cogstack: Show AI bar\u201D. Current hotkey: ${getBarHotkeyLabel(this.app, this.plugin.manifest.id)}. Change it in Settings \u2192 Hotkeys (search \u201CShow AI bar\u201D). This is a hint only; the shortcut is managed by Obsidian.`
     );
-    new import_obsidian9.Setting(containerEl).setName("Reset bar position").setDesc("Move the floating AI bar back to its default place and size.").addButton((btn) => {
+    new import_obsidian10.Setting(containerEl).setName("Reset bar position").setDesc("Move the floating AI bar back to its default place and size.").addButton((btn) => {
       btn.setButtonText("Reset").onClick(async () => {
         delete settings.barGeometry;
         await this.plugin.saveSettings();
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Where replies go").setHeading();
+    new import_obsidian10.Setting(containerEl).setName("Where replies go").setHeading();
     containerEl.createEl("p", {
       cls: "setting-item-description",
       text: "Replies appear in the chat window. Use Insert at cursor, Append or Copy on a reply to move it into a note. Only skills that set auto_insert: true in their SKILL.md write straight into the note, and those follow their own output: setting (inline at the cursor, or a new note)."
     });
-    new import_obsidian9.Setting(containerEl).setName("Skills").setHeading();
-    new import_obsidian9.Setting(containerEl).setName("Install gstack skills (optional)").setDesc("Downloads a pinned set of community skills from github.com/garrytan/gstack after showing you the list. Nothing is installed automatically.").addButton((btn) => {
+    new import_obsidian10.Setting(containerEl).setName("Skills").setHeading();
+    new import_obsidian10.Setting(containerEl).setName("Install gstack skills (optional)").setDesc("Downloads a pinned set of community skills from github.com/garrytan/gstack after showing you the list. Nothing is installed automatically.").addButton((btn) => {
       btn.setButtonText("Install\u2026").onClick(async () => {
         var _a2, _b2;
         await ((_b2 = (_a2 = this.plugin).installGstackSkills) == null ? void 0 : _b2.call(_a2));
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Agent safety").setHeading();
-    new import_obsidian9.Setting(containerEl).setName("Allow agent file writes").setDesc(
+    new import_obsidian10.Setting(containerEl).setName("Agent safety").setHeading();
+    new import_obsidian10.Setting(containerEl).setName("Allow agent file writes").setDesc(
       "When ON, agent skills (agent: true in SKILL.md) can call write_note and append_note to create or overwrite notes. When OFF (default), those tools return an error and the agent reports back without writing. Recommended OFF \u2014 a prompt-injected agent should not silently modify your vault."
     ).addToggle((toggle) => {
       toggle.setValue(settings.allowAgentWrites).onChange((value) => {
@@ -7473,7 +8019,7 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
         this.saveNow();
       });
     });
-    new import_obsidian9.Setting(containerEl).setName("Folders agents may write to").setDesc("Agent writes are limited to these folders (comma-separated). Leave blank and agents cannot write anywhere; use / to allow the whole vault.").addText((text) => {
+    new import_obsidian10.Setting(containerEl).setName("Folders agents may write to").setDesc("Agent writes are limited to these folders (comma-separated). Leave blank and agents cannot write anywhere; use / to allow the whole vault.").addText((text) => {
       text.setPlaceholder("Agent output, Drafts").setValue(formatFolderList(settings.allowedWriteFolders));
       text.onChange((value) => {
         settings.allowedWriteFolders = parseFolderList(value);
@@ -7484,9 +8030,9 @@ var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
 };
 
 // src/sidebar-view.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 var SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
-var OgstackSidebarView = class extends import_obsidian10.ItemView {
+var OgstackSidebarView = class extends import_obsidian11.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -7596,7 +8142,7 @@ var OgstackSidebarView = class extends import_obsidian10.ItemView {
     const meta = item.createDiv({ cls: "gstack-session-meta" });
     meta.createEl("span", { text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
     const del = meta.createEl("button", { cls: "gstack-session-del" });
-    (0, import_obsidian10.setIcon)(del, "trash-2");
+    (0, import_obsidian11.setIcon)(del, "trash-2");
     del.title = "Delete chat";
     del.setAttribute("aria-label", `Delete chat: ${session.noteTitle || "Untitled"}`);
     del.addEventListener("click", async (e) => {
@@ -7688,7 +8234,7 @@ function relativeTime(ts) {
 }
 
 // src/skill-loader.ts
-var import_obsidian11 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 
 // src/builtin-skills.ts
 var BUILTIN_SKILL_FILES = [
@@ -7851,7 +8397,7 @@ function createSkillLoader(app, pluginDir, registrar) {
   function registerSkill(skill, isBuiltin, sourcePath) {
     if (!isBuiltin && builtinNames.has(skill.name)) {
       const where = sourcePath ? ` (from ${sourcePath})` : "";
-      new import_obsidian11.Notice(
+      new import_obsidian12.Notice(
         `ogstack: custom skill "${skill.name}"${where} conflicts with a built-in skill \u2014 rename it in the SKILL.md frontmatter`
       );
       return;
@@ -7979,7 +8525,7 @@ async function discoverSkillFiles(app, folder, depth) {
 }
 
 // src/import-skill-modal.ts
-var import_obsidian12 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 var AGENT_FOLDER2 = "_agent";
 var SKILL_NAME_RX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
 function isSafeSkillName(name) {
@@ -8038,7 +8584,7 @@ function isLikelySkillPath(path) {
     return true;
   return filename.endsWith(".md");
 }
-var ImportSkillModal = class extends import_obsidian12.Modal {
+var ImportSkillModal = class extends import_obsidian13.Modal {
   constructor(app, onImported) {
     super(app);
     this.onImported = onImported;
@@ -8231,7 +8777,7 @@ var ImportSkillModal = class extends import_obsidian12.Modal {
     const rawUrl = githubUrlToRaw(url);
     if (!rawUrl)
       throw new Error("Not a recognized GitHub URL");
-    const res = await (0, import_obsidian12.requestUrl)({ url: rawUrl });
+    const res = await (0, import_obsidian13.requestUrl)({ url: rawUrl });
     if (res.status !== 200)
       throw new Error(`HTTP ${res.status}`);
     const content = res.text;
@@ -8254,7 +8800,7 @@ var ImportSkillModal = class extends import_obsidian12.Modal {
       throw new Error("Not a GitHub repo URL");
     let repoRes;
     try {
-      repoRes = await (0, import_obsidian12.requestUrl)({ url: `https://api.github.com/repos/${ownerRepo}` });
+      repoRes = await (0, import_obsidian13.requestUrl)({ url: `https://api.github.com/repos/${ownerRepo}` });
     } catch (e) {
       throw new Error(`Network error reaching GitHub \u2014 check your connection. (${e.message})`);
     }
@@ -8272,7 +8818,7 @@ var ImportSkillModal = class extends import_obsidian12.Modal {
       throw new Error(`GitHub API returned ${repoRes.status} for ${ownerRepo}. Try again, or use "Import local files\u2026".`);
     }
     const defaultBranch = (_b = repoRes.json.default_branch) != null ? _b : "main";
-    const treeRes = await (0, import_obsidian12.requestUrl)({
+    const treeRes = await (0, import_obsidian13.requestUrl)({
       url: `https://api.github.com/repos/${ownerRepo}/git/trees/${defaultBranch}?recursive=1`
     });
     if (treeRes.status !== 200) {
@@ -8286,7 +8832,7 @@ var ImportSkillModal = class extends import_obsidian12.Modal {
       setStatus(`Scanning ${i + 1}/${candidates.length}: ${filePath}`);
       try {
         const rawUrl = `https://raw.githubusercontent.com/${ownerRepo}/${defaultBranch}/${filePath}`;
-        const res = await (0, import_obsidian12.requestUrl)({ url: rawUrl });
+        const res = await (0, import_obsidian13.requestUrl)({ url: rawUrl });
         if (res.status !== 200)
           continue;
         const skill = parseSKILL(res.text, filePath);
@@ -8311,9 +8857,9 @@ var ImportSkillModal = class extends import_obsidian12.Modal {
 };
 
 // src/manage-skills-modal.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 var AGENT_FOLDER3 = "_agent";
-var ManageSkillsModal = class extends import_obsidian13.Modal {
+var ManageSkillsModal = class extends import_obsidian14.Modal {
   constructor(app, onChanged) {
     super(app);
     this.onChanged = onChanged;
@@ -8425,10 +8971,10 @@ This removes ${(_a = skill.folderPath) != null ? _a : skill.filePath} from your 
       } else {
         await adapter.remove(skill.filePath);
       }
-      new import_obsidian13.Notice(`ogstack: deleted ${skill.name}`);
+      new import_obsidian14.Notice(`ogstack: deleted ${skill.name}`);
       this.onChanged();
     } catch (err2) {
-      new import_obsidian13.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
+      new import_obsidian14.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
     }
   }
   onClose() {
@@ -8481,7 +9027,7 @@ function parseSkillName(content) {
   return name;
 }
 async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian14.requestUrl)({
+  const res = await (0, import_obsidian15.requestUrl)({
     url: `https://api.github.com/repos/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/git/trees/${sha}?recursive=1`,
     headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
   });
@@ -8491,7 +9037,7 @@ async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
   return planGstackInstall(body.tree);
 }
 async function fetchGstackFile(path, sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian14.requestUrl)({
+  const res = await (0, import_obsidian15.requestUrl)({
     url: `https://raw.githubusercontent.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/${sha}/${path}`
   });
   return res.text;
@@ -8541,7 +9087,7 @@ async function writeGstackSkills(app, entries, fetchText = fetchGstackFile) {
 var SECRET_PREFIX = "ogstack-key-";
 var SAVE_DEBOUNCE_MS = 500;
 var STATUS_FLASH_MS = { done: 2500, error: 4e3 };
-var GStackPlugin = class extends import_obsidian14.Plugin {
+var GStackPlugin = class extends import_obsidian15.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -8656,6 +9202,7 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
     } catch (err2) {
       console.warn("ogstack: could not load chat history", err2);
     }
+    registerChatStoreEvents(this);
     try {
       await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
     } catch (err2) {
@@ -8691,11 +9238,11 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
     try {
       plan = await fetchGstackPlan();
     } catch (e) {
-      new import_obsidian14.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
+      new import_obsidian15.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
       return;
     }
     if (plan.entries.length === 0) {
-      new import_obsidian14.Notice("ogstack: no installable gstack skills were found.");
+      new import_obsidian15.Notice("ogstack: no installable gstack skills were found.");
       return;
     }
     const preview = {
@@ -8711,12 +9258,12 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
   }
   async runGstackInstall(plan) {
     var _a;
-    new import_obsidian14.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
+    new import_obsidian15.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
     const { written, skipped } = await writeGstackSkills(this.app, plan.entries);
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
     await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
-    new import_obsidian14.Notice(
+    new import_obsidian15.Notice(
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` + (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
     );
   }

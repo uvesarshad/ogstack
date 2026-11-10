@@ -1,7 +1,7 @@
 import { App, Notice, Plugin, requestUrl, TFile } from "obsidian";
 import { GETTING_STARTED_NOTE } from "./getting-started";
 import { BarChat } from "./bar-chat";
-import { ChatStore } from "./chat-store";
+import { ChatStore, registerChatStoreEvents } from "./chat-store";
 import { PROVIDER_IDS } from "./credentials";
 import { DEFAULT_SETTINGS, GStackSettings, GStackSettingTab, migrateSettings, normalizeLegacyScout } from "./settings";
 import { OgstackSidebarView, SIDEBAR_VIEW_TYPE } from "./sidebar-view";
@@ -265,6 +265,9 @@ export default class GStackPlugin extends Plugin {
     } catch (err) {
       console.warn("ogstack: could not load chat history", err);
     }
+    // Watch _agent/chats and note rename/delete only after the initial scan, so
+    // startup file-create events do not flood the store (audit A18/A19).
+    registerChatStoreEvents(this);
     try {
       await this.skillLoader?.loadAll();
     } catch (err) {
