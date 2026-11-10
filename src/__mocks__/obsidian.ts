@@ -257,8 +257,8 @@ export const requestUrl = vi.fn().mockResolvedValue({
 
 function mockEl(): HTMLElement {
   return {
-    createEl: vi.fn().mockReturnValue(mockEl()),
-    createDiv: vi.fn().mockReturnValue(mockEl()),
+    createEl: vi.fn(() => mockEl()),
+    createDiv: vi.fn(() => mockEl()),
     addClass: vi.fn(),
     removeClass: vi.fn(),
     classList: { toggle: vi.fn(), add: vi.fn(), remove: vi.fn() },
