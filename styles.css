@@ -724,8 +724,9 @@
   font-size: 0.6875rem;
 }
 .gstack-bar2-agent-tool-snapshot { margin-top: 4px; color: var(--text-muted); }
-.gstack-bar2-agent-text,
-.gstack-bar2-live-text { white-space: pre-wrap; }
+/* Streaming reply: throttled markdown (live-body) plus a plain-text tail for what arrived since the last render. */
+.gstack-bar2-live-body { white-space: normal; }
+.gstack-bar2-live-tail { white-space: pre-wrap; }
 
 /* ASK question UI */
 .gstack-bar2-ask {
@@ -1066,6 +1067,7 @@ button.gstack-bar2-chip:hover { background: var(--background-modifier-hover); }
   background: var(--background-primary-alt, var(--background-secondary));
 }
 .gstack-bar2-context-options { margin-bottom: 4px; }
+.gstack-bar2-context-options { display: flex; flex-wrap: wrap; column-gap: 12px; }
 .gstack-bar2-backlinks-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 2rem; cursor: pointer; }
 .gstack-bar2-context-when,
 .gstack-bar2-context-empty,

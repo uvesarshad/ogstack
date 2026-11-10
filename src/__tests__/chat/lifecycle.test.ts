@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   notices: [] as string[],
   calls: [] as LLMRequest[],
   script: null as unknown as (req: LLMRequest) => AsyncGenerator<string, void, unknown>,
+  overrides: [] as Array<Record<string, unknown>>,
   agentCalls: [] as Array<Record<string, unknown>>,
   agentScript: null as unknown as (args: Record<string, unknown>) => AsyncGenerator<Record<string, unknown>, void, unknown>,
 }));
@@ -34,14 +35,23 @@ vi.mock("../../providers/provider-interface", async (importOriginal) => {
         return h.script(req);
       },
     })),
+    getProviderFor: vi.fn((_settings: unknown, override: Record<string, unknown>) => {
+      h.overrides.push(override);
+      return {
+        stream: (req: LLMRequest) => {
+          h.calls.push(req);
+          return h.script(req);
+        },
+      };
+    }),
   };
 });
 
-vi.mock("../../agent-loop", async (importOriginal) => {
+vi.mock("../../agent/run-agent", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    runClaudeAgent: vi.fn((args: Record<string, unknown>) => {
+    runAgent: vi.fn((args: Record<string, unknown>) => {
       h.agentCalls.push(args);
       return h.agentScript(args);
     }),
@@ -113,6 +123,7 @@ beforeEach(() => {
   document.body.replaceChildren();
   h.notices.length = 0;
   h.calls.length = 0;
+  h.overrides.length = 0;
   h.agentCalls.length = 0;
   h.script = reply("Hello there, this is a reply.");
   vault = makeVault({ "A.md": "Alpha note body v1", "B.md": "Bravo note body", "Pricing.md": "Tier two costs 20" });
@@ -677,8 +688,8 @@ describe("agent chats (A10, A26, A50, A32)", () => {
     expect(s.messages[1].toolCalls?.[0].output).toBe("x");
   });
 
-  it("non-agent-capable provider: falls back to plain chat with a notice instead of failing (A26)", async () => {
-    settings.provider = "openai";
+  it("a provider without tool calling (codex-cli) falls back to plain chat with a notice instead of failing (A26)", async () => {
+    settings.provider = "codex-cli";
     skills.set("digger", agentSkill());
     const s = await store.createSession("A.md", "A");
     await store.setAgentSkill(s.id, "digger");

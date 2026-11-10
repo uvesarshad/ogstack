@@ -25,10 +25,20 @@ export function isCloudProvider(p: string): boolean {
   return p === "claude" || p === "openai" || p === "gemini" || p === "grok";
 }
 
-// Providers that can run the agent tool loop (agent skills): the Claude API and
-// the Claude / Gemini CLIs.
+// Providers with a native tool-calling adapter in src/agent/run-agent.ts
+// (kept in step with supportsNativeTools; a test asserts they agree).
+const NATIVE_TOOL_PROVIDERS: readonly string[] = ["claude", "openai", "gemini", "grok", "ollama"];
+
+// True when ogstack's own tool loop (runAgent) can drive this provider.
+export function hasNativeToolAdapter(p: string): boolean {
+  return NATIVE_TOOL_PROVIDERS.includes(p);
+}
+
+// Providers that can run agent skills: every API provider with a native tool
+// adapter, plus the Claude and Gemini CLIs (which run their own agent path).
+// codex-cli cannot.
 export function isAgentCapableProvider(p: string): boolean {
-  return p === "claude" || p === "claude-cli" || p === "gemini-cli";
+  return hasNativeToolAdapter(p) || p === "claude-cli" || p === "gemini-cli";
 }
 
 // Per-provider key. The legacy single `apiKey` only applies to the currently

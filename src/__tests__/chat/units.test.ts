@@ -181,7 +181,8 @@ describe("turn classification", () => {
     expect(resolveTurnMode(agent, skills, "claude").mode).toBe("agent-loop");
     expect(resolveTurnMode(agent, skills, "gemini-cli").mode).toBe("cli-agent");
     expect(resolveTurnMode(agent, skills, "claude-cli").mode).toBe("cli-agent");
-    const fb = resolveTurnMode(agent, skills, "openai");
+    for (const p of ["openai", "gemini", "grok", "ollama"]) expect(resolveTurnMode(agent, skills, p).mode).toBe("agent-loop");
+    const fb = resolveTurnMode(agent, skills, "codex-cli");
     expect(fb.mode).toBe("agent-fallback");
     expect(fb.warnings[0]).toMatch(/can't run its tools/);
     expect(resolveTurnMode(session([], { skillName: "plain" }), skills, "openai").skill?.name).toBe("plain");

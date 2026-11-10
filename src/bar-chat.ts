@@ -5,8 +5,9 @@ import type { ProgressReporter } from "./floating-input";
 import { SCRATCH_NOTE_PATH } from "./chat-store";
 import type { ChatStore, ChatSession, ChatMessage } from "./chat-store";
 import { resolveMentionsDetailed } from "./mention-resolver";
-import { getModel, hasCredentials } from "./credentials";
-import { DEFAULT_MODELS } from "./providers/provider-interface";
+import { hasCredentials } from "./credentials";
+import { isExcluded } from "./privacy";
+import type { SkillRuntime } from "./agent/runtime";
 import { describeProviderError } from "./providers/errors";
 import { ensureCloudDisclosure, CloudDisclosurePlugin } from "./welcome-modal";
 import type { WriteConfirmInfo } from "./tools/vault-tools";
@@ -22,7 +23,8 @@ import {
   setSessionSkill,
 } from "./chat/session-ops";
 import { turnRegistryFor, TurnJob, TurnRegistry, TurnSnapshot } from "./chat/turn-registry";
-import { ActivityState, executeTurn, previewTurnContext, TurnDeps, TurnOutcome } from "./chat/turn-runner";
+import { ActivityState, AGENT_NO_TEXT, executeTurn, previewTurnContext, sessionSkill, TurnDeps, TurnOutcome, turnRuntime } from "./chat/turn-runner";
+import { priceTooltip } from "./chat/pricing";
 import { defangMarkdown, neutralizeRendered } from "./chat/render-safety";
 import { renderToolCallDetails, ToolCallView } from "./chat/tool-details";
 import {
@@ -103,6 +105,8 @@ const COMPACT_LABEL = "compacting";
 const SIDEBAR_VIEW_TYPE = "ogstack-sidebar"; // src/sidebar-view.ts (not imported: it imports this file)
 const STICK_THRESHOLD_PX = 48;
 const PREVIEW_DELAY_MS = 250;
+// Markdown in the streaming bubble is re-rendered at most this often (A38).
+export const LIVE_RENDER_MS = 250;
 
 let barSeq = 0;
 
@@ -110,6 +114,26 @@ interface RenderedMessage {
   key: string;
   el: HTMLElement;
   comp: Component;
+}
+
+// The streaming bubble. `body` holds throttled markdown for `renderedText`;
+// `tail` shows the plain text that arrived since, until the next render.
+interface LiveBubble {
+  text: HTMLElement;
+  body: HTMLElement;
+  tail: HTMLElement;
+  warnings: HTMLElement;
+  tools: HTMLElement;
+  status: HTMLElement;
+  shown: string;
+  renderedText: string;
+  toolSig: string;
+  warnCount: number;
+  lastRenderAt: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  rendering: boolean;
+  comp: Component | null;
+  observer: MutationObserver | null;
 }
 
 interface PendingEdit {
@@ -141,7 +165,7 @@ export class BarChat extends Component implements ProgressReporter {
   private contextPanel: HTMLElement;
   private editBanner: HTMLElement;
   private streamingEl: HTMLElement | null = null;
-  private live: { text: HTMLElement; warnings: HTMLElement; tools: HTMLElement; status: HTMLElement; shown: string; toolSig: string; warnCount: number } | null = null;
+  private live: LiveBubble | null = null;
 
   // Binding (A1/A57): an explicit session id, or a draft that becomes a session
   // on its first message.
@@ -160,6 +184,8 @@ export class BarChat extends Component implements ProgressReporter {
 
   // Context chip (A31): window-local backlinks toggle and the last preview.
   private includeBacklinks = false;
+  private includeTags = false;
+  private includeFolderSiblings = false;
   private preview: { key: string; report: ContextReport } | null = null;
   private previewTimer: ReturnType<typeof setTimeout> | null = null;
   private previewSeq = 0;
@@ -356,6 +382,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.activeLeafUnregister?.();
     if (this.suggestDebounceTimer) clearTimeout(this.suggestDebounceTimer);
     if (this.previewTimer) clearTimeout(this.previewTimer);
+    this.dropLive();
     this.resizeObserver?.disconnect();
     this.dragCleanup?.();
     this.closeSessionMenu(false);
@@ -578,6 +605,7 @@ export class BarChat extends Component implements ProgressReporter {
     }
     const store = this.config.chatStore;
     const ok = await this.submitUserText(typed?.trim() || `/${skill.name}`, {
+      skill,
       label: `/${skill.name}`,
       fromInput: typed !== undefined,
       prepare: (id) => setSessionSkill(store, id, skill, boundPath ? undefined : contextPath),
@@ -756,21 +784,64 @@ export class BarChat extends Component implements ProgressReporter {
     };
   }
 
-  private async ensureDisclosure(): Promise<boolean> {
-    const plugin: CloudDisclosurePlugin = this.config.plugin ?? {
-      app: this.config.app,
-      settings: this.config.settings,
-      saveSettings: async () => undefined,
-    };
-    return ensureCloudDisclosure(plugin);
+  /**
+   * Provider, model, key and caps the next turn uses: the skill's frontmatter
+   * overrides (the skill being started, else the session's skill) over the
+   * settings (A26). Null (with a Notice) when the skill names an unknown provider.
+   */
+  private runtimeFor(skill?: Skill | null): SkillRuntime | null {
+    try {
+      const s = this.currentSession();
+      // undefined = the session's own skill; null = no skill (main provider).
+      return turnRuntime(this.config.settings, skill !== undefined ? skill : s ? sessionSkill(s, this.config.getSkills()) : null);
+    } catch (err) {
+      new Notice(`ogstack: ${(err as Error).message}`);
+      return null;
+    }
   }
 
-  private checkReady(): boolean {
-    if (!hasCredentials(this.config.settings)) {
-      new Notice(`ogstack: add your ${this.config.settings.provider} API key in Settings → ogstack`);
+  /** Same as runtimeFor, but quiet: for chips and tooltips. */
+  private chipRuntime(): { provider: string; model: string; overridden: boolean } {
+    try {
+      const s = this.currentSession();
+      const rt = turnRuntime(this.config.settings, s ? sessionSkill(s, this.config.getSkills()) : null);
+      return { provider: rt.provider, model: rt.model, overridden: rt.overridden };
+    } catch {
+      const p = this.config.settings.provider;
+      return { provider: p, model: "", overridden: false };
+    }
+  }
+
+  // The cloud notice names the provider this turn really uses (a skill may
+  // switch provider); the "accepted" flag still lands on the real settings.
+  private async ensureDisclosure(runtime: SkillRuntime): Promise<boolean> {
+    const settings = this.config.settings;
+    const plugin: CloudDisclosurePlugin = this.config.plugin ?? {
+      app: this.config.app,
+      settings,
+      saveSettings: async () => undefined,
+    };
+    if (runtime.provider === settings.provider) return ensureCloudDisclosure(plugin);
+    const host: CloudDisclosurePlugin = {
+      app: plugin.app,
+      saveSettings: () => plugin.saveSettings(),
+      settings: new Proxy(plugin.settings, {
+        get: (t, k, r) => (k === "provider" ? runtime.provider : Reflect.get(t, k, r)),
+      }),
+    };
+    return ensureCloudDisclosure(host);
+  }
+
+  private checkReady(runtime: SkillRuntime): boolean {
+    if (!hasCredentials(this.config.settings, runtime.provider)) {
+      new Notice(`ogstack: add your ${runtime.provider} API key in Settings → ogstack`);
       return false;
     }
     return true;
+  }
+
+  private turnOptions(): { includeBacklinks: boolean; includeTags: boolean; includeFolderSiblings: boolean } {
+    return { includeBacklinks: this.includeBacklinks, includeTags: this.includeTags, includeFolderSiblings: this.includeFolderSiblings };
   }
 
   /**
@@ -780,7 +851,7 @@ export class BarChat extends Component implements ProgressReporter {
    */
   private async submitUserText(
     text: string,
-    opts: { label?: string; prepare?: (sessionId: string) => Promise<void>; fromInput?: boolean } = {}
+    opts: { label?: string; skill?: Skill; prepare?: (sessionId: string) => Promise<void>; fromInput?: boolean } = {}
   ): Promise<boolean> {
     if (this.destroyed || this.sending) return false;
     const label = opts.label ?? this.sessionLabel();
@@ -800,8 +871,9 @@ export class BarChat extends Component implements ProgressReporter {
     this.applyState();
     let persisted = false;
     try {
-      if (!this.checkReady()) return false;
-      if (!(await this.ensureDisclosure())) {
+      const runtime = this.runtimeFor(opts.skill);
+      if (!runtime || !this.checkReady(runtime)) return false;
+      if (!(await this.ensureDisclosure(runtime))) {
         new Notice("ogstack: not sent — notes are only sent to a cloud provider after you accept the notice.");
         return false;
       }
@@ -817,7 +889,7 @@ export class BarChat extends Component implements ProgressReporter {
       await this.config.chatStore.addMessage(session.id, "user", text);
       persisted = true;
       this.sending = false;
-      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, includeBacklinks: this.includeBacklinks });
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, ...this.turnOptions() });
       this.afterTurn(session.id, outcome);
       return true;
     } catch (err) {
@@ -844,10 +916,11 @@ export class BarChat extends Component implements ProgressReporter {
     this.turnNotes = null;
     this.stick = true;
     try {
-      if (!this.checkReady()) return;
-      if (!(await this.ensureDisclosure())) return;
+      const runtime = this.runtimeFor();
+      if (!runtime || !this.checkReady(runtime)) return;
+      if (!(await this.ensureDisclosure(runtime))) return;
       await dropTrailingAssistant(this.config.chatStore, session.id);
-      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, includeBacklinks: this.includeBacklinks });
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, ...this.turnOptions() });
       this.afterTurn(session.id, outcome);
     } catch (err) {
       new Notice(`ogstack: retry failed — ${describeProviderError(err)}`);
@@ -866,9 +939,36 @@ export class BarChat extends Component implements ProgressReporter {
     this.turnNotes = lines.length > 0 ? { sessionId, lines } : null;
     this.renderSig = "";
     this.renderChips();
-    void this.renderConversation();
+    // Auto-insert (settings.autoInsertReplies) runs after the render so its status line survives it.
+    void this.renderConversation().then(() => this.maybeAutoInsert(sessionId, outcome));
     if (outcome.status === "ok" || outcome.status === "partial") this.maybePromptCompaction();
     if (sessionId === this.currentSessionId) this.refocusInput();
+  }
+
+  /**
+   * settings.autoInsertReplies: append a finished, successful reply to the
+   * chat's own note without opening it (A78 writer, with its undo). Never for
+   * error / partial / stopped replies, ASK questions or tool-only placeholders,
+   * scratch chats, skills that already auto-insert at the cursor, or a note
+   * excluded by the privacy settings.
+   */
+  private async maybeAutoInsert(sessionId: string, outcome: TurnOutcome): Promise<void> {
+    const settings = this.config.settings;
+    if (!settings.autoInsertReplies || this.destroyed) return;
+    if (outcome.status !== "ok" || !outcome.persisted) return;
+    const session = this.config.chatStore.getSession(sessionId);
+    if (!session) return;
+    const last = session.messages[session.messages.length - 1];
+    if (!last || last.role !== "assistant" || (last.status && last.status !== "ok")) return;
+    if (extractAsks(last.content).length > 0) return;
+    if (sessionSkill(session, this.config.getSkills())?.autoInsert) return;
+    const target = session.boundNotePath ?? session.notePath;
+    if (isScratchPath(target)) return;
+    const file = this.config.app.vault.getAbstractFileByPath(target);
+    if (!(file instanceof TFile) || isExcluded(this.config.app, file, settings)) return;
+    const content = stripAsks(last.content).trim();
+    if (!content || content === AGENT_NO_TEXT) return;
+    await this.insertIntoNote(content, "end", "Auto-inserted: ");
   }
 
   // A39: give the keyboard back after a reply, unless the user moved on.
@@ -1009,7 +1109,7 @@ export class BarChat extends Component implements ProgressReporter {
       this.clearRendered();
       this.conversationEl.empty();
       this.streamingEl = null;
-      this.live = null;
+      this.dropLive();
       this.rendered.sessionId = sid;
       rebuilt = true;
     }
@@ -1039,7 +1139,7 @@ export class BarChat extends Component implements ProgressReporter {
           el.empty();
           el.className = "gstack-bar2-msg gstack-bar2-msg-assistant";
           this.streamingEl = null;
-          this.live = null;
+          this.dropLive();
         } else {
           el = document.createElement("div");
           if (this.streamingEl?.isConnected) this.conversationEl.insertBefore(el, this.streamingEl);
@@ -1055,7 +1155,7 @@ export class BarChat extends Component implements ProgressReporter {
     else if (this.streamingEl) {
       this.streamingEl.remove();
       this.streamingEl = null;
-      this.live = null;
+      this.dropLive();
     }
     if (this.turnNotes && this.turnNotes.sessionId === this.currentSessionId && !job) {
       for (const line of this.turnNotes.lines) {
@@ -1183,18 +1283,28 @@ export class BarChat extends Component implements ProgressReporter {
     if (this.renderInFlight && !fromRender) return;
     if (!this.streamingEl || !this.streamingEl.isConnected || !this.live) {
       this.streamingEl?.remove();
+      this.dropLive();
       this.streamingEl = this.conversationEl.createDiv({
         cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming",
       });
       const el = this.streamingEl;
+      const text = el.createDiv({ cls: "gstack-bar2-msg-content gstack-bar2-live-text" });
       this.live = {
         warnings: el.createDiv({ cls: "gstack-bar2-live-warnings" }),
         tools: el.createDiv({ cls: "gstack-bar2-live-tools" }),
         status: el.createSpan({ cls: "gstack-bar2-msg-status" }),
-        text: el.createDiv({ cls: "gstack-bar2-msg-content gstack-bar2-live-text" }),
+        text,
+        body: text.createDiv({ cls: "gstack-bar2-live-body" }),
+        tail: text.createSpan({ cls: "gstack-bar2-live-tail" }),
         shown: "",
+        renderedText: "",
         toolSig: "",
         warnCount: 0,
+        lastRenderAt: 0,
+        timer: null,
+        rendering: false,
+        comp: null,
+        observer: null,
       };
     } else if (this.streamingEl.nextSibling) {
       this.conversationEl.appendChild(this.streamingEl); // keep it last
@@ -1218,9 +1328,9 @@ export class BarChat extends Component implements ProgressReporter {
     else live.status.textContent = "";
     live.status.style.display = live.status.textContent ? "" : "none";
     if (visible !== live.shown) {
-      if (live.shown && visible.startsWith(live.shown)) live.text.appendChild(document.createTextNode(visible.slice(live.shown.length)));
-      else live.text.textContent = visible;
       live.shown = visible;
+      this.syncLiveTail(live);
+      this.scheduleLiveMarkdown(live);
     }
     if (s.context && s.context !== this.liveContext) {
       // The turn's real context supersedes any preview computed before it.
@@ -1228,6 +1338,91 @@ export class BarChat extends Component implements ProgressReporter {
       this.preview = null;
       this.renderChips();
     }
+    this.scrollToBottom();
+  }
+
+  /** Release the streaming bubble's timer, observer and render component. */
+  private dropLive(): void {
+    const live = this.live;
+    this.live = null;
+    if (!live) return;
+    if (live.timer) clearTimeout(live.timer);
+    live.timer = null;
+    live.observer?.disconnect();
+    live.observer = null;
+    if (live.comp) this.removeChild(live.comp);
+    live.comp = null;
+  }
+
+  // Between markdown renders, text that arrived since the last render shows as
+  // plain text in the tail, so streaming never stalls (A38).
+  private syncLiveTail(live: LiveBubble): void {
+    if (live.renderedText && !live.shown.startsWith(live.renderedText)) {
+      // The visible text shrank or changed under us (e.g. an ASK tag started): start over.
+      live.body.empty();
+      live.renderedText = "";
+    }
+    live.tail.textContent = live.shown.slice(live.renderedText.length);
+  }
+
+  // Leading + trailing throttle: render now when the last render was at least
+  // LIVE_RENDER_MS ago, else once at the end of the window. Only this bubble is
+  // re-rendered; earlier messages are never touched.
+  private scheduleLiveMarkdown(live: LiveBubble): void {
+    if (live.timer || live.rendering || live.shown === live.renderedText) return;
+    const wait = Math.max(0, live.lastRenderAt + LIVE_RENDER_MS - Date.now());
+    if (wait === 0) {
+      void this.renderLiveMarkdown(live);
+      return;
+    }
+    live.timer = setTimeout(() => {
+      live.timer = null;
+      void this.renderLiveMarkdown(live);
+    }, wait);
+  }
+
+  private async renderLiveMarkdown(live: LiveBubble): Promise<void> {
+    if (this.destroyed || this.live !== live || live.rendering) return;
+    const text = live.shown;
+    if (!text.trim() || text === live.renderedText) return;
+    const session = this.currentSession();
+    live.rendering = true;
+    live.lastRenderAt = Date.now();
+    const comp = this.addChild(new Component());
+    const scratch = document.createElement("div");
+    try {
+      // Same safety rules as stored replies (A49): defang first, neutralize before it is shown.
+      await MarkdownRenderer.render(this.config.app, defangMarkdown(text), scratch, session ? this.sourcePathFor(session) : "", comp);
+      neutralizeRendered(scratch);
+      addCodeCopyButtons(scratch);
+    } catch {
+      /* keep the plain text */
+    }
+    live.rendering = false;
+    if (this.destroyed || this.live !== live) {
+      this.removeChild(comp);
+      return;
+    }
+    // A renderer that produced nothing keeps the plain-text tail on screen.
+    if (scratch.childNodes.length > 0) {
+      live.body.replaceChildren(...Array.from(scratch.childNodes));
+      live.renderedText = text;
+      if (live.comp) this.removeChild(live.comp);
+      live.comp = comp;
+      if (!live.observer && typeof MutationObserver !== "undefined") {
+        // Embeds and post-processors can add nodes after render resolves.
+        live.observer = new MutationObserver(() => {
+          neutralizeRendered(live.body);
+          addCodeCopyButtons(live.body);
+        });
+        live.observer.observe(live.body, { childList: true, subtree: true });
+      }
+      neutralizeRendered(live.body);
+      this.syncLiveTail(live);
+    } else {
+      this.removeChild(comp);
+    }
+    if (live.shown !== live.renderedText) this.scheduleLiveMarkdown(live);
     this.scrollToBottom();
   }
 
@@ -1334,9 +1529,10 @@ export class BarChat extends Component implements ProgressReporter {
     refresh.setAttribute("aria-label", "Refresh context preview");
     refresh.addEventListener("click", () => void this.refreshPreview());
 
-    const s = this.config.settings;
-    const model = getModel(s) || DEFAULT_MODELS[s.provider as keyof typeof DEFAULT_MODELS] || "default model";
-    el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-model-chip", text: `${s.provider} · ${model}` }).title = "Provider and model for the next message";
+    const rt = this.chipRuntime();
+    const model = rt.model || "default model";
+    el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-model-chip", text: `${rt.provider} · ${model}` }).title =
+      `Provider and model for the next message${rt.overridden ? " (set by the skill)" : ""}\n${priceTooltip(rt.provider, rt.model)}`;
 
     const session = this.currentSession();
     if (session?.agentSkillName) el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-skill-chip", text: `agent /${session.agentSkillName}` });
@@ -1351,7 +1547,10 @@ export class BarChat extends Component implements ProgressReporter {
     }
 
     const run = runInfoFor(this.currentSessionId);
-    if (run) el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-run-chip", text: `Last run: ${runInfoLabel(run)}` }).title = `${run.provider} · ${run.model}`;
+    if (run) {
+      el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-run-chip", text: `Last run: ${runInfoLabel(run)}` }).title =
+        `${run.provider} · ${run.model}\n${priceTooltip(run.provider, run.model)}`;
+    }
 
     if (this.contextOpen) this.renderContextPanelBody(report);
   }
@@ -1367,15 +1566,20 @@ export class BarChat extends Component implements ProgressReporter {
     const panel = this.contextPanel;
     panel.empty();
     const opts = panel.createDiv({ cls: "gstack-bar2-context-options" });
-    const label = opts.createEl("label", { cls: "gstack-bar2-backlinks-toggle" });
-    const box = label.createEl("input") as HTMLInputElement;
-    box.type = "checkbox";
-    box.checked = this.includeBacklinks;
-    label.createSpan({ text: " Include notes that link here (backlinks)" });
-    box.addEventListener("change", () => {
-      this.includeBacklinks = box.checked;
-      void this.refreshPreview();
-    });
+    const toggle = (cls: string, text: string, get: () => boolean, set: (v: boolean) => void) => {
+      const label = opts.createEl("label", { cls: `gstack-bar2-backlinks-toggle ${cls}` });
+      const box = label.createEl("input") as HTMLInputElement;
+      box.type = "checkbox";
+      box.checked = get();
+      label.createSpan({ text: ` ${text}` });
+      box.addEventListener("change", () => {
+        set(box.checked);
+        void this.refreshPreview();
+      });
+    };
+    toggle("gstack-bar2-toggle-backlinks", "Include notes that link here (backlinks)", () => this.includeBacklinks, (v) => (this.includeBacklinks = v));
+    toggle("gstack-bar2-toggle-tags", "Tag-related notes", () => this.includeTags, (v) => (this.includeTags = v));
+    toggle("gstack-bar2-toggle-folder", "Same-folder notes", () => this.includeFolderSiblings, (v) => (this.includeFolderSiblings = v));
     const list = panel.createDiv({ cls: "gstack-bar2-context-body" });
     renderContextPanel(list, report, (path) => void this.openNote(path));
   }
@@ -1405,7 +1609,7 @@ export class BarChat extends Component implements ProgressReporter {
       const report = await previewTurnContext(
         { app: this.config.app, settings: this.config.settings, getSkills: this.config.getSkills },
         session,
-        { includeBacklinks: this.includeBacklinks }
+        this.turnOptions()
       );
       if (this.destroyed || seq !== this.previewSeq || key !== this.previewKey()) return;
       this.preview = { key, report };
@@ -1824,12 +2028,12 @@ export class BarChat extends Component implements ProgressReporter {
 
   // A78: write to the chat's note (boundNotePath ?? notePath) without opening
   // it or changing the active leaf; report inline with an Undo when possible.
-  private async insertIntoNote(content: string, mode: WriteMode): Promise<void> {
+  private async insertIntoNote(content: string, mode: WriteMode, prefix = ""): Promise<void> {
     const session = this.currentSession();
     const target = session ? session.boundNotePath ?? session.notePath : this.draft?.notePath;
     const result = await writeReplyToNote(this.config.app, isScratchPath(target) ? null : target ?? null, content, mode);
     if (this.destroyed) return;
-    const line = this.appendStatusMessage(result.message, !result.ok);
+    const line = this.appendStatusMessage(prefix + result.message, !result.ok);
     line.classList.add("gstack-bar2-undo");
     if (result.undo) {
       const undo = result.undo;
@@ -1874,8 +2078,10 @@ export class BarChat extends Component implements ProgressReporter {
     const job = this.registry.begin(session.id, COMPACT_LABEL);
     if (!job) return;
     try {
-      if (!this.checkReady()) return;
-      if (!(await this.ensureDisclosure())) return;
+      // Compaction always uses the main provider (not a skill's override).
+      const main = this.runtimeFor(null);
+      if (!main || !this.checkReady(main)) return;
+      if (!(await this.ensureDisclosure(main))) return;
       const result = await compactSession(
         { app: this.config.app, settings: this.config.settings, store: this.config.chatStore },
         job,
