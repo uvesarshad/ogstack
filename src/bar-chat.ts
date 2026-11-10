@@ -693,6 +693,12 @@ export class BarChat extends Component implements ProgressReporter {
   private onRegistryChange(sessionId: string): void {
     if (this.destroyed || sessionId !== this.currentSessionId) return;
     this.attachJob();
+    // A turn that ran across a note switch skipped the leaf change (syncToActiveNote is
+    // a no-op while busy); once it ends, follow the note that is open now.
+    if (this.followLeaf && !this.isBusy() && this.isVisible()) {
+      void this.syncToActiveNote();
+      return;
+    }
     void this.renderConversation();
   }
 

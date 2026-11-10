@@ -10,7 +10,7 @@ export interface PrivacySettings {
 }
 
 function normalise(p: string): string {
-  return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+  return p.normalize("NFC").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
 }
 
 export function isExcludedPath(path: string, excludeFolders: string[] | undefined): boolean {

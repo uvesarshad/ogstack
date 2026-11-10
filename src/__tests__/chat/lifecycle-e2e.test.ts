@@ -333,9 +333,8 @@ describe("note switches and free chats", () => {
     expect(store.getSessionsForNote("B.md")).toHaveLength(0);
   });
 
-  // BUG: syncToActiveNote ignores the leaf change while a turn runs and nothing re-syncs when the
-  // turn ends, so the bar keeps showing (and sending into) note A's chat while note B is open.
-  it.fails("after a reply that streamed across a note switch finishes, the bar follows the note that is now open", async () => {
+  // Fixed: when a turn ends the bar re-syncs to the note that is open now.
+  it("after a reply that streamed across a note switch finishes, the bar follows the note that is now open", async () => {
     const gate = held("Alpha reply start");
     h.script = gate.script;
     const m = mount(store);

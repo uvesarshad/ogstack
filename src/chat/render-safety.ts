@@ -78,7 +78,25 @@ function mapOutsideCode(md: string, fn: (prose: string) => string): string {
 
 function mapOutsideInlineCode(text: string, fn: (prose: string) => string): string {
   const parts = text.split(/(`+[^`]*?`+)/g);
-  return parts.map((p, i) => (i % 2 === 1 ? p : fn(p))).join("");
+  const out: string[] = [];
+  let prose = "";
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (i % 2 === 0) {
+      prose += p;
+      continue;
+    }
+    // A backtick span that starts inside an open HTML tag is part of the tag (an
+    // attribute value), not code: keep it in the prose so the tag is escaped whole.
+    if (/<\/?[a-zA-Z][^>]*$/.test(prose)) {
+      prose += p;
+      continue;
+    }
+    out.push(fn(prose), p);
+    prose = "";
+  }
+  out.push(fn(prose));
+  return out.join("");
 }
 
 function defangProse(text: string): string {
