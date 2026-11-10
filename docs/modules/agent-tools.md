@@ -1,6 +1,6 @@
 # Agent Tools and Agent Loop
 
-> Scope: The vault tools an agent skill can call, the write gate, privacy filtering, output caps, and the Claude tool-use loop that runs them.
+> Scope: The vault tools an agent skill can call, the write gate, privacy filtering, output caps, and the provider-neutral tool-use loop that runs them.
 > Rendering context: Client
 > Project tier: 3
 > Last updated: 2026-11-11
