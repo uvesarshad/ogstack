@@ -1,49 +1,87 @@
 # Skill and Agent Tool System
 
-> Scope: Skill compilation, directory hot-watchers, Claude tool-use agent loops, round limits, and vault write security gates.
+> Scope: Skill parsing, the folder loader and hot-reload, the manage/import/lint dialogs, and the Claude tool-use agent loop.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-05-17
+> Last updated: 2026-11-11
 
 ## Overview
-The Skill and Agent Tool System handles loading, parsing, and executing AI skills. It manages built-in commands, watches the vault for custom skill updates, drives multi-turn agentic loops on Claude's tool-use API, and gates agent tools to protect note files.
+The skill system loads, parses and runs AI skills. It registers built-in and custom skills as commands, keeps them in sync with the `_agent/` folder, and drives multi-turn agentic loops on Claude's tool-use API. Vault tools and the write gate are documented in docs/modules/agent-tools.md.
 
 ## Key Modules
-- createSkillLoader: Factory in skill-loader.ts. Registers skill commands and watches vault folders.
-- runClaudeAgent: Generator loop in agent-loop.ts. Drives multi-round Claude tool turns.
-- executeVaultTool: Router in tools/vault-tools.ts that executes local operations (e.g. note reads and vault searches).
+- skill-loader.ts: `parseSKILL`, `createSkillLoader`, `listSkillFiles`, `resolveDuplicates`, `isSafeSkillName`, tool-name helpers.
+- yaml-mini.ts: the small frontmatter parser (see Frontmatter).
+- manage-skills-modal.ts: `ManageSkillsModal`, the "Manage installed skills" dialog.
+- import-skill-modal.ts: `ImportSkillModal`, the GitHub and local-file importer.
+- skill-lint.ts: `lintSkills`, `SkillLintModal`, `runSkillLint`.
+- floating-input.ts: the progress panel used by skill-runner (progress mode only).
+- agent-loop.ts: `runClaudeAgent`, the multi-round Claude tool loop.
 
-## Custom Skill Loader and Watcher
-- Formats: Custom skills are markdown files containing a YAML metadata header and system prompt. They can be written as flat files (e.g. _agent/skill_name.md) or nested folders (e.g. _agent/skill_name/SKILL.md).
-- Command Registration: The loader parses files, registers them as Obsidian command entries (with gs: prefixes), and generates removal callbacks.
-- Hot-Reloading Folder Watcher: The loader listens to vault event triggers (create, modify, delete, rename) inside _agent/. When changes are detected, it unregisters commands and loads custom skills again, debounced using a 300ms timer to handle concurrent edits smoothly.
-- Collisions: If a custom skill uses a protected built-in skill name (such as research or review), it is ignored, and a warning Notice is displayed showing the file path.
+AGENT SEE: docs/modules/agent-tools.md for the tool list, `allowAgentWrites`, write-folder gating and caps.
+
+## Frontmatter
+A skill is a markdown file that starts with a `---` block. A leading BOM, CRLF line endings and an empty `---`/`---` block are tolerated (an empty block fails the required-fields check, it does not swallow the body).
+
+Required: `name`, `description`. Optional keys (hyphenated aliases such as `allowed-tools` also work):
+- `output` (inline | new-note), `mode` (oneshot | interactive), `auto_insert`, `agent` (true | false).
+- `max_depth`: clamped to 0..5 (the BFS ceiling). `max_tokens`: values <= 0 are ignored, capped at 200000.
+- `allowed_tools`: allow-list of ogstack tool names (VAULT_TOOLS keys, e.g. `read_note`). Other names such as `Bash` or `Read` are not tools here and are dropped when tools are resolved.
+- `max_rounds`: agent round ceiling, hard cap 40.
+- `provider`, `model`, `max_output_tokens` (clamped to 64000): parsed onto the Skill as optional fields. The runners do not read them yet.
+- `version`, `source`: free text shown in the manager when present.
+- `Skill.sourcePath` records the file the skill came from ("built-in" for embedded skills).
+
+### YAML subset (yaml-mini.ts)
+Plain and quoted scalars, block scalars with any indicator (`|`, `>`, `|-`, `>+`, `|2`, `>-2`), block sequences (items may carry `# comments`, ignored when quoted), flow lists including ones that span several lines (returned as `[a, b]`). Anchors, nested maps and tags are not supported; unsupported indented lines are skipped. Bad keys, duplicate keys, unterminated quotes and unclosed flow lists make the parse fail (null).
+
+AGENT AVOID: do not add YAML features without tests in src/__tests__/yaml-mini.test.ts; SKILL.md files in the wild are varied.
+
+## Loader and hot-reload
+- Layouts under `_agent/`: flat `skill.md`, foldered `skill/SKILL.md`, and bundles `bundle/skill/SKILL.md` up to 5 levels deep (auxiliary `.md` files below the root are ignored). Identity is the frontmatter `name`, not the path.
+- `createSkillLoader(app, pluginDir, registrar, host?)`: `host` is the plugin (anything with `settings.disabledSkills` and an optional `saveSettings`). Without it nothing is disabled.
+- `loadAll()` reconciles: it computes the full desired set (built-ins plus custom, minus disabled) and makes the registry match. Removed skills are unregistered, changed skills are re-registered, unchanged skills are left alone. Calls are serialised.
+- Vault events are ignored until the first `loadAll()`, and only paths inside `_agent/` (or any `SKILL.md`) schedule a reload; `.md` only for modify events. Reloads are debounced (300ms). A rename counts if either the old or new path qualifies.
+- `removeCommand` is a private Obsidian API; every unregister call is wrapped in try/catch.
+- Names must pass `isSafeSkillName` (letters, digits, `-`, `_`, max 40, starting alphanumeric) because they become command ids. Others are skipped with a Notice.
+- Duplicates: one deterministic winner (shallowest path, then alphabetical). Losers are reported by Notice and console, and exposed by `getCollisions()` (winner first). A custom skill named like a built-in is skipped and reported.
+- Warnings are collected into one Notice per load. Watcher reloads only announce problems not already shown.
+- Empty tool set: a skill whose `allowed_tools` names none of the real tools gets a console warning and a Notice, because it would run with no tools.
+- Disabled skills (`settings.disabledSkills`) are not registered, built-ins included. The manager saves the list through `saveSettings` and calls `onChanged`, which reloads.
+
+AGENT NOTE: main.ts must pass the plugin as the 4th loader argument and 3rd manager argument for enable/disable to work.
+
+## Manage skills dialog
+- One `render()` function draws everything; there is no manual onOpen/onClose re-entry.
+- Lists every skill file the loader sees (nested bundles included), grouped by source folder, with agent, version, disabled, duplicate and "not loaded" tags and the `source:` line when known.
+- Enable/Disable appears when a settings host is supplied.
+- Delete uses an in-modal confirm step. It removes only the skill's own folder, never a shared parent: a flat skill or a `SKILL.md` directly in `_agent/` is removed as a file, and a folder that also contains another skill loses only its `SKILL.md`.
+
+## Import dialog
+- Single file URL: fetches, then shows a preview (name, description, agent flag, declared tools, a warning for an empty tool set, a note when write tools are listed) and an overwrite warning. Nothing is written until the user confirms.
+- Repo URL: scans at most `SCAN_CAP` (100) markdown files, `SKILL.md` first, with a live "Scanning i/n, k found" line and a Cancel scan button. Closing the dialog also stops the scan. Request paths are percent-encoded. Selection is by repo path, the label always shows the current count, and installed skills are flagged and need an in-modal overwrite confirm.
+- Local files: same overwrite confirm. Write failures are listed per file and `onImported` fires only when something was written.
+
+## Skill lint
+`lintSkills(appOrPlugin)` checks every file under `_agent/` without loading anything and returns issues (error, warning, info): no frontmatter, invalid YAML, missing name or description, unsafe name, missing `{{VAULT_CONTEXT}}` (info: context is appended instead), unknown tools (warning), empty tool set (error), duplicate names, built-in conflicts, unreadable files. `SkillLintModal` shows them; `runSkillLint` lints and opens the modal.
 
 ## The Claude Agent Loop
-- Streaming Turns: Implemented in agent-loop.ts. Coordinates assistant turns over Claude's streamWithTools SSE.
-- Loop Cycles:
-  - Phase 1: streams text chunks (yielded as text_delta) and collects tool call definitions.
-  - Phase 2: If the stream stops with tool_use, the loop calls executeVaultTool, appending result segments.
-  - Phase 3: Sends results back to Claude, starting another streaming turn.
-- Conversational state: Once an agent skill runs in a session, follow-up messages are marked with agentSkillName, continuing the agentic loop across multiple turns.
-- Round Capping: Loops cap at maxRounds (default: 10, frontmatter configurable). An absolute hard limit of 40 rounds prevents runaway API costs from infinite loops.
+- Streaming Turns: implemented in agent-loop.ts over Claude's streamWithTools SSE.
+- Phase 1 streams text and collects tool calls; Phase 2 runs `executeVaultTool` for each; Phase 3 sends results back and starts another turn.
+- Conversational state: once an agent skill runs in a session, follow-up messages carry `agentSkillName`, continuing the loop across turns.
+- Round capping: `maxRounds` (default 10, frontmatter configurable) with an absolute limit of 40.
 
 ## Vault Tools and Write Gating
-Tools are configured in tools/vault-tools.ts:
-- read_note: Reads file contents, capped at 12,000 characters to protect context limits.
-- search_vault: Scans notes for substring matches, capped at 2,000 scanned notes and 4,000 output characters.
-- list_notes: Lists markdown files in folders, capped at 200 notes.
-- get_active_note: Returns the path and contents of the active note.
-- File Write Gating: The write_note and append_note tools are blocked by default. If allowAgentWrites is false, they return a clear security error. The agent surfaces this limitation to the user, offering the proposed note changes as a markdown copy box instead.
+See docs/modules/agent-tools.md. It is the source of truth for the tool list, caps, the `allowAgentWrites` gate and allowed write folders.
 
 ## Update Triggers
-- When new tools are added or parameters change in tools/vault-tools.ts.
-- When loader directories or hot-watcher event listeners are modified in skill-loader.ts.
-- When agent generator steps or round ceilings are refactored in agent-loop.ts.
+- When loader behaviour, reload events or frontmatter keys change in skill-loader.ts or yaml-mini.ts.
+- When the manage, import or lint dialogs change.
+- When agent generator steps or round ceilings change in agent-loop.ts.
 
-AGENT UPDATE: update docs/modules/skill-system.md when loader settings, agent loops, or vault tools are modified.
+AGENT UPDATE: update docs/modules/skill-system.md when the loader, frontmatter, dialogs or agent loop change.
 
 ## Related Docs
-- docs/overview.md — Glossary and tech stack.
-- docs/api/llm-providers.md — SSE provider interfaces.
-- docs/modules/context-engine.md — Context gathering BFS.
+- docs/overview.md: glossary and tech stack.
+- docs/modules/agent-tools.md: vault tools and write gating.
+- docs/api/llm-providers.md: SSE provider interfaces.
+- docs/modules/context-engine.md: context gathering BFS.
