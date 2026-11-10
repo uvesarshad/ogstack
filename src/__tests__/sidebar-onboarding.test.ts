@@ -1,0 +1,161 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { LLMRequest } from "../providers/provider-interface";
+
+const h = vi.hoisted(() => ({
+  script: null as unknown as (req: LLMRequest) => AsyncGenerator<string, void, unknown>,
+}));
+
+vi.mock("obsidian", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  class ItemView {
+    containerEl: HTMLElement = document.createElement("div");
+    app: unknown;
+    constructor(public leaf: unknown) {}
+    register(): void {}
+    registerEvent(): void {}
+  }
+  return { ...actual, setIcon: vi.fn(), ItemView };
+});
+
+vi.mock("../providers/provider-interface", async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return { ...actual, getProvider: vi.fn(() => ({ stream: (req: LLMRequest) => h.script(req) })) };
+});
+
+import { WorkspaceLeaf } from "obsidian";
+import { OgstackSidebarView } from "../sidebar-view";
+import { computeOnboarding } from "../sidebar/onboarding";
+import type { GStackSettings } from "../settings";
+import type { ChatStore } from "../chat-store";
+import { installDom, makeSettings, makeStore, makeVault, reply, flush, FakeVault } from "./chat/harness";
+
+installDom();
+
+describe("computeOnboarding", () => {
+  it("derives each step from settings, connection state and chats", () => {
+    const none = makeSettings({ provider: "claude", apiKeys: {}, apiKey: "" });
+    let r = computeOnboarding({ settings: none, connection: { state: "idle" }, hasChats: false });
+    expect(r.steps.map((s) => s.done)).toEqual([false, false, false]);
+    expect(r.complete).toBe(false);
+
+    r = computeOnboarding({ settings: makeSettings({ provider: "ollama" }), connection: { state: "ok", message: "ok" }, hasChats: false });
+    expect(r.steps.map((s) => s.done)).toEqual([true, true, false]);
+
+    r = computeOnboarding({ settings: makeSettings(), connection: { state: "failed", message: "x" }, hasChats: true });
+    expect(r.steps.map((s) => s.done)).toEqual([true, true, true]);
+    expect(r.complete).toBe(true);
+  });
+});
+
+describe("sidebar first-run checklist", () => {
+  let vault: FakeVault;
+  let store: ChatStore;
+  let view: OgstackSidebarView;
+  let root: HTMLElement;
+  let settings: GStackSettings;
+  let plugin: Record<string, unknown>;
+
+  function mountView(): void {
+    plugin = {
+      app: vault.app,
+      settings,
+      manifest: { id: "ogstack" },
+      chatStore: store,
+      getSkills: () => new Map(),
+      saveSettings: vi.fn(async () => undefined),
+      setActivity: vi.fn(),
+    };
+    view = new OgstackSidebarView(new WorkspaceLeaf() as never, plugin as never);
+    const container = document.createElement("div");
+    container.append(document.createElement("div"), document.createElement("div"));
+    document.body.appendChild(container);
+    (view as unknown as { containerEl: HTMLElement }).containerEl = container;
+    root = container.children[1] as HTMLElement;
+  }
+
+  const step = (id: string) => root.querySelector(`[data-step="${id}"]`) as HTMLElement | null;
+
+  beforeEach(() => {
+    document.body.replaceChildren();
+    h.script = reply("pong");
+    vault = makeVault({ "A.md": "Alpha" });
+    store = makeStore(vault.app);
+    settings = makeSettings({ provider: "claude", apiKeys: {}, apiKey: "" });
+  });
+
+  afterEach(async () => {
+    await view?.onClose();
+    vi.useRealTimers();
+  });
+
+  it("shows three steps with live status and accessible markup when nothing is set up", async () => {
+    mountView();
+    await view.onOpen();
+    expect(root.querySelector(".gstack-onboarding")!.getAttribute("aria-label")).toBe("Getting started");
+    expect(root.querySelectorAll(".gstack-onboarding-step")).toHaveLength(3);
+    expect(root.querySelector(".gstack-onboarding-steps")!.getAttribute("role")).toBe("list");
+    expect(step("credentials")!.classList.contains("is-done")).toBe(false);
+    for (const b of Array.from(root.querySelectorAll(".gstack-onboarding-btn"))) {
+      expect(b.getAttribute("aria-label")).toBeTruthy();
+    }
+  });
+
+  it("Open settings opens the plugin's settings tab, guarded for a missing API", async () => {
+    mountView();
+    await view.onOpen();
+    // no app.setting: must not throw
+    (step("credentials")!.querySelector("button") as HTMLElement).click();
+
+    const open = vi.fn();
+    const openTabById = vi.fn();
+    (vault.app as unknown as { setting: unknown }).setting = { open, openTabById };
+    (step("credentials")!.querySelector("button") as HTMLElement).click();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(openTabById).toHaveBeenCalledWith("ogstack");
+  });
+
+  it("ticks the credentials step when settings change (picked up without reopening)", async () => {
+    vi.useFakeTimers();
+    mountView();
+    await view.onOpen();
+    expect(step("credentials")!.classList.contains("is-done")).toBe(false);
+    settings.provider = "ollama";
+    await vi.advanceTimersByTimeAsync(3_100);
+    expect(step("credentials")!.classList.contains("is-done")).toBe(true);
+  });
+
+  it("Test connection runs the plugin's test and reports the result; a good result ticks step 2", async () => {
+    settings = makeSettings({ provider: "openai", apiKeys: { openai: "sk-test" } });
+    mountView();
+    await view.onOpen();
+    expect(step("connection")!.classList.contains("is-done")).toBe(false);
+    (step("connection")!.querySelector("button") as HTMLElement).click();
+    await vi.waitFor(() => expect(step("connection")!.classList.contains("is-done")).toBe(true));
+    expect(step("connection")!.textContent).toContain("responded");
+  });
+
+  it("a failing test shows the message and leaves step 2 open", async () => {
+    mountView(); // no key: testConnection reports it without a network call
+    await view.onOpen();
+    (step("connection")!.querySelector("button") as HTMLElement).click();
+    await vi.waitFor(() => expect(step("connection")!.querySelector(".gstack-onboarding-detail")).not.toBeNull());
+    expect(step("connection")!.classList.contains("is-done")).toBe(false);
+    expect(step("connection")!.textContent).toContain("no API key");
+  });
+
+  it("'New chat' starts a draft", async () => {
+    mountView();
+    await view.onOpen();
+    (step("chat")!.querySelector("button") as HTMLElement).click();
+    await flush();
+    expect(view.getScreen().name).toBe("draft");
+  });
+
+  it("hides itself once everything is done", async () => {
+    settings = makeSettings({ provider: "ollama" });
+    mountView();
+    await store.createSession("A.md", "A");
+    await view.onOpen();
+    expect(root.querySelector(".gstack-onboarding")).toBeNull();
+  });
+});
