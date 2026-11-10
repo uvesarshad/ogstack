@@ -15,6 +15,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A6, P0)** Empty assistant replies are saved and replayed. Fix: don't persist empty assistant turns, or persist them with a flag and skip them on replay. Treat a stream `error` event or a missing `message_stop` as an error.
 - [x] **(A7, P0)** Compaction can permanently erase history and leaves an invalid turn order. Fix: refuse to replace on an empty or too-short summary. Keep the pre-compaction file as a backup. Store the summary as a user-role context turn or prepend a synthetic user turn. Reset state in `finally`.
 - [ ] **(A8, P0)** [live] Claude API calls may be blocked by CORS. Fix: test once with a real key. If blocked, add the header (and consider a non-streaming `requestUrl` fallback). Check x.ai the same way.
+  - Status 26-11-11: code fix landed (browser-access header on all Claude calls; automatic `requestUrl` fallback when a call is blocked). Not verified live. To close: in Obsidian open Settings → ogstack → pick Claude, add your key, press **Test connection**, then send one chat message. If it replies, tick this box (the Connection line in settings shows 'streaming' or 'compatibility (non-streaming)'). Repeat for x.ai/Grok if you use it.
 
 ## P1 · should fix
 
