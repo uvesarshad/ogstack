@@ -105,3 +105,8 @@ Still open (not dispatchable):
 ### Follow-up pass (after the Stop-hook check)
 - Mobile readiness ticked: CLI gate + `requestUrl` fallback transport (src/providers/transport.ts). Neither exercised live; manifest stays `isDesktopOnly: true` (owner decision to flip).
 - strict mode enabled (one source error fixed); ESLint + eslint-plugin-obsidianmd installed (285 findings at start) — cleanup agent next.
+
+### Final state — 124/125 ticked
+Verified by Main on the integrated tree: `npm run lint` exit 0, `tsc --noEmit` (strict) clean, `vitest run` 67 files / 1499 tests green twice, `npm run build` OK, `npm ci` OK. Tooling: esbuild 0.28.2, vitest 5.1.0 (needs Node 22+; fallback 4.1.x), eslint 9.39.5 + eslint-plugin-obsidianmd 0.5.1, typescript 5.9.3.
+Open: A8 [live] — needs a real Claude/x.ai key in a running Obsidian. Defensive header and `requestUrl` fallback are in code; unverified live.
+Owner decisions: bundle ~589 KB vs <500 KB goal in docs/overview.md (unminified build; minify would cut roughly in half); `isDesktopOnly` stays true; default Mod+Shift+Space hotkey kept (lint rule suppressed in eslint.config.mjs); two `!important` rules were added in styles.css (origin/main history shows a review-score cleanup of those — drop them if the Obsidian review flags them); minAppVersion 1.4.4 is from memory; secret-storage API shape and CLI flags unverified; origin/main has unrelated history (do not push without deciding how to reconcile).
