@@ -32,7 +32,7 @@ __export(main_exports, {
   writeGstackSkills: () => writeGstackSkills
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian16 = require("obsidian");
+var import_obsidian19 = require("obsidian");
 
 // src/getting-started.ts
 var GETTING_STARTED_NOTE = `# Welcome to ogstack \u2726
@@ -183,7 +183,1954 @@ Inspired by [gstack](https://github.com/garrytan/gstack) by [Garry Tan](https://
 `;
 
 // src/bar-chat.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian10 = require("obsidian");
+
+// src/chat-store.ts
+var import_obsidian = require("obsidian");
+
+// src/yaml-mini.ts
+function parseYamlFrontmatter(input) {
+  var _a, _b;
+  const out = {};
+  const lines = input.split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmedFull = stripTrailingComment(rawLine).trim();
+    if (trimmedFull === "") {
+      i++;
+      continue;
+    }
+    if (/^\s/.test(rawLine)) {
+      i++;
+      continue;
+    }
+    const colonIdx = findKeyColon(trimmedFull);
+    if (colonIdx <= 0)
+      return null;
+    const key = trimmedFull.slice(0, colonIdx).trim();
+    if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(key))
+      return null;
+    if (Object.prototype.hasOwnProperty.call(out, key))
+      return null;
+    const rawValue = trimmedFull.slice(colonIdx + 1).trim();
+    const header = parseBlockHeader(rawValue);
+    if (header) {
+      const folded = header.folded;
+      i++;
+      const collected = [];
+      let baseIndent = header.indent > 0 ? header.indent : -1;
+      while (i < lines.length) {
+        const ln = lines[i];
+        if (ln.trim() === "") {
+          collected.push("");
+          i++;
+          continue;
+        }
+        const indent = (_b = (_a = ln.match(/^(\s*)/)) == null ? void 0 : _a[1].length) != null ? _b : 0;
+        if (indent === 0)
+          break;
+        if (baseIndent === -1)
+          baseIndent = indent;
+        if (indent < baseIndent)
+          break;
+        collected.push(ln.slice(baseIndent));
+        i++;
+      }
+      let trailing = 0;
+      while (collected.length && collected[collected.length - 1] === "") {
+        collected.pop();
+        trailing++;
+      }
+      let text = folded ? collected.join(" ").replace(/\s+/g, " ").trim() : collected.join("\n");
+      if (header.chomp === "keep" && collected.length > 0)
+        text += "\n".repeat(trailing + 1);
+      out[key] = text;
+      continue;
+    }
+    if (rawValue.startsWith("[") && !flowClosed(rawValue)) {
+      let acc = rawValue;
+      i++;
+      let closed = false;
+      while (i < lines.length) {
+        const piece = stripTrailingComment(lines[i]).trim();
+        i++;
+        if (piece === "")
+          continue;
+        acc += " " + piece;
+        if (flowClosed(acc)) {
+          closed = true;
+          break;
+        }
+      }
+      if (!closed)
+        return null;
+      out[key] = normalizeFlowList(acc);
+      continue;
+    }
+    if (rawValue === "") {
+      i++;
+      const items = [];
+      let consumed = false;
+      while (i < lines.length) {
+        const ln = lines[i];
+        if (ln.trim() === "") {
+          i++;
+          continue;
+        }
+        if (!/^\s/.test(ln))
+          break;
+        const m = stripTrailingComment(ln).trim().match(/^-\s*(.*)$/);
+        if (m) {
+          let v = m[1].trim();
+          if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) {
+            v = v.slice(1, -1);
+          }
+          items.push(v);
+          consumed = true;
+          i++;
+          continue;
+        }
+        i++;
+      }
+      out[key] = consumed ? `[${items.join(", ")}]` : "";
+      continue;
+    }
+    const parsed = parseScalar(rawValue);
+    if (parsed === null)
+      return null;
+    out[key] = parsed;
+    i++;
+  }
+  return out;
+}
+function stripTrailingComment(line) {
+  let inSingle = false;
+  let inDouble = false;
+  let escape = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (c === "\\" && inDouble) {
+      escape = true;
+      continue;
+    }
+    if (c === "'" && !inDouble)
+      inSingle = !inSingle;
+    else if (c === '"' && !inSingle)
+      inDouble = !inDouble;
+    else if (c === "#" && !inSingle && !inDouble) {
+      if (i === 0 || /\s/.test(line[i - 1]))
+        return line.slice(0, i);
+    }
+  }
+  return line;
+}
+function findKeyColon(line) {
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] !== ":")
+      continue;
+    if (i + 1 === line.length)
+      return i;
+    const next = line[i + 1];
+    if (next === " " || next === "	")
+      return i;
+  }
+  return -1;
+}
+function parseScalar(s) {
+  if (s === "")
+    return "";
+  const c = s[0];
+  if (c === '"' || c === "'")
+    return parseQuoted(s, c);
+  return s;
+}
+function parseQuoted(s, quote) {
+  if (s.length < 2 || s[s.length - 1] !== quote)
+    return null;
+  const body = s.slice(1, -1);
+  if (quote === "'") {
+    return body.replace(/''/g, "'");
+  }
+  let out = "";
+  let i = 0;
+  while (i < body.length) {
+    const ch = body[i];
+    if (ch === "\\" && i + 1 < body.length) {
+      const next = body[i + 1];
+      if (next === "n")
+        out += "\n";
+      else if (next === "t")
+        out += "	";
+      else if (next === "r")
+        out += "\r";
+      else
+        out += next;
+      i += 2;
+    } else {
+      out += ch;
+      i++;
+    }
+  }
+  return out;
+}
+function parseBlockHeader(raw) {
+  var _a, _b;
+  const m = raw.match(/^([|>])(?:([+-])(\d?)|(\d)([+-]?))?$/);
+  if (!m)
+    return null;
+  const chompCh = (_b = (_a = m[2]) != null ? _a : m[5]) != null ? _b : "";
+  const digit = m[3] || m[4] || "";
+  return {
+    folded: m[1] === ">",
+    chomp: chompCh === "+" ? "keep" : chompCh === "-" ? "strip" : "clip",
+    indent: digit ? parseInt(digit, 10) : 0
+  };
+}
+function flowClosed(text) {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\" && inDouble) {
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble)
+      inSingle = !inSingle;
+    else if (c === '"' && !inSingle)
+      inDouble = !inDouble;
+    else if (!inSingle && !inDouble) {
+      if (c === "[")
+        depth++;
+      else if (c === "]") {
+        depth--;
+        if (depth === 0)
+          return true;
+      }
+    }
+  }
+  return false;
+}
+function normalizeFlowList(text) {
+  return text.replace(/\s+/g, " ").replace(/\[\s+/g, "[").replace(/,\s*\]/g, "]").replace(/\s+\]/g, "]").trim();
+}
+
+// src/chat-store.ts
+var MESSAGE_STATUSES = ["ok", "error", "partial", "stopped"];
+var CHATS_FOLDER = "_agent/chats";
+var BACKUPS_FOLDER = `${CHATS_FOLDER}/backups`;
+var MAX_STORED_TOOL_OUTPUT = 2e3;
+var TRASH_TTL_MS = 3e4;
+var SCRATCH_NOTE_PATH = "__ogstack_scratch__";
+var MSG_DELIM_RX = /<!--\s*ogstack:msg\s+role=(user|assistant)\s+time=(\d+)\s*-->\r?\n?/g;
+var META_BLOCK_RX = /^<!--\s*ogstack:meta\s+(\{[^\r\n]*\})\s*-->\r?\n?/;
+var TOOLS_BLOCK_RX = /^<!--\s*ogstack:tools\r?\n([\s\S]*?)\r?\n-->\r?\n?/;
+var FM_RX = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
+var ChatStore = class {
+  constructor(plugin) {
+    this.plugin = plugin;
+    this.sessions = [];
+    this.sessionPaths = /* @__PURE__ */ new Map();
+    // sessionId -> file path
+    this.listeners = /* @__PURE__ */ new Set();
+    // Per-session write queues (A19): writes to one session never overlap.
+    this.queues = /* @__PURE__ */ new Map();
+    this.pendingWrites = /* @__PURE__ */ new Map();
+    // What we last wrote or read for each file; used to spot outside changes.
+    this.known = /* @__PURE__ */ new Map();
+    // Extra files carrying the same session id (sync conflict copies), per id.
+    this.duplicatePaths = /* @__PURE__ */ new Map();
+    this.trash = /* @__PURE__ */ new Map();
+  }
+  async load() {
+    await this.migrateFromDataJsonIfNeeded();
+    await this.ensureChatsFolder();
+    await this.scanFolder();
+  }
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+  notify() {
+    for (const l of this.listeners) {
+      try {
+        l();
+      } catch (e) {
+      }
+    }
+  }
+  getSessions() {
+    return [...this.sessions].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  getSessionsForNote(notePath) {
+    return this.sessions.filter((s) => s.notePath === notePath).sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+  getSession(id) {
+    return this.sessions.find((s) => s.id === id);
+  }
+  async createSession(notePath, noteTitle2) {
+    const session = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      notePath,
+      noteTitle: noteTitle2,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      messages: []
+    };
+    this.sessions.push(session);
+    const path = this.buildFilePath(session);
+    this.sessionPaths.set(session.id, path);
+    await this.writeSessionFile(session, { path });
+    this.notify();
+    return session;
+  }
+  // Lazy flow (A57): UIs show an empty state without a session and call this when
+  // the first message is about to be sent. Returns the existing session when
+  // `existingId` still resolves, otherwise creates one. Nothing is written until then.
+  async getOrCreateSessionForFirstMessage(notePath, noteTitle2, existingId) {
+    if (existingId) {
+      const found = this.getSession(existingId);
+      if (found)
+        return found;
+    }
+    return this.createSession(notePath, noteTitle2);
+  }
+  // Scratch chats (no note) are unlimited; each call starts a fresh one.
+  async createScratchSession(noteTitle2 = "Scratch") {
+    return this.createSession(SCRATCH_NOTE_PATH, noteTitle2);
+  }
+  // Removes sessions with no messages (leftovers from the old eager flow).
+  // Never called automatically. `exceptId` keeps the one currently on screen.
+  async deleteEmptySessions(exceptId) {
+    const empties = this.sessions.filter((s) => s.messages.length === 0 && s.id !== exceptId);
+    for (const s of empties)
+      await this.deleteSession(s.id);
+    return empties.length;
+  }
+  async addMessage(sessionId, role, content, toolCalls, extra) {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session)
+      throw new Error(`Session ${sessionId} not found`);
+    const msg = {
+      role,
+      content,
+      timestamp: Date.now(),
+      ...toolCalls && toolCalls.length > 0 ? { toolCalls } : {},
+      ...(extra == null ? void 0 : extra.status) && extra.status !== "ok" ? { status: extra.status } : {},
+      ...(extra == null ? void 0 : extra.errorText) ? { errorText: extra.errorText } : {}
+    };
+    session.messages.push(msg);
+    session.updatedAt = Date.now();
+    await this.writeSessionFile(session);
+    this.notify();
+    return msg;
+  }
+  async updateLastAssistantMessage(sessionId, content) {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session)
+      return;
+    const last = session.messages[session.messages.length - 1];
+    if ((last == null ? void 0 : last.role) === "assistant") {
+      last.content = content;
+      session.updatedAt = Date.now();
+      await this.writeSessionFile(session);
+      this.notify();
+    }
+  }
+  // Messages to send back to the provider on the next turn: drops failed turns
+  // and empty assistant placeholders so they don't poison the history.
+  getMessagesForReplay(session) {
+    return getMessagesForReplay(session);
+  }
+  // Stick (or unstick) an agent skill on a session. Once stuck, free-text
+  // follow-ups continue the agent loop with this skill until cleared or a new
+  // skill is run.
+  async setAgentSkill(sessionId, skillName) {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session)
+      return;
+    if (session.agentSkillName === skillName)
+      return;
+    if (skillName)
+      session.agentSkillName = skillName;
+    else
+      delete session.agentSkillName;
+    session.updatedAt = Date.now();
+    await this.writeSessionFile(session);
+    this.notify();
+  }
+  async replaceSessionMessages(sessionId, messages) {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session)
+      return;
+    session.messages = messages;
+    session.updatedAt = Date.now();
+    await this.writeSessionFile(session, { replace: true });
+    this.notify();
+  }
+  // Copy a session's file to _agent/chats/backups/<file>.<timestamp>.bak.md before a
+  // destructive rewrite (compaction). Returns the backup path, or null when the
+  // backup could not be made — callers must then refuse to proceed.
+  async backupSession(id) {
+    var _a;
+    const session = this.getSession(id);
+    const path = this.sessionPaths.get(id);
+    if (!session || !path)
+      return null;
+    try {
+      await ((_a = this.queues.get(id)) == null ? void 0 : _a.catch(() => void 0));
+      const adapter = this.plugin.app.vault.adapter;
+      let content;
+      try {
+        content = await adapter.exists(path) ? await adapter.read(path) : serializeChat(session);
+      } catch (e) {
+        content = serializeChat(session);
+      }
+      return await this.writeBackupFile(path, content, "bak");
+    } catch (err2) {
+      console.warn(`ogstack: could not back up chat ${id}`, err2);
+      return null;
+    }
+  }
+  async deleteSession(id) {
+    const path = this.sessionPaths.get(id);
+    this.sessions = this.sessions.filter((s) => s.id !== id);
+    this.sessionPaths.delete(id);
+    if (path) {
+      this.known.delete(path);
+      try {
+        const adapter = this.plugin.app.vault.adapter;
+        if (await adapter.exists(path))
+          await adapter.remove(path);
+      } catch (err2) {
+        console.warn(`ogstack: could not delete chat file ${path}`, err2);
+      }
+    }
+    this.notify();
+  }
+  // ── Chat management (A45) ───────────────────────────────────────
+  // Rename a chat. An empty or blank title clears it (display falls back to the
+  // auto title). Does not change updatedAt, so the list order stays put.
+  async setTitle(id, title) {
+    const session = this.getSession(id);
+    if (!session)
+      return;
+    const t = title.trim();
+    if (t)
+      session.title = t;
+    else
+      delete session.title;
+    await this.writeSessionFile(session);
+    this.notify();
+  }
+  // Title to show in lists: explicit title, else derived from the first user
+  // message, else the note title. Derived titles are never persisted.
+  getDisplayTitle(session) {
+    return displayTitleOf(session);
+  }
+  // Flips the pin flag and returns the new state (undefined when no such chat).
+  async togglePin(id) {
+    const session = this.getSession(id);
+    if (!session)
+      return void 0;
+    if (session.pinned)
+      delete session.pinned;
+    else
+      session.pinned = true;
+    await this.writeSessionFile(session);
+    this.notify();
+    return !!session.pinned;
+  }
+  // Case-insensitive search over titles and message text. Every whitespace
+  // separated term must match somewhere. Empty query returns every chat.
+  searchSessions(query) {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const all = this.getSessions();
+    if (terms.length === 0)
+      return all;
+    return all.filter((s) => {
+      var _a;
+      const hay = [(_a = s.title) != null ? _a : "", displayTitleOf(s), s.noteTitle, ...s.messages.map((m) => m.content)].join("\n").toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
+  }
+  // Short plain-text preview of the latest message, tags and markdown stripped.
+  previewOf(session, maxLen = 100) {
+    return previewOf(session, maxLen);
+  }
+  // Soft delete: removes the chat (file included) but keeps an in-memory snapshot
+  // for TRASH_TTL_MS so a UI "undo" toast can bring it back. Returns the token.
+  async trashSession(id) {
+    var _a, _b;
+    const session = this.getSession(id);
+    if (!session)
+      return null;
+    this.purgeTrash();
+    const path = (_a = this.sessionPaths.get(id)) != null ? _a : this.buildFilePath(session);
+    await ((_b = this.queues.get(id)) == null ? void 0 : _b.catch(() => void 0));
+    const token = `trash-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    this.trash.set(token, { session, path, expires: Date.now() + TRASH_TTL_MS });
+    await this.deleteSession(id);
+    return token;
+  }
+  async restoreSession(token) {
+    this.purgeTrash();
+    const entry = this.trash.get(token);
+    if (!entry)
+      return null;
+    this.trash.delete(token);
+    const { session, path } = entry;
+    const existing = this.getSession(session.id);
+    if (existing)
+      return existing;
+    this.sessions.push(session);
+    this.sessionPaths.set(session.id, path);
+    await this.writeSessionFile(session, { path, replace: true });
+    this.notify();
+    return session;
+  }
+  purgeTrash() {
+    const now = Date.now();
+    for (const [t, e] of this.trash)
+      if (e.expires <= now)
+        this.trash.delete(t);
+  }
+  // One markdown document containing every chat, newest first.
+  exportAll() {
+    var _a;
+    const out = ["# ogstack chat export", ""];
+    for (const s of this.getSessions()) {
+      out.push(`## ${displayTitleOf(s).replace(/\n+/g, " ")}`);
+      out.push(
+        `- note: ${s.notePath === SCRATCH_NOTE_PATH ? "(none)" : s.notePath}`,
+        `- created: ${new Date(s.createdAt).toISOString()}`,
+        `- updated: ${new Date(s.updatedAt).toISOString()}`,
+        ""
+      );
+      for (const m of s.messages) {
+        out.push(`**${m.role}** (${new Date(m.timestamp).toISOString()})`, "", m.content, "");
+        if ((_a = m.toolCalls) == null ? void 0 : _a.length)
+          out.push(`_tools: ${m.toolCalls.map((t) => t.name).join(", ")}_`, "");
+      }
+    }
+    return out.join("\n");
+  }
+  // ── Note rename / delete (A18) ──────────────────────────────────
+  // Follow a renamed note: sessions attached to oldPath (or bound to it, or
+  // mentioning it) move to newPath; matching sessions also adopt newTitle.
+  // Also handles a renamed folder (paths under oldPath/ get the new prefix).
+  // Returns the number of sessions changed.
+  async handleNoteRename(oldPath, newPath, newTitle) {
+    var _a;
+    const remap = (p) => {
+      if (!p)
+        return p;
+      if (p === oldPath)
+        return newPath;
+      if (p.startsWith(oldPath + "/"))
+        return newPath + p.slice(oldPath.length);
+      return p;
+    };
+    const changed = [];
+    for (const s of this.sessions) {
+      let dirty = false;
+      if (s.notePath !== SCRATCH_NOTE_PATH) {
+        const np = remap(s.notePath);
+        if (np !== s.notePath) {
+          s.noteTitle = s.notePath === oldPath ? newTitle : basename(np);
+          s.notePath = np;
+          delete s.orphaned;
+          dirty = true;
+        }
+      }
+      const bp = remap(s.boundNotePath);
+      if (bp !== s.boundNotePath) {
+        s.boundNotePath = bp;
+        dirty = true;
+      }
+      if ((_a = s.mentionedPaths) == null ? void 0 : _a.some((p) => remap(p) !== p)) {
+        s.mentionedPaths = s.mentionedPaths.map((p) => remap(p));
+        dirty = true;
+      }
+      if (dirty)
+        changed.push(s);
+    }
+    for (const s of changed)
+      await this.writeSessionFile(s);
+    if (changed.length > 0)
+      this.notify();
+    return changed.length;
+  }
+  // A note (or folder) was deleted: flag its chats as orphaned. Never deletes.
+  async handleNoteDelete(path) {
+    const changed = this.sessions.filter(
+      (s) => s.notePath !== SCRATCH_NOTE_PATH && !s.orphaned && (s.notePath === path || s.notePath.startsWith(path + "/"))
+    );
+    for (const s of changed) {
+      s.orphaned = true;
+      await this.writeSessionFile(s);
+    }
+    if (changed.length > 0)
+      this.notify();
+    return changed.length;
+  }
+  // A note appeared at a path (e.g. restored from trash): its chats are no longer orphans.
+  async handleNoteCreate(path) {
+    const changed = this.sessions.filter((s) => s.orphaned && s.notePath === path);
+    for (const s of changed) {
+      delete s.orphaned;
+      await this.writeSessionFile(s);
+    }
+    if (changed.length > 0)
+      this.notify();
+    return changed.length;
+  }
+  getOrphanedSessions() {
+    return this.getSessions().filter((s) => s.orphaned);
+  }
+  // Explicit cleanup, only ever called from a user action. Returns how many were removed.
+  async deleteOrphans() {
+    const orphans = this.getOrphanedSessions();
+    for (const s of orphans)
+      await this.deleteSession(s.id);
+    return orphans.length;
+  }
+  // ── Outside changes (A19) ───────────────────────────────────────
+  // True when a vault path is a chat file this store owns (backups excluded).
+  isChatFilePath(path) {
+    return path.startsWith(CHATS_FOLDER + "/") && !path.startsWith(BACKUPS_FOLDER + "/") && !path.slice(CHATS_FOLDER.length + 1).includes("/") && path.endsWith(".md");
+  }
+  // Vault event entry point. With a path: re-read that one file; without: rescan
+  // the whole folder. Echoes of our own writes are recognised and ignored.
+  async reloadFromDisk(path) {
+    var _a, _b;
+    try {
+      if (path === void 0) {
+        await this.scanFolder();
+        this.notify();
+        return;
+      }
+      if (!this.isChatFilePath(path))
+        return;
+      const adapter = this.plugin.app.vault.adapter;
+      if (!await adapter.exists(path)) {
+        await this.reloadFromDisk();
+        return;
+      }
+      const content = await adapter.read(path);
+      if (((_a = this.known.get(path)) == null ? void 0 : _a.content) === content)
+        return;
+      const parsed = parseChatFile(content);
+      if (!parsed)
+        return;
+      const existing = this.getSession(parsed.id);
+      if (existing && this.sessionPaths.get(parsed.id) === path && !this.duplicatePaths.has(parsed.id)) {
+        await this.rememberFile(path, content);
+        if (((_b = this.pendingWrites.get(parsed.id)) != null ? _b : 0) > 0) {
+          adoptSession(existing, mergeSessions(existing, parsed));
+        } else {
+          adoptSession(existing, parsed);
+        }
+        this.notify();
+        return;
+      }
+      await this.scanFolder();
+      this.notify();
+    } catch (err2) {
+      console.warn(`ogstack: could not reload chat file ${path != null ? path : "(folder)"}`, err2);
+    }
+  }
+  // ── File I/O ────────────────────────────────────────────────────
+  async ensureChatsFolder() {
+    const adapter = this.plugin.app.vault.adapter;
+    if (!await adapter.exists("_agent")) {
+      try {
+        await adapter.mkdir("_agent");
+      } catch (e) {
+      }
+    }
+    if (!await adapter.exists(CHATS_FOLDER)) {
+      try {
+        await adapter.mkdir(CHATS_FOLDER);
+      } catch (e) {
+      }
+    }
+  }
+  // Reads every chat file, resolves duplicate ids deterministically, and
+  // reconciles the in-memory cache. Sessions with writes in flight are merged,
+  // not replaced, so a rescan can never drop unsaved local turns.
+  async scanFolder() {
+    var _a, _b, _c;
+    const adapter = this.plugin.app.vault.adapter;
+    if (!await adapter.exists(CHATS_FOLDER))
+      return;
+    const listing = await adapter.list(CHATS_FOLDER);
+    const mdFiles = listing.files.filter((f) => this.isChatFilePath(f)).sort();
+    const results = await Promise.allSettled(
+      mdFiles.map(async (filePath) => ({ filePath, content: await adapter.read(filePath) }))
+    );
+    const byId = /* @__PURE__ */ new Map();
+    for (const r of results) {
+      if (r.status === "rejected") {
+        console.warn("ogstack: could not read a chat file during scan", r.reason);
+        continue;
+      }
+      const { filePath, content } = r.value;
+      try {
+        const session = parseChatFile(content);
+        if (!session)
+          continue;
+        const list = (_a = byId.get(session.id)) != null ? _a : [];
+        list.push({ filePath, content, session });
+        byId.set(session.id, list);
+      } catch (err2) {
+        console.warn(`ogstack: could not parse chat file ${filePath}`, err2);
+      }
+    }
+    const loaded = [];
+    this.duplicatePaths.clear();
+    for (const [id, entries] of byId) {
+      entries.sort(
+        (a, b) => b.session.updatedAt - a.session.updatedAt || b.session.messages.length - a.session.messages.length || (a.filePath < b.filePath ? -1 : a.filePath > b.filePath ? 1 : 0)
+      );
+      const winner = entries[0];
+      let resolved = winner.session;
+      for (const loser of entries.slice(1))
+        resolved = mergeSessions(resolved, loser.session);
+      if (entries.length > 1)
+        this.duplicatePaths.set(id, entries.slice(1).map((e) => e.filePath));
+      const existing = this.getSession(id);
+      const pending = ((_b = this.pendingWrites.get(id)) != null ? _b : 0) > 0;
+      if (existing) {
+        adoptSession(existing, pending ? mergeSessions(existing, resolved) : resolved);
+        loaded.push(existing);
+      } else {
+        loaded.push(resolved);
+      }
+      this.sessionPaths.set(id, winner.filePath);
+      await this.rememberFile(winner.filePath, winner.content);
+    }
+    for (const s of this.sessions) {
+      if (!byId.has(s.id) && ((_c = this.pendingWrites.get(s.id)) != null ? _c : 0) > 0)
+        loaded.push(s);
+    }
+    for (const id of [...this.sessionPaths.keys()]) {
+      if (!loaded.some((s) => s.id === id)) {
+        const p = this.sessionPaths.get(id);
+        this.sessionPaths.delete(id);
+        if (p)
+          this.known.delete(p);
+      }
+    }
+    this.sessions = loaded;
+  }
+  buildFilePath(session) {
+    const slug = session.notePath === SCRATCH_NOTE_PATH || !session.notePath ? "_scratch" : slugify(session.noteTitle || basename(session.notePath));
+    return `${CHATS_FOLDER}/${slug}__${session.id}.md`;
+  }
+  async statMtime(path) {
+    const adapter = this.plugin.app.vault.adapter;
+    if (typeof adapter.stat !== "function")
+      return void 0;
+    try {
+      const st = await adapter.stat(path);
+      return st ? st.mtime : null;
+    } catch (e) {
+      return void 0;
+    }
+  }
+  async rememberFile(path, content) {
+    const mtime = await this.statMtime(path);
+    this.known.set(path, { content, ...typeof mtime === "number" ? { mtime } : {} });
+  }
+  // Returns the on-disk content when it changed since we last wrote/read it
+  // (mtime fast path, content comparison as the authority), else null.
+  async externalChange(path) {
+    const adapter = this.plugin.app.vault.adapter;
+    const known = this.known.get(path);
+    const mtime = await this.statMtime(path);
+    if (mtime === null)
+      return null;
+    if (known && typeof mtime === "number" && known.mtime === mtime)
+      return null;
+    if (!await adapter.exists(path))
+      return null;
+    const disk = await adapter.read(path);
+    if (known && disk === known.content) {
+      if (typeof mtime === "number")
+        this.known.set(path, { content: disk, mtime });
+      return null;
+    }
+    return disk;
+  }
+  // Queue a write for this session. Serialization happens when the write runs,
+  // so queued writes always persist the newest in-memory state.
+  writeSessionFile(session, opts = {}) {
+    var _a, _b;
+    const id = session.id;
+    const prev = (_a = this.queues.get(id)) != null ? _a : Promise.resolve();
+    this.pendingWrites.set(id, ((_b = this.pendingWrites.get(id)) != null ? _b : 0) + 1);
+    const run = prev.catch(() => void 0).then(() => this.doWrite(session, opts));
+    this.queues.set(id, run);
+    const done = () => {
+      var _a2;
+      const n = ((_a2 = this.pendingWrites.get(id)) != null ? _a2 : 1) - 1;
+      if (n <= 0)
+        this.pendingWrites.delete(id);
+      else
+        this.pendingWrites.set(id, n);
+      if (this.queues.get(id) === run)
+        this.queues.delete(id);
+    };
+    run.then(done, done);
+    return run;
+  }
+  async doWrite(session, opts) {
+    var _a, _b;
+    const adapter = this.plugin.app.vault.adapter;
+    const path = (_b = (_a = opts.path) != null ? _a : this.sessionPaths.get(session.id)) != null ? _b : this.buildFilePath(session);
+    this.sessionPaths.set(session.id, path);
+    await this.ensureChatsFolder();
+    let merged = false;
+    const disk = await this.externalChange(path);
+    if (disk !== null) {
+      const remote = parseChatFile(disk);
+      if (opts.replace || !remote || remote.id !== session.id) {
+        try {
+          await this.writeBackupFile(path, disk, "conflict");
+        } catch (err2) {
+          console.warn(`ogstack: could not save conflict copy of ${path}`, err2);
+        }
+      } else {
+        adoptSession(session, mergeSessions(session, remote));
+        merged = true;
+      }
+    }
+    const content = serializeChat(session);
+    await adapter.write(path, content);
+    await this.rememberFile(path, content);
+    if (merged)
+      this.notify();
+  }
+  async writeBackupFile(sourcePath, content, kind) {
+    var _a;
+    const adapter = this.plugin.app.vault.adapter;
+    await this.ensureChatsFolder();
+    if (!await adapter.exists(BACKUPS_FOLDER)) {
+      try {
+        await adapter.mkdir(BACKUPS_FOLDER);
+      } catch (e) {
+      }
+    }
+    const file = ((_a = sourcePath.split("/").pop()) != null ? _a : sourcePath).replace(/\.md$/, "");
+    const stamp = Date.now();
+    let dest = `${BACKUPS_FOLDER}/${file}.${stamp}.${kind}.md`;
+    for (let n = 1; await adapter.exists(dest); n++) {
+      dest = `${BACKUPS_FOLDER}/${file}.${stamp}-${n}.${kind}.md`;
+    }
+    await adapter.write(dest, content);
+    if (kind === "bak" && await adapter.read(dest) !== content) {
+      throw new Error("backup verification failed");
+    }
+    return dest;
+  }
+  // ── Migration ──────────────────────────────────────────────────
+  async migrateFromDataJsonIfNeeded() {
+    const data = await this.plugin.loadData();
+    const old = data == null ? void 0 : data.chatSessions;
+    if (!old || !Array.isArray(old) || old.length === 0)
+      return;
+    await this.ensureChatsFolder();
+    const adapter = this.plugin.app.vault.adapter;
+    let migrated = 0;
+    for (const session of old) {
+      if (!(session == null ? void 0 : session.id))
+        continue;
+      const path = `${CHATS_FOLDER}/${session.notePath === SCRATCH_NOTE_PATH || !session.notePath ? "_scratch" : slugify(session.noteTitle || basename(session.notePath))}__${session.id}.md`;
+      try {
+        if (await adapter.exists(path))
+          continue;
+        await adapter.write(path, serializeChat(session));
+        migrated++;
+      } catch (err2) {
+        console.warn(`ogstack: failed migrating session ${session.id}`, err2);
+      }
+    }
+    const rest = { ...data != null ? data : {} };
+    delete rest.chatSessions;
+    await this.plugin.saveData(rest);
+    if (migrated > 0) {
+      console.log(`ogstack: migrated ${migrated} chat session(s) to ${CHATS_FOLDER}/`);
+    }
+  }
+};
+function registerChatStoreEvents(plugin) {
+  const vault = plugin.app.vault;
+  const store = () => plugin.chatStore;
+  const inBackups = (p) => p.startsWith(BACKUPS_FOLDER + "/");
+  const isChatsArea = (p) => p.startsWith(CHATS_FOLDER + "/") || p === CHATS_FOLDER;
+  const isNote = (f) => f instanceof import_obsidian.TFile && f.extension === "md";
+  const guard = (p) => {
+    p.catch((e) => console.warn("ogstack: chat store event failed", e));
+  };
+  plugin.registerEvent(vault.on("create", (file) => {
+    if (isChatsArea(file.path)) {
+      if (store().isChatFilePath(file.path))
+        guard(store().reloadFromDisk(file.path));
+    } else if (isNote(file)) {
+      guard(store().handleNoteCreate(file.path));
+    }
+  }));
+  plugin.registerEvent(vault.on("modify", (file) => {
+    if (store().isChatFilePath(file.path))
+      guard(store().reloadFromDisk(file.path));
+  }));
+  plugin.registerEvent(vault.on("delete", (file) => {
+    if (isChatsArea(file.path)) {
+      if (!inBackups(file.path))
+        guard(store().reloadFromDisk());
+    } else if (isNote(file) || file instanceof import_obsidian.TFolder) {
+      guard(store().handleNoteDelete(file.path));
+    }
+  }));
+  plugin.registerEvent(vault.on("rename", (file, oldPath) => {
+    if (isChatsArea(file.path) || isChatsArea(oldPath)) {
+      if (!(inBackups(file.path) && inBackups(oldPath)))
+        guard(store().reloadFromDisk());
+    } else if (isNote(file)) {
+      guard(store().handleNoteRename(oldPath, file.path, file.basename));
+    } else if (file instanceof import_obsidian.TFolder) {
+      guard(store().handleNoteRename(oldPath, file.path, file.name));
+    }
+  }));
+}
+function messageKeys(msgs) {
+  const seen = /* @__PURE__ */ new Map();
+  return msgs.map((m) => {
+    var _a;
+    const base = `${m.role}:${m.timestamp}`;
+    const n = (_a = seen.get(base)) != null ? _a : 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  });
+}
+function mergeSessions(local, remote) {
+  const have = new Set(messageKeys(local.messages));
+  const extra = [];
+  messageKeys(remote.messages).forEach((k, i) => {
+    if (!have.has(k))
+      extra.push(remote.messages[i]);
+  });
+  const messages = [...local.messages, ...extra].map((m, i) => ({ m, i })).sort((a, b) => a.m.timestamp - b.m.timestamp || a.i - b.i).map((x) => x.m);
+  const base = remote.updatedAt > local.updatedAt ? remote : local;
+  return {
+    ...base,
+    messages,
+    createdAt: Math.min(local.createdAt, remote.createdAt),
+    updatedAt: Math.max(local.updatedAt, remote.updatedAt)
+  };
+}
+function adoptSession(target, src) {
+  if (target === src)
+    return;
+  const t = target;
+  for (const k of Object.keys(t)) {
+    if (!(k in src))
+      delete t[k];
+  }
+  Object.assign(target, src);
+}
+function stripMarkup(text) {
+  return text.replace(/```[\s\S]*?```/g, " ").replace(/<!--[\s\S]*?-->/g, " ").replace(/<\/?[A-Za-z][^>\n]*>/g, " ").replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "").replace(/(\*\*|__|~~|`|\*)/g, "").replace(/\s+/g, " ").trim();
+}
+function clip(s, max) {
+  return s.length > max ? s.slice(0, Math.max(1, max - 1)).trimEnd() + "\u2026" : s;
+}
+function deriveTitle(session, maxLen = 60) {
+  const first = session.messages.find((m) => m.role === "user" && stripMarkup(m.content));
+  return first ? clip(stripMarkup(first.content), maxLen) : "";
+}
+function displayTitleOf(session) {
+  return session.title || deriveTitle(session) || session.noteTitle || "Chat";
+}
+function previewOf(session, maxLen = 100) {
+  for (let i = session.messages.length - 1; i >= 0; i--) {
+    const t = stripMarkup(session.messages[i].content);
+    if (t)
+      return clip(t, maxLen);
+  }
+  return "";
+}
+function getMessagesForReplay(session) {
+  return session.messages.filter((m) => {
+    const empty = !m.content || m.content.trim() === "";
+    if (m.status === "error")
+      return false;
+    if (m.status === "partial" && empty)
+      return false;
+    if (m.role === "assistant" && empty)
+      return false;
+    return true;
+  });
+}
+var ZWSP = "\u200B";
+function escapeContent(text) {
+  return text.replace(/<!--(\u200b*)(\s*)ogstack:/g, `<!--${ZWSP}$1$2ogstack:`);
+}
+function unescapeContent(text) {
+  return text.replace(/<!--\u200b(\u200b*)(\s*)ogstack:/g, "<!--$1$2ogstack:");
+}
+function truncateToolOutput(output) {
+  const text = typeof output === "string" ? output : String(output != null ? output : "");
+  if (text.length <= MAX_STORED_TOOL_OUTPUT)
+    return text;
+  const marker = `
+\u2026[truncated ${text.length} chars]`;
+  return text.slice(0, MAX_STORED_TOOL_OUTPUT - marker.length) + marker;
+}
+function encodeTools(calls) {
+  const json = JSON.stringify(calls.map((c) => ({ ...c, output: truncateToolOutput(c.output) }))).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  return `<!-- ogstack:tools
+${json}
+-->
+`;
+}
+function encodeMeta(m) {
+  const meta = {};
+  if (m.status)
+    meta.status = m.status;
+  if (m.errorText)
+    meta.errorText = m.errorText;
+  if (Object.keys(meta).length === 0)
+    return "";
+  const json = JSON.stringify(meta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  return `<!-- ogstack:meta ${json} -->
+`;
+}
+function serializeChat(session) {
+  const fmLines = [
+    "---",
+    "ogstack: chat",
+    `id: ${session.id}`,
+    `notePath: ${yamlScalar(session.notePath)}`,
+    `noteTitle: ${yamlScalar(session.noteTitle)}`,
+    `createdAt: ${session.createdAt}`,
+    `updatedAt: ${session.updatedAt}`,
+    ...session.agentSkillName ? [`agentSkillName: ${yamlScalar(session.agentSkillName)}`] : [],
+    ...session.skillName ? [`skillName: ${yamlScalar(session.skillName)}`] : [],
+    ...session.boundNotePath ? [`boundNotePath: ${yamlScalar(session.boundNotePath)}`] : [],
+    ...session.mentionedPaths && session.mentionedPaths.length > 0 ? [`mentionedPaths: ${yamlScalar(JSON.stringify(session.mentionedPaths))}`] : [],
+    ...session.title ? [`title: ${yamlScalar(session.title)}`] : [],
+    ...session.pinned ? ["pinned: true"] : [],
+    ...session.followNote !== void 0 ? [`followNote: ${session.followNote ? "true" : "false"}`] : [],
+    ...session.orphaned ? ["orphaned: true"] : [],
+    "---",
+    ""
+  ];
+  const body = session.messages.map((m) => {
+    const header = `<!-- ogstack:msg role=${m.role} time=${m.timestamp} -->
+`;
+    const tools = m.toolCalls && m.toolCalls.length > 0 ? encodeTools(m.toolCalls) : "";
+    return `${header}${encodeMeta(m)}${tools}${escapeContent(m.content)}
+`;
+  }).join("\n");
+  return fmLines.join("\n") + body;
+}
+function parseChatFile(content) {
+  var _a, _b, _c;
+  const fmMatch = content.match(FM_RX);
+  if (!fmMatch)
+    return null;
+  const fmText = fmMatch[1];
+  const body = fmMatch[2];
+  if (!/^\s*ogstack:\s*chat\s*$/m.test(fmText))
+    return null;
+  const fm = parseYamlFrontmatter(fmText);
+  if (!fm || !fm.id)
+    return null;
+  const parts = body.split(MSG_DELIM_RX);
+  const messages = [];
+  for (let i = 1; i + 2 < parts.length || i + 1 < parts.length; i += 3) {
+    const isLast = i + 3 >= parts.length;
+    const role = parts[i];
+    const time = parseInt(parts[i + 1], 10);
+    let msgBody = ((_a = parts[i + 2]) != null ? _a : "").replace(isLast ? /(?:\r?\n)?$/ : /(?:\r?\n){0,2}$/, "");
+    if (role !== "user" && role !== "assistant")
+      continue;
+    let status;
+    let errorText;
+    const metaMatch = msgBody.match(META_BLOCK_RX);
+    if (metaMatch) {
+      try {
+        const parsed = JSON.parse(metaMatch[1]);
+        if (typeof parsed.status === "string" && MESSAGE_STATUSES.includes(parsed.status)) {
+          status = parsed.status;
+        }
+        if (typeof parsed.errorText === "string")
+          errorText = parsed.errorText;
+      } catch (e) {
+      }
+      msgBody = msgBody.slice(metaMatch[0].length);
+    }
+    let toolCalls;
+    const toolsMatch = msgBody.match(TOOLS_BLOCK_RX);
+    if (toolsMatch) {
+      try {
+        const parsed = JSON.parse(toolsMatch[1]);
+        if (Array.isArray(parsed))
+          toolCalls = parsed;
+      } catch (e) {
+      }
+      msgBody = msgBody.slice(toolsMatch[0].length);
+    }
+    messages.push({
+      role,
+      content: unescapeContent(msgBody),
+      timestamp: isNaN(time) ? Date.now() : time,
+      ...toolCalls ? { toolCalls } : {},
+      ...status ? { status } : {},
+      ...errorText ? { errorText } : {}
+    });
+    if (i + 2 >= parts.length)
+      break;
+  }
+  let mentionedPaths;
+  if (fm.mentionedPaths) {
+    try {
+      const parsed = JSON.parse(fm.mentionedPaths);
+      if (Array.isArray(parsed))
+        mentionedPaths = parsed.filter((x) => typeof x === "string");
+    } catch (e) {
+    }
+  }
+  return {
+    id: fm.id,
+    notePath: (_b = fm.notePath) != null ? _b : "",
+    noteTitle: (_c = fm.noteTitle) != null ? _c : "",
+    createdAt: parseInt(fm.createdAt, 10) || Date.now(),
+    updatedAt: parseInt(fm.updatedAt, 10) || Date.now(),
+    messages,
+    ...fm.agentSkillName ? { agentSkillName: fm.agentSkillName } : {},
+    ...fm.skillName ? { skillName: fm.skillName } : {},
+    ...fm.boundNotePath ? { boundNotePath: fm.boundNotePath } : {},
+    ...mentionedPaths ? { mentionedPaths } : {},
+    ...fm.title ? { title: fm.title } : {},
+    ...fm.pinned === "true" ? { pinned: true } : {},
+    ...fm.followNote === "true" || fm.followNote === "false" ? { followNote: fm.followNote === "true" } : {},
+    ...fm.orphaned === "true" ? { orphaned: true } : {}
+  };
+}
+function yamlScalar(s) {
+  if (s === "")
+    return '""';
+  if (/[:#"'\n\r]|^[\s\-?!&*|>%@`]|\s$/.test(s)) {
+    return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t")}"`;
+  }
+  return s;
+}
+function slugify(name) {
+  const s = name.toLowerCase().replace(/\.md$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+  return s || "untitled";
+}
+function basename(path) {
+  var _a;
+  const last = (_a = path.split("/").pop()) != null ? _a : path;
+  return last.replace(/\.md$/, "");
+}
+
+// src/mention-resolver.ts
+var import_obsidian3 = require("obsidian");
+
+// src/context-builder.ts
+var import_obsidian2 = require("obsidian");
+
+// src/privacy.ts
+function normalise(p) {
+  return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+}
+function isExcludedPath(path, excludeFolders) {
+  if (!excludeFolders || excludeFolders.length === 0)
+    return false;
+  const target = normalise(path);
+  for (const raw of excludeFolders) {
+    const folder = normalise(raw != null ? raw : "");
+    if (!folder)
+      continue;
+    if (target === folder || target.startsWith(folder + "/"))
+      return true;
+  }
+  return false;
+}
+function isPrivateByFrontmatter(app, file, key) {
+  var _a, _b, _c;
+  const k = (key != null ? key : "private").trim();
+  if (!k)
+    return false;
+  const fm = (_c = (_b = (_a = app.metadataCache) == null ? void 0 : _a.getFileCache) == null ? void 0 : _b.call(_a, file)) == null ? void 0 : _c.frontmatter;
+  if (!fm)
+    return false;
+  const v = fm[k];
+  return v === true || typeof v === "string" && v.trim().toLowerCase() === "true";
+}
+function isExcluded(app, file, settings) {
+  return isExcludedPath(file.path, settings.excludeFolders) || isPrivateByFrontmatter(app, file, settings.excludeFrontmatterKey);
+}
+
+// src/context-builder.ts
+function unitCost(c) {
+  if (c < 128)
+    return 1;
+  if (c >= 55296 && c <= 56319)
+    return 8;
+  if (c >= 56320 && c <= 57343)
+    return 0;
+  if (c >= 11904 && c <= 40959 || // CJK radicals, kana, ideographs
+  c >= 44032 && c <= 55215 || // Hangul
+  c >= 63744 && c <= 64255 || // CJK compatibility
+  c >= 65280 && c <= 65519) {
+    return 4;
+  }
+  return 2;
+}
+function estimateTokens(text) {
+  if (!text)
+    return 0;
+  let q = 0;
+  for (let i = 0; i < text.length; i++)
+    q += unitCost(text.charCodeAt(i));
+  return Math.ceil(q / 4);
+}
+function sliceToTokens(text, maxTokens) {
+  if (maxTokens <= 0)
+    return "";
+  const maxQ = maxTokens * 4;
+  let q = 0;
+  let i = 0;
+  for (; i < text.length; i++) {
+    q += unitCost(text.charCodeAt(i));
+    if (q > maxQ)
+      break;
+  }
+  if (i >= text.length)
+    return text;
+  const prev = text.charCodeAt(i - 1);
+  if (prev >= 55296 && prev <= 56319)
+    i -= 1;
+  let cut = i;
+  const nl = text.lastIndexOf("\n", i - 1);
+  if (nl > i * 0.85)
+    cut = nl;
+  return text.slice(0, cut);
+}
+function truncateToTokens(text, maxTokens) {
+  const total = estimateTokens(text);
+  if (total <= maxTokens)
+    return { text, truncated: false, tokens: total };
+  const probe = `
+
+[\u2026 truncated: ~${total} of ~${total} tokens shown \u2026]`;
+  const markerTokens = estimateTokens(probe);
+  const body = sliceToTokens(text, Math.max(0, maxTokens - markerTokens));
+  const shown = estimateTokens(body);
+  const out = `${body}
+
+[\u2026 truncated: ~${shown} of ~${total} tokens shown \u2026]`;
+  return { text: out, truncated: true, tokens: estimateTokens(out) };
+}
+var SCORE_WEIGHTS = { depth: 0.55, links: 0.2, recency: 0.25 };
+function scoreCandidate(i) {
+  const depth = Math.max(1, i.depth);
+  const links = Math.max(1, i.linkCount);
+  const decay = i.decayDays > 0 ? i.decayDays : 14;
+  const recency = Number.isFinite(i.mtime) && i.mtime > 0 ? Math.exp(-Math.max(0, i.now - i.mtime) / 864e5 / decay) : 0.3;
+  const linkScore = Math.min(1, Math.log(1 + links) / Math.log(6));
+  const s = SCORE_WEIGHTS.depth / depth + SCORE_WEIGHTS.links * linkScore + SCORE_WEIGHTS.recency * recency;
+  return Math.min(1, Math.max(0, s));
+}
+var BFS_NODE_CAP = 200;
+var MAX_DEPTH_CEILING = 5;
+var MAX_NOTE_BYTES = 1e6;
+var FRAME_OVERHEAD_TOKENS = 30;
+var MIN_NOTE_TOKENS = 60;
+var ACTIVE_SHARE = 0.6;
+var PER_NOTE_SHARE = 0.4;
+var SELECTION_SHARE = 0.25;
+var OMITTED_LIST_MAX = 20;
+var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set(["md", "txt"]);
+var CACHE_MAX_ENTRIES = 400;
+var EXCLUDED_ACTIVE_PLACEHOLDER = "[This note is excluded from AI context by the user's privacy settings (excluded folder or private frontmatter). Its content was not shared.]";
+function noteTitle(path) {
+  var _a;
+  return ((_a = path.split("/").pop()) != null ? _a : path).replace(/\.(md|txt)$/i, "");
+}
+function isContextFile(file) {
+  var _a;
+  return ALLOWED_EXTENSIONS.has(((_a = file.extension) != null ? _a : "").toLowerCase());
+}
+function abortError() {
+  const e = new Error("Context build aborted");
+  e.name = "AbortError";
+  return e;
+}
+function throwIfAborted(signal) {
+  if (signal == null ? void 0 : signal.aborted)
+    throw abortError();
+}
+var readCaches = /* @__PURE__ */ new WeakMap();
+async function readNoteText(app, file) {
+  var _a, _b, _c, _d;
+  let cache = readCaches.get(app);
+  if (!cache) {
+    cache = /* @__PURE__ */ new Map();
+    readCaches.set(app, cache);
+  }
+  const mtime = (_b = (_a = file.stat) == null ? void 0 : _a.mtime) != null ? _b : 0;
+  const size = (_d = (_c = file.stat) == null ? void 0 : _c.size) != null ? _d : 0;
+  const hit = cache.get(file.path);
+  if (hit && mtime > 0 && hit.mtime === mtime && hit.size === size) {
+    cache.delete(file.path);
+    cache.set(file.path, hit);
+    return hit.text;
+  }
+  const text = await app.vault.cachedRead(file);
+  if (mtime > 0) {
+    cache.delete(file.path);
+    cache.set(file.path, { mtime, size, text });
+    if (cache.size > CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== void 0)
+        cache.delete(oldest);
+    }
+  }
+  return text;
+}
+function fnv1a(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(36);
+}
+function contextStalenessKey(app, file) {
+  var _a, _b, _c, _d, _e, _f;
+  const links = (_b = (_a = app.metadataCache.resolvedLinks) == null ? void 0 : _a[file.path]) != null ? _b : {};
+  const parts = Object.keys(links).sort().map((p) => {
+    var _a2, _b2;
+    const f = app.vault.getAbstractFileByPath(p);
+    const m = f instanceof import_obsidian2.TFile ? (_b2 = (_a2 = f.stat) == null ? void 0 : _a2.mtime) != null ? _b2 : 0 : 0;
+    return `${p}:${links[p]}:${m}`;
+  });
+  return `${file.path}|${(_d = (_c = file.stat) == null ? void 0 : _c.mtime) != null ? _d : 0}|${(_f = (_e = file.stat) == null ? void 0 : _e.size) != null ? _f : 0}|${fnv1a(parts.join(","))}`;
+}
+function normHeading(s) {
+  return s.replace(/\[\[|\]\]|[*_`~]/g, "").replace(/[:#|^\[\]%]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+}
+function parseHeadings(lines) {
+  const out = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const f = /^\s*(```|~~~)/.exec(l);
+    if (f) {
+      if (fence === null)
+        fence = f[1];
+      else if (fence === f[1])
+        fence = null;
+      continue;
+    }
+    if (fence)
+      continue;
+    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+    if (m)
+      out.push({ line: i, level: m[1].length, text: normHeading(m[2]) });
+  }
+  return out;
+}
+function extractHeading(lines, parts) {
+  const headings = parseHeadings(lines);
+  let start = 0;
+  let end = lines.length;
+  let found = null;
+  for (const raw of parts) {
+    const want = normHeading(raw);
+    const idx = headings.findIndex((h) => h.line >= start && h.line < end && h.text === want);
+    if (idx < 0)
+      return null;
+    found = headings[idx];
+    start = found.line;
+    end = lines.length;
+    for (let j = idx + 1; j < headings.length; j++) {
+      if (headings[j].level <= found.level) {
+        end = headings[j].line;
+        break;
+      }
+    }
+  }
+  if (!found)
+    return null;
+  return lines.slice(start, end).join("\n").trim();
+}
+function extractBlock(lines, id) {
+  const rx = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
+  const at = lines.findIndex((l) => rx.test(l));
+  if (at < 0)
+    return null;
+  const listItem = /^(\s*)([-*+]|\d+[.)])\s/.exec(lines[at]);
+  if (listItem) {
+    const indent = listItem[1].length;
+    let end = at + 1;
+    while (end < lines.length && lines[end].trim() !== "" && /^(\s*)/.exec(lines[end])[1].length > indent)
+      end++;
+    return lines.slice(at, end).join("\n").trim();
+  }
+  let s = at;
+  let e = at + 1;
+  while (s > 0 && lines[s - 1].trim() !== "")
+    s--;
+  while (e < lines.length && lines[e].trim() !== "")
+    e++;
+  return lines.slice(s, e).join("\n").trim();
+}
+function extractSubpath(text, subpath) {
+  const sp = subpath.trim().replace(/^#+/, "").trim();
+  if (!sp)
+    return null;
+  const lines = text.split(/\r?\n/);
+  if (sp.startsWith("^"))
+    return extractBlock(lines, sp.slice(1));
+  return extractHeading(
+    lines,
+    sp.split("#").map((s) => s.trim()).filter(Boolean)
+  );
+}
+function collectSectionScopes(app, active) {
+  var _a, _b, _c, _d;
+  const out = /* @__PURE__ */ new Map();
+  const cache = (_b = (_a = app.metadataCache).getFileCache) == null ? void 0 : _b.call(_a, active);
+  const resolve = app.metadataCache.getFirstLinkpathDest;
+  if (!cache || typeof resolve !== "function")
+    return out;
+  for (const l of [...(_c = cache.links) != null ? _c : [], ...(_d = cache.embeds) != null ? _d : []]) {
+    if (!(l == null ? void 0 : l.link))
+      continue;
+    const hash = l.link.indexOf("#");
+    const linkpath = (hash >= 0 ? l.link.slice(0, hash) : l.link).trim();
+    if (!linkpath)
+      continue;
+    const dest = resolve.call(app.metadataCache, linkpath, active.path);
+    if (!dest)
+      continue;
+    const sub = hash >= 0 ? l.link.slice(hash + 1).trim() : "";
+    const prev = out.get(dest.path);
+    if (!sub || prev === "whole")
+      out.set(dest.path, "whole");
+    else
+      out.set(dest.path, [...prev != null ? prev : [], sub]);
+  }
+  return out;
+}
+function discover(app, active, settings, maxDepth, includeBacklinks, now) {
+  var _a, _b, _c, _d, _e, _f, _g, _h;
+  const resolved = (_a = app.metadataCache.resolvedLinks) != null ? _a : {};
+  const visited = /* @__PURE__ */ new Set([active.path]);
+  const found = /* @__PURE__ */ new Map();
+  let excludedCount = 0;
+  let capped = false;
+  const accept = (path) => {
+    if (visited.has(path))
+      return null;
+    visited.add(path);
+    const f = app.vault.getAbstractFileByPath(path);
+    if (!f || !(f instanceof import_obsidian2.TFile))
+      return null;
+    if (!isContextFile(f))
+      return null;
+    if (isExcluded(app, f, settings)) {
+      excludedCount++;
+      return null;
+    }
+    return f;
+  };
+  let frontier = [];
+  for (const p of Object.keys((_b = resolved[active.path]) != null ? _b : {}))
+    frontier.push({ path: p, depth: 1 });
+  if (includeBacklinks) {
+    for (const [src, targets] of Object.entries(resolved)) {
+      if (src !== active.path && targets && targets[active.path]) {
+        frontier.push({ path: src, depth: -1 });
+      }
+    }
+  }
+  while (frontier.length > 0 && !capped) {
+    const next = [];
+    for (const item of frontier) {
+      const backlink = item.depth === -1;
+      const depth = backlink ? 1 : item.depth;
+      const file = accept(item.path);
+      if (!file)
+        continue;
+      if (found.size >= BFS_NODE_CAP) {
+        capped = true;
+        break;
+      }
+      found.set(file.path, { file, depth, backlink });
+      if (depth < maxDepth) {
+        for (const p of Object.keys((_c = resolved[file.path]) != null ? _c : {})) {
+          if (!visited.has(p))
+            next.push({ path: p, depth: depth + 1 });
+        }
+      }
+    }
+    frontier = next;
+  }
+  const sources = /* @__PURE__ */ new Set([active.path, ...found.keys()]);
+  const inbound = /* @__PURE__ */ new Map();
+  for (const src of sources) {
+    const targets = (_d = resolved[src]) != null ? _d : {};
+    for (const [t, n] of Object.entries(targets)) {
+      if (found.has(t))
+        inbound.set(t, ((_e = inbound.get(t)) != null ? _e : 0) + Math.min(3, Math.max(1, n || 1)));
+    }
+  }
+  for (const [path, info] of found) {
+    if (info.backlink && !inbound.has(path))
+      inbound.set(path, 1);
+  }
+  const scopes = collectSectionScopes(app, active);
+  const candidates = [];
+  for (const [path, info] of found) {
+    const linkCount = (_f = inbound.get(path)) != null ? _f : 1;
+    const scope = scopes.get(path);
+    candidates.push({
+      file: info.file,
+      depth: info.depth,
+      backlink: info.backlink || void 0,
+      linkCount,
+      sections: info.depth === 1 && Array.isArray(scope) ? scope : void 0,
+      score: scoreCandidate({
+        depth: info.depth,
+        linkCount,
+        mtime: (_h = (_g = info.file.stat) == null ? void 0 : _g.mtime) != null ? _h : 0,
+        decayDays: settings.contextDecayDays,
+        now
+      })
+    });
+  }
+  sortCandidates(candidates);
+  return { candidates, excludedCount, capped };
+}
+function sortCandidates(c) {
+  c.sort((a, b) => b.score - a.score || (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
+}
+async function fillLinkedNotes(app, items, available, signal) {
+  var _a, _b;
+  const res = { linked: [], included: [], dropped: [], truncated: [], omitted: [], used: 0 };
+  let remaining = Math.max(0, available);
+  const pushSummary = (item) => {
+    if (!item.annotation)
+      return false;
+    const tokens = estimateTokens(item.annotation);
+    if (tokens + FRAME_OVERHEAD_TOKENS > remaining)
+      return false;
+    const path = item.file.path;
+    res.linked.push({
+      path,
+      content: item.annotation,
+      score: item.score,
+      depth: item.depth,
+      annotation: item.annotation,
+      summaryOnly: true,
+      tokens,
+      backlink: item.backlink || void 0
+    });
+    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)" });
+    remaining -= tokens + FRAME_OVERHEAD_TOKENS;
+    return true;
+  };
+  for (const item of items) {
+    throwIfAborted(signal);
+    const path = item.file.path;
+    const title = noteTitle(path);
+    const size = (_b = (_a = item.file.stat) == null ? void 0 : _a.size) != null ? _b : 0;
+    const lowerBound = Math.ceil(size / 4);
+    const budgetDrop = (tokens2) => res.dropped.push({ path, title, tokens: tokens2, reason: "token budget exhausted" });
+    if (size > MAX_NOTE_BYTES) {
+      res.omitted.push({ path, title, tokens: lowerBound, reason: `file too large (${Math.round(size / 1024)} KB)` });
+      continue;
+    }
+    if (remaining < FRAME_OVERHEAD_TOKENS + MIN_NOTE_TOKENS) {
+      if (!(item.lowPriority && pushSummary(item)))
+        budgetDrop(lowerBound);
+      continue;
+    }
+    if (item.lowPriority && lowerBound + FRAME_OVERHEAD_TOKENS > remaining) {
+      if (!pushSummary(item))
+        budgetDrop(lowerBound);
+      continue;
+    }
+    let text;
+    try {
+      text = await readNoteText(app, item.file);
+    } catch (e) {
+      res.omitted.push({ path, title, tokens: lowerBound, reason: "could not be read" });
+      continue;
+    }
+    throwIfAborted(signal);
+    let section;
+    if (item.sections && item.sections.length > 0) {
+      const parts = [];
+      const names = [];
+      for (const sp of item.sections) {
+        const part = extractSubpath(text, sp);
+        if (part) {
+          parts.push(part);
+          names.push(sp);
+        }
+      }
+      if (parts.length > 0) {
+        text = parts.join("\n\n[\u2026]\n\n");
+        section = names.join(", ");
+      }
+    }
+    const tokens = estimateTokens(text);
+    const base = {
+      path,
+      score: item.score,
+      depth: item.depth,
+      annotation: item.annotation,
+      backlink: item.backlink || void 0,
+      section
+    };
+    if (tokens + FRAME_OVERHEAD_TOKENS <= remaining) {
+      res.linked.push({ ...base, content: text, tokens });
+      res.included.push({ path, title, tokens, reason: "included" });
+      remaining -= tokens + FRAME_OVERHEAD_TOKENS;
+      continue;
+    }
+    if (item.lowPriority) {
+      if (!pushSummary(item))
+        budgetDrop(tokens);
+      continue;
+    }
+    const allowance = Math.min(
+      remaining - FRAME_OVERHEAD_TOKENS,
+      Math.max(MIN_NOTE_TOKENS * 2, Math.floor(available * PER_NOTE_SHARE))
+    );
+    if (allowance < MIN_NOTE_TOKENS) {
+      budgetDrop(tokens);
+      continue;
+    }
+    const cut = truncateToTokens(text, allowance);
+    res.linked.push({ ...base, content: cut.text, tokens: cut.tokens, truncated: true });
+    res.included.push({ path, title, tokens: cut.tokens, reason: "truncated to fit budget" });
+    res.truncated.push({ path, title, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens` });
+    remaining -= cut.tokens + FRAME_OVERHEAD_TOKENS;
+  }
+  res.used = Math.max(0, available) - remaining;
+  return res;
+}
+var cappedNoticeShown = /* @__PURE__ */ new Set();
+async function buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride, options) {
+  var _a, _b, _c, _d;
+  if (!activeFile) {
+    new import_obsidian2.Notice("gstack: open a note first");
+    return null;
+  }
+  const opts = options != null ? options : {};
+  throwIfAborted(opts.signal);
+  const now = (_a = opts.now) != null ? _a : Date.now();
+  const maxDepth = Math.max(0, Math.min(Math.floor(maxDepthOverride), MAX_DEPTH_CEILING));
+  const limit = Math.max(0, Math.floor(maxTokensOverride != null ? maxTokensOverride : settings.maxTokens));
+  const available = Math.max(0, limit - Math.max(0, Math.floor((_b = opts.reservedTokens) != null ? _b : 0)));
+  const staleKey = contextStalenessKey(app, activeFile);
+  if (isExcluded(app, activeFile, settings)) {
+    const used2 = estimateTokens(EXCLUDED_ACTIVE_PLACEHOLDER);
+    return {
+      activeNote: { path: activeFile.path, content: EXCLUDED_ACTIVE_PLACEHOLDER, excluded: true },
+      linkedNotes: [],
+      tokenCount: used2,
+      candidates: [],
+      included: [],
+      dropped: [],
+      truncated: [],
+      omitted: [],
+      excludedCount: 0,
+      budget: { limit, used: used2, remaining: Math.max(0, limit - used2) },
+      linkedBudget: 0,
+      staleKey
+    };
+  }
+  const activeText = (_c = opts.liveText) != null ? _c : await app.vault.cachedRead(activeFile);
+  throwIfAborted(opts.signal);
+  const discovery = maxDepth >= 1 ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now) : { candidates: [], excludedCount: 0, capped: false };
+  const { candidates } = discovery;
+  if (discovery.capped && !cappedNoticeShown.has(activeFile.path)) {
+    cappedNoticeShown.add(activeFile.path);
+    new import_obsidian2.Notice(`ogstack: large vault \u2014 context capped at ${BFS_NODE_CAP} notes`);
+  }
+  let selection;
+  let selectionTokens = 0;
+  const rawSel = (_d = opts.selection) == null ? void 0 : _d.trim();
+  if (rawSel) {
+    const cut = truncateToTokens(rawSel, Math.max(MIN_NOTE_TOKENS, Math.floor(available * SELECTION_SHARE)));
+    selection = cut.text;
+    selectionTokens = cut.tokens + FRAME_OVERHEAD_TOKENS;
+  }
+  const omittedReserve = candidates.length > 0 ? Math.min(200, Math.floor(available * 0.05)) : 0;
+  const afterSelection = Math.max(0, available - selectionTokens - omittedReserve);
+  const activeCap = Math.max(
+    MIN_NOTE_TOKENS,
+    (candidates.length > 0 ? Math.floor(afterSelection * ACTIVE_SHARE) : afterSelection) - FRAME_OVERHEAD_TOKENS
+  );
+  const activeCut = truncateToTokens(activeText, activeCap);
+  const activeUsed = activeCut.tokens + FRAME_OVERHEAD_TOKENS;
+  const linkedBudget = Math.max(0, afterSelection - activeUsed);
+  const fill = await fillLinkedNotes(
+    app,
+    candidates.map((c) => ({
+      file: c.file,
+      score: c.score,
+      depth: c.depth,
+      backlink: c.backlink,
+      sections: c.sections
+    })),
+    linkedBudget,
+    opts.signal
+  );
+  const used = activeUsed + selectionTokens + fill.used;
+  const truncated = [...fill.truncated];
+  if (activeCut.truncated) {
+    truncated.unshift({
+      path: activeFile.path,
+      title: noteTitle(activeFile.path),
+      tokens: activeCut.tokens,
+      reason: "open note truncated to its share of the budget"
+    });
+  }
+  return {
+    activeNote: { path: activeFile.path, content: activeCut.text, truncated: activeCut.truncated || void 0 },
+    linkedNotes: fill.linked,
+    tokenCount: used,
+    candidates,
+    selection,
+    included: fill.included,
+    dropped: fill.dropped,
+    truncated,
+    omitted: fill.omitted,
+    budget: { limit, used, remaining: Math.max(0, limit - used) },
+    linkedBudget,
+    excludedCount: discovery.excludedCount,
+    capped: discovery.capped || void 0,
+    staleKey
+  };
+}
+function formatVaultContext(ctx) {
+  var _a;
+  const a = ctx.activeNote;
+  const activeAttrs = `title="${escapeAttr(noteTitle(a.path))}" path="${escapeAttr(a.path)}"` + (a.truncated ? ` truncated="true"` : "") + (a.excluded ? ` excluded="true"` : "");
+  const parts = [`<active-note ${activeAttrs}>
+${escapeForFraming(a.content)}
+</active-note>`];
+  if (ctx.selection && ctx.selection.trim()) {
+    parts.push(`<selection>
+${escapeForFraming(ctx.selection)}
+</selection>`);
+  }
+  for (const note of ctx.linkedNotes) {
+    const title = noteTitle(note.path);
+    const score = note.score.toFixed(2);
+    const annotation = (_a = note.annotation) != null ? _a : "";
+    const common = `title="${escapeAttr(title)}" path="${escapeAttr(note.path)}" score="${score}" depth="${note.depth}"` + (note.backlink ? ` backlink="true"` : "") + (note.section ? ` section="${escapeAttr(note.section)}"` : "") + (note.truncated ? ` truncated="true"` : "");
+    if (note.summaryOnly && annotation) {
+      parts.push(
+        `<context ${common} annotation="${escapeAttr(annotation)}" summary-only="true">${escapeForFraming(annotation)}</context>`
+      );
+    } else {
+      const annotationAttr = annotation ? ` annotation="${escapeAttr(annotation)}"` : "";
+      parts.push(`<context ${common}${annotationAttr}>
+${escapeForFraming(note.content)}
+</context>`);
+    }
+  }
+  const omitted = formatOmittedNotes(ctx);
+  if (omitted)
+    parts.push(omitted);
+  return parts.join("\n\n");
+}
+function oneLine(s) {
+  return s.replace(/[\r\n]+/g, " ");
+}
+function formatOmittedNotes(ctx) {
+  var _a, _b, _c;
+  const entries = [...(_a = ctx.dropped) != null ? _a : [], ...(_b = ctx.omitted) != null ? _b : []];
+  const excluded = (_c = ctx.excludedCount) != null ? _c : 0;
+  if (entries.length === 0 && excluded === 0 && !ctx.capped)
+    return "";
+  const lines = [
+    "These notes are linked to the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing."
+  ];
+  for (const e of entries.slice(0, OMITTED_LIST_MAX)) {
+    lines.push(`- ${escapeForFraming(oneLine(e.path))} \u2014 ${escapeForFraming(oneLine(e.reason))}`);
+  }
+  if (entries.length > OMITTED_LIST_MAX)
+    lines.push(`- \u2026 and ${entries.length - OMITTED_LIST_MAX} more`);
+  if (excluded > 0)
+    lines.push(`- ${excluded} linked note(s) withheld by the user's privacy settings`);
+  if (ctx.capped)
+    lines.push(`- link traversal stopped at ${BFS_NODE_CAP} notes; further linked notes were not considered`);
+  return `<omitted-notes>
+${lines.join("\n")}
+</omitted-notes>`;
+}
+function escapeAttr(s) {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\r\n]+/g, " ");
+}
+var FRAMING_TAGS = "context|active-note|mentioned-note|selection|omitted-notes|ask";
+var GAP = "[\\s\\u200b-\\u200d\\u2060\\ufeff]*";
+var FRAMING_RX = new RegExp(`<${GAP}\\/?${GAP}(?:${FRAMING_TAGS})(?![\\w])`, "gi");
+function escapeForFraming(content) {
+  return content.replace(FRAMING_RX, (m) => "&lt;" + m.slice(1));
+}
+var VAULT_CONTEXT_PLACEHOLDER = "{{VAULT_CONTEXT}}";
+function injectVaultContext(systemPrompt, vaultContext) {
+  if (systemPrompt.includes(VAULT_CONTEXT_PLACEHOLDER)) {
+    return systemPrompt.split(VAULT_CONTEXT_PLACEHOLDER).join(vaultContext);
+  }
+  if (!vaultContext.trim())
+    return systemPrompt;
+  return `${systemPrompt}
+
+${vaultContext}`;
+}
+
+// src/mention-resolver.ts
+var WIKI_LINK_RX = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g;
+var DEFAULT_MENTION_BUDGET = 4e3;
+var MIN_MENTION_TOKENS = 60;
+var MAX_MENTION_BYTES = 1e6;
+function parseTarget(inner) {
+  const raw = inner.trim();
+  const hash = raw.indexOf("#");
+  return {
+    raw,
+    linkpath: (hash >= 0 ? raw.slice(0, hash) : raw).trim(),
+    subpath: hash >= 0 ? raw.slice(hash + 1).trim() : ""
+  };
+}
+function makeFallbackResolver(app) {
+  let index = null;
+  return (linkpath) => {
+    var _a;
+    if (!index) {
+      index = /* @__PURE__ */ new Map();
+      for (const f of app.vault.getFiles()) {
+        const withoutExt = f.path.replace(/\.[^.]+$/, "").toLowerCase();
+        if (!index.has(withoutExt))
+          index.set(withoutExt, f);
+        const base = f.basename.toLowerCase();
+        if (!index.has(base))
+          index.set(base, f);
+      }
+    }
+    const key = linkpath.replace(/\.md$/i, "").toLowerCase();
+    return (_a = index.get(key)) != null ? _a : null;
+  };
+}
+async function resolveMentionsDetailed(text, app, opts = {}) {
+  var _a, _b, _c, _d;
+  const result = { block: "", resolved: [], unresolved: [], excluded: [], skipped: [] };
+  const targets = [...text.matchAll(WIKI_LINK_RX)].map((m) => parseTarget(m[1])).filter((t) => t.raw);
+  if (targets.length === 0)
+    return result;
+  const sourcePath = (_a = opts.sourcePath) != null ? _a : "";
+  const cache = app.metadataCache;
+  const fallback = typeof cache.getFirstLinkpathDest === "function" ? null : makeFallbackResolver(app);
+  const resolveLink = (t) => {
+    if (!t.linkpath) {
+      const self = sourcePath ? app.vault.getAbstractFileByPath(sourcePath) : null;
+      return self instanceof import_obsidian3.TFile ? self : null;
+    }
+    return fallback ? fallback(t.linkpath) : cache.getFirstLinkpathDest(t.linkpath, sourcePath);
+  };
+  let budget = Math.max(0, Math.floor((_b = opts.tokenBudget) != null ? _b : DEFAULT_MENTION_BUDGET));
+  const seen = /* @__PURE__ */ new Set();
+  const unique = [];
+  for (const t of targets) {
+    let file = null;
+    try {
+      file = resolveLink(t);
+    } catch (e) {
+      file = null;
+    }
+    if (!file || !isContextFile(file)) {
+      if (!result.unresolved.includes(t.raw))
+        result.unresolved.push(t.raw);
+      continue;
+    }
+    if (isExcluded(app, file, opts)) {
+      if (!result.excluded.includes(t.raw))
+        result.excluded.push(t.raw);
+      continue;
+    }
+    const key = `${file.path}#${t.subpath.toLowerCase()}`;
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    unique.push({ t, file });
+  }
+  const snippets = [];
+  for (let i = 0; i < unique.length; i++) {
+    const { t, file } = unique[i];
+    if (budget < MIN_MENTION_TOKENS) {
+      result.skipped.push(t.raw);
+      continue;
+    }
+    if (((_d = (_c = file.stat) == null ? void 0 : _c.size) != null ? _d : 0) > MAX_MENTION_BYTES) {
+      result.skipped.push(t.raw);
+      continue;
+    }
+    let content;
+    try {
+      content = await readNoteText(app, file);
+    } catch (e) {
+      if (!result.unresolved.includes(t.raw))
+        result.unresolved.push(t.raw);
+      continue;
+    }
+    let section = "";
+    if (t.subpath) {
+      const part = extractSubpath(content, t.subpath);
+      if (part) {
+        content = part;
+        section = t.subpath;
+      }
+    }
+    const share = Math.max(MIN_MENTION_TOKENS, Math.floor(budget / (unique.length - i)));
+    const cut = truncateToTokens(content, Math.min(budget, share));
+    budget -= Math.min(budget, cut.tokens);
+    const attrs = `title="${escapeAttr(noteTitle(file.path))}" path="${escapeAttr(file.path)}"` + (section ? ` section="${escapeAttr(section)}"` : "") + (cut.truncated ? ` truncated="true"` : "");
+    snippets.push(`<mentioned-note ${attrs}>
+${escapeForFraming(cut.text)}
+</mentioned-note>`);
+    result.resolved.push({
+      path: file.path,
+      title: noteTitle(file.path),
+      tokens: cut.tokens || estimateTokens(cut.text),
+      truncated: cut.truncated
+    });
+  }
+  result.block = snippets.join("\n\n");
+  return result;
+}
 
 // src/credentials.ts
 var PROVIDER_IDS = [
@@ -204,6 +2151,9 @@ function isLocalOrCliProvider(p) {
 }
 function isCloudProvider(p) {
   return p === "claude" || p === "openai" || p === "gemini" || p === "grok";
+}
+function isAgentCapableProvider(p) {
+  return p === "claude" || p === "claude-cli" || p === "gemini-cli";
 }
 function getApiKey(settings, provider = settings.provider) {
   var _a, _b;
@@ -332,6 +2282,461 @@ function describeProviderError(err2) {
   if (typeof err2 === "string" && err2)
     return err2;
   return "Something went wrong talking to the provider.";
+}
+
+// src/welcome-modal.ts
+var import_obsidian4 = require("obsidian");
+var DEFAULT_HOTKEY_LABEL = "Ctrl/Cmd+Shift+Space";
+var SHOW_BAR_COMMAND = "show-ai-bar";
+function isMac() {
+  var _a;
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test((_a = navigator.platform) != null ? _a : "");
+}
+function formatHotkey(h) {
+  var _a, _b;
+  const mac = isMac();
+  const names = mac ? { Mod: "Cmd", Ctrl: "Ctrl", Meta: "Cmd", Shift: "Shift", Alt: "Option" } : { Mod: "Ctrl", Ctrl: "Ctrl", Meta: "Win", Shift: "Shift", Alt: "Alt" };
+  const mods = ((_a = h.modifiers) != null ? _a : []).map((m) => {
+    var _a2;
+    return (_a2 = names[m]) != null ? _a2 : m;
+  });
+  const key = h.key === " " ? "Space" : (_b = h.key) != null ? _b : "";
+  return [...mods, key].filter(Boolean).join("+");
+}
+function getBarHotkeyLabel(app, pluginId) {
+  var _a, _b, _c;
+  try {
+    const mgr = app.hotkeyManager;
+    const id = `${pluginId}:${SHOW_BAR_COMMAND}`;
+    const list = (_c = (_a = mgr == null ? void 0 : mgr.getHotkeys) == null ? void 0 : _a.call(mgr, id)) != null ? _c : (_b = mgr == null ? void 0 : mgr.getDefaultHotkeys) == null ? void 0 : _b.call(mgr, id);
+    if (list && list.length > 0)
+      return list.map(formatHotkey).join(" or ");
+    if (list && list.length === 0)
+      return "not set \u2014 assign one in Settings \u2192 Hotkeys";
+  } catch (e) {
+  }
+  return DEFAULT_HOTKEY_LABEL;
+}
+function openPluginSettings(app, pluginId) {
+  const setting = app.setting;
+  if (!(setting == null ? void 0 : setting.open) || !setting.openTabById)
+    return false;
+  setting.open();
+  setting.openTabById(pluginId);
+  return true;
+}
+var WelcomeModal = class extends import_obsidian4.Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
+    contentEl.createEl("div", { text: "\u2726", cls: "gstack-welcome-icon" });
+    contentEl.createEl("h2", { text: "Welcome to ogstack" });
+    contentEl.createEl("p", {
+      text: "Vault-aware AI skills for Obsidian. Your linked notes become the context automatically.",
+      cls: "gstack-welcome-sub"
+    });
+    const sections = [
+      {
+        heading: "Getting started",
+        items: [
+          "Open Settings \u2192 ogstack, pick a provider and paste its API key. Ollama and the CLI providers need no key.",
+          `Open any note, then run the command \u201Cogstack: Show AI bar\u201D (hotkey: ${hotkey}; change it in Settings \u2192 Hotkeys).`,
+          "Type / to pick a skill, or ask anything in free text."
+        ]
+      },
+      {
+        heading: "Skills",
+        items: [
+          "Built-in skills: /research, /plan, /campaign, /outline and /review.",
+          "In the command palette, skills appear as \u201Cogstack: gs: <name>\u201D. Type gs: to list them.",
+          "Optional: install a pinned set of community gstack skills with the button below."
+        ]
+      },
+      {
+        heading: "Chat sidebar",
+        items: [
+          "Click the wand icon in the left ribbon to open the chat panel.",
+          "Type @ to reference a specific note and pull its content into context.",
+          "Chat history is saved per note \u2014 come back anytime."
+        ]
+      },
+      {
+        heading: "Custom skills",
+        items: [
+          "Drop a SKILL.md file into _agent/your-skill/ inside your vault (or use the flat form _agent/your-skill.md).",
+          "It registers as a live command within 2 seconds \u2014 no restart needed.",
+          "Or import skills from a GitHub repo via the command \u201Cogstack: Import skill from GitHub\u201D."
+        ]
+      }
+    ];
+    for (const { heading, items } of sections) {
+      contentEl.createEl("h4", { text: heading, cls: "gstack-welcome-heading" });
+      const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
+      for (const item of items) {
+        ul.createEl("li", { text: item });
+      }
+    }
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const settingsBtn = footer.createEl("button", { text: "Open settings", cls: "gstack-welcome-btn" });
+    settingsBtn.addEventListener("click", () => {
+      openPluginSettings(this.app, this.plugin.manifest.id);
+    });
+    const installBtn = footer.createEl("button", {
+      text: "Install gstack skills (optional)",
+      cls: "gstack-welcome-btn"
+    });
+    installBtn.addEventListener("click", () => {
+      void this.plugin.installGstackSkills();
+    });
+    const btn = footer.createEl("button", { text: "Get started", cls: "gstack-welcome-btn mod-cta" });
+    btn.addEventListener("click", () => this.close());
+  }
+  // Every way of leaving the modal (button, Esc, X, click outside) counts as "seen" (audit A33).
+  onClose() {
+    this.contentEl.empty();
+    this.plugin.settings.hasSeenWelcome = true;
+    void this.plugin.saveSettings();
+  }
+};
+var InstallSkillsModal = class extends import_obsidian4.Modal {
+  constructor(app, preview, onDecision) {
+    super(app);
+    this.preview = preview;
+    this.onDecision = onDecision;
+    this.decided = false;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    contentEl.createEl("h2", { text: "Install gstack skills?" });
+    contentEl.createEl("p", {
+      text: `This downloads ${this.preview.names.length} skill file(s) from ${this.preview.source} into ${this.preview.folder}/. Skills are prompts written by a third party: read them before you run them, and note that skills which opt in to agent tools can act on your vault.`
+    });
+    if (this.preview.skippedCount > 0) {
+      contentEl.createEl("p", {
+        text: `${this.preview.skippedCount} entr${this.preview.skippedCount === 1 ? "y was" : "ies were"} left out (too large or over the limit).`
+      });
+    }
+    const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
+    for (const n of this.preview.names)
+      ul.createEl("li", { text: n });
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    cancel.addEventListener("click", () => this.decide(false));
+    const ok = footer.createEl("button", { text: "Install", cls: "gstack-welcome-btn mod-cta" });
+    ok.addEventListener("click", () => this.decide(true));
+  }
+  decide(confirmed) {
+    if (this.decided)
+      return;
+    this.decided = true;
+    this.onDecision(confirmed);
+    this.close();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(false);
+    }
+  }
+};
+var CloudDisclosureModal = class extends import_obsidian4.Modal {
+  constructor(app, providerName, onDecision) {
+    super(app);
+    this.providerName = providerName;
+    this.onDecision = onDecision;
+    this.decided = false;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    contentEl.createEl("h2", { text: "Your notes are sent to a cloud provider" });
+    contentEl.createEl("p", {
+      text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${this.providerName}, using your own API key. This leaves your computer.`
+    });
+    contentEl.createEl("p", {
+      text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings \u2192 ogstack \u2192 Privacy. Ollama and the CLI providers do not use these cloud APIs."
+    });
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    cancel.addEventListener("click", () => this.decide(false));
+    const ok = footer.createEl("button", { text: "I understand, continue", cls: "gstack-welcome-btn mod-cta" });
+    ok.addEventListener("click", () => this.decide(true));
+  }
+  decide(accepted) {
+    if (this.decided)
+      return;
+    this.decided = true;
+    this.onDecision(accepted);
+    this.close();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(false);
+    }
+  }
+};
+function sendsToCloud(settings) {
+  if (isCloudProvider(settings.provider))
+    return settings.provider;
+  if (settings.scoutEnabled && settings.scoutProvider !== "inherit" && isCloudProvider(settings.scoutProvider)) {
+    return settings.scoutProvider;
+  }
+  return null;
+}
+var pendingDisclosure = null;
+function ensureCloudDisclosure(plugin) {
+  const provider = sendsToCloud(plugin.settings);
+  if (!provider || plugin.settings.cloudDisclosureAccepted)
+    return Promise.resolve(true);
+  if (pendingDisclosure)
+    return pendingDisclosure;
+  pendingDisclosure = new Promise((resolve) => {
+    new CloudDisclosureModal(plugin.app, provider, (accepted) => {
+      if (accepted) {
+        plugin.settings.cloudDisclosureAccepted = true;
+        void plugin.saveSettings();
+      }
+      pendingDisclosure = null;
+      resolve(accepted);
+    }).open();
+  });
+  return pendingDisclosure;
+}
+
+// src/chat/asks.ts
+var ASK_PATTERN = /<ask>([\s\S]*?)<\/ask>/gi;
+function extractAsks(text) {
+  const out = [];
+  ASK_PATTERN.lastIndex = 0;
+  let m;
+  while ((m = ASK_PATTERN.exec(text)) !== null) {
+    const q = m[1].trim();
+    if (q)
+      out.push(q);
+  }
+  return out;
+}
+function stripAsks(text) {
+  return text.replace(ASK_PATTERN, "").trim();
+}
+function stripAsksForStreaming(text) {
+  let out = text.replace(ASK_PATTERN, "");
+  const open = out.search(/<ask\b/i);
+  if (open !== -1)
+    out = out.slice(0, open);
+  out = out.replace(/<(?:a(?:s(?:k)?)?)?$/i, "");
+  return out.trim();
+}
+function isOtherLikeOption(label) {
+  const s = label.trim().toLowerCase();
+  if (!s)
+    return false;
+  const head = s.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  return head === "other" || head === "something else" || head === "none of the above" || head === "n/a" || head === "na";
+}
+function parseAskBody(body) {
+  const trimmed = body.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const obj = JSON.parse(trimmed);
+      const q = typeof obj.question === "string" ? obj.question.trim() : "";
+      if (q) {
+        const rawType = obj.type;
+        const type = rawType === "multi" || rawType === "multiple" || rawType === "checkbox" ? "multi" : rawType === "single" || rawType === "radio" || rawType === "choice" ? "single" : "text";
+        const options = Array.isArray(obj.options) ? obj.options.map((o) => String(o)).filter((s) => s.length > 0) : [];
+        const finalType = type === "text" && options.length > 0 ? "single" : type;
+        const allowOther = options.length > 0 && obj.allowOther !== false;
+        return { question: q, type: finalType, options, allowOther };
+      }
+    } catch (e) {
+    }
+  }
+  return { question: trimmed, type: "text", options: [], allowOther: false };
+}
+function pendingAsks(message) {
+  if (!message || message.role !== "assistant")
+    return [];
+  if (message.status === "error")
+    return [];
+  return extractAsks(message.content);
+}
+function isAwaitingAnswer(session) {
+  if (!session || session.messages.length === 0)
+    return false;
+  return pendingAsks(session.messages[session.messages.length - 1]).length > 0;
+}
+
+// src/chat/ask-ui.ts
+var import_obsidian5 = require("obsidian");
+function formatAnswers(specs, answers) {
+  return specs.map((s, i) => `**Q: ${s.question}**
+A: ${answers[i] || "(no answer)"}`).join("\n\n");
+}
+function renderAskForm(parent, asks, opts) {
+  const askContainer = parent.createDiv({ cls: "gstack-bar2-ask" });
+  askContainer.createDiv({
+    cls: "gstack-bar2-ask-header",
+    text: asks.length > 1 ? `${asks.length} questions` : "1 question"
+  });
+  const specs = asks.map(parseAskBody);
+  const readers = [];
+  let firstFocusable = null;
+  const submit = async () => doSubmit();
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    const row = askContainer.createDiv({ cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
+    const qEl = row.createDiv({ cls: "gstack-bar2-ask-question" });
+    void import_obsidian5.MarkdownRenderer.render(opts.app, spec.question, qEl, opts.sourcePath, opts.component);
+    if (spec.type === "text") {
+      const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" });
+      ta.rows = 1;
+      ta.placeholder = "Your answer\u2026 (Enter to send, Shift+Enter for newline)";
+      ta.addEventListener("input", () => {
+        ta.style.height = "auto";
+        ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
+      });
+      ta.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          void submit();
+        }
+      });
+      readers.push(() => ta.value.trim());
+      if (!firstFocusable)
+        firstFocusable = ta;
+      continue;
+    }
+    const groupName = `gstack-ask-${Date.now()}-${i}`;
+    const optionsList = row.createDiv({ cls: "gstack-bar2-ask-options" });
+    const aiOtherIdx = spec.options.findIndex((o) => isOtherLikeOption(o));
+    const aiHasOther = aiOtherIdx !== -1;
+    const showOtherRow = !aiHasOther && spec.allowOther;
+    const inputs = [];
+    let aiOtherInput = null;
+    for (let oi = 0; oi < spec.options.length; oi++) {
+      const opt = spec.options[oi];
+      const id = `${groupName}-${oi}`;
+      const isAiOther = oi === aiOtherIdx;
+      const optionRow = optionsList.createEl("label", {
+        cls: "gstack-bar2-ask-option" + (isAiOther ? " gstack-bar2-ask-option-other" : "")
+      });
+      optionRow.setAttribute("for", id);
+      const input = optionRow.createEl("input");
+      input.type = spec.type === "single" ? "radio" : "checkbox";
+      input.name = groupName;
+      input.value = opt;
+      input.id = id;
+      optionRow.createEl("span", { text: opt, cls: "gstack-bar2-ask-option-label" });
+      inputs.push(input);
+      if (isAiOther)
+        aiOtherInput = input;
+      if (!firstFocusable)
+        firstFocusable = input;
+    }
+    let otherInput = aiOtherInput;
+    let otherText = null;
+    if (aiHasOther || showOtherRow) {
+      if (showOtherRow) {
+        const id = `${groupName}-other`;
+        const otherRow = optionsList.createEl("label", { cls: "gstack-bar2-ask-option gstack-bar2-ask-option-other" });
+        otherRow.setAttribute("for", id);
+        otherInput = otherRow.createEl("input");
+        otherInput.type = spec.type === "single" ? "radio" : "checkbox";
+        otherInput.name = groupName;
+        otherInput.value = "__other__";
+        otherInput.id = id;
+        otherRow.createEl("span", { text: "Other", cls: "gstack-bar2-ask-option-label" });
+      }
+      const otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
+      const ot = otherTextWrap.createEl("textarea", { cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input" });
+      otherText = ot;
+      ot.rows = 1;
+      ot.placeholder = "Type your answer\u2026 (Enter to send)";
+      otherTextWrap.style.display = "none";
+      const syncOther = () => {
+        const show = !!(otherInput == null ? void 0 : otherInput.checked);
+        otherTextWrap.style.display = show ? "" : "none";
+        if (show)
+          ot.focus();
+      };
+      otherInput == null ? void 0 : otherInput.addEventListener("change", syncOther);
+      if (spec.type === "single") {
+        for (const inp of inputs)
+          if (inp !== otherInput)
+            inp.addEventListener("change", syncOther);
+      }
+      ot.addEventListener("input", () => {
+        ot.style.height = "auto";
+        ot.style.height = Math.min(ot.scrollHeight, 120) + "px";
+      });
+      ot.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          void submit();
+        }
+      });
+    }
+    for (const inp of inputs) {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          void submit();
+        }
+      });
+    }
+    const finalOther = otherInput;
+    const finalOtherText = otherText;
+    readers.push(() => {
+      var _a, _b;
+      const picked = [];
+      for (const inp of inputs) {
+        if (!inp.checked)
+          continue;
+        if (inp === aiOtherInput) {
+          const txt = (_a = finalOtherText == null ? void 0 : finalOtherText.value.trim()) != null ? _a : "";
+          picked.push(txt ? `${inp.value}: ${txt}` : inp.value);
+        } else {
+          picked.push(inp.value);
+        }
+      }
+      if (!aiHasOther && showOtherRow && (finalOther == null ? void 0 : finalOther.checked)) {
+        const otherVal = (_b = finalOtherText == null ? void 0 : finalOtherText.value.trim()) != null ? _b : "";
+        picked.push(otherVal ? `Other: ${otherVal}` : "Other");
+      }
+      return picked.join("; ");
+    });
+  }
+  const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" });
+  const setDisabled = (d) => {
+    submitBtn.disabled = d;
+    askContainer.querySelectorAll("input, textarea").forEach((el) => {
+      el.disabled = d;
+    });
+  };
+  const doSubmit = async () => {
+    if (submitBtn.disabled)
+      return;
+    const answerText = formatAnswers(specs, readers.map((r) => r()));
+    setDisabled(true);
+    let sent = false;
+    try {
+      sent = await opts.onSubmit(answerText);
+    } finally {
+      if (!sent)
+        setDisabled(false);
+    }
+  };
+  submitBtn.addEventListener("click", () => void doSubmit());
+  setTimeout(() => firstFocusable == null ? void 0 : firstFocusable.focus(), 50);
 }
 
 // src/providers/retry.ts
@@ -1609,7 +4014,7 @@ var UNKNOWN_OPTION_RX = /unknown option|unrecognized option|unknown argument|une
 var DEFAULT_IDLE_TIMEOUT_MS2 = 18e4;
 var DEFAULT_TOTAL_TIMEOUT_MS2 = 9e5;
 var DEFAULT_KILL_GRACE_MS = 3e3;
-function abortError() {
+function abortError2() {
   const e = new Error("The operation was aborted.");
   e.name = "AbortError";
   return e;
@@ -1648,7 +4053,7 @@ var CliProvider = class {
     };
     if (signal == null ? void 0 : signal.aborted) {
       reportStop({ reason: "aborted" });
-      throw abortError();
+      throw abortError2();
     }
     let cp;
     try {
@@ -1870,7 +4275,7 @@ var CliProvider = class {
       }
       if (aborted) {
         reportStop({ reason: "aborted" });
-        throw abortError();
+        throw abortError2();
       }
       const tail = stderrTail(stderr);
       const withTail = (msg) => tail ? `${msg}
@@ -1934,16 +4339,16 @@ var BLOCKED_FINISH = /* @__PURE__ */ new Set([
   "LANGUAGE",
   "MALFORMED_FUNCTION_CALL"
 ]);
-function geminiStop(finish) {
-  if (finish === "STOP")
+function geminiStop(finish2) {
+  if (finish2 === "STOP")
     return { reason: "complete" };
-  if (finish === "MAX_TOKENS") {
+  if (finish2 === "MAX_TOKENS") {
     return { reason: "max_tokens", message: "The reply hit the output token limit and was cut off." };
   }
-  if (BLOCKED_FINISH.has(finish)) {
-    return { reason: "error", message: `Gemini stopped the reply (${finish}). Try rephrasing, or use a different model.` };
+  if (BLOCKED_FINISH.has(finish2)) {
+    return { reason: "error", message: `Gemini stopped the reply (${finish2}). Try rephrasing, or use a different model.` };
   }
-  return { reason: "unknown", message: `Unrecognised finish reason "${finish}".` };
+  return { reason: "unknown", message: `Unrecognised finish reason "${finish2}".` };
 }
 function parseGeminiChunk(json) {
   var _a, _b, _c;
@@ -1975,9 +4380,9 @@ function parseGeminiChunk(json) {
     if (text)
       out.text = text;
   }
-  const finish = candidate == null ? void 0 : candidate.finishReason;
-  if (typeof finish === "string" && finish)
-    out.stop = geminiStop(finish);
+  const finish2 = candidate == null ? void 0 : candidate.finishReason;
+  if (typeof finish2 === "string" && finish2)
+    out.stop = geminiStop(finish2);
   return out.text || out.usage || out.stop ? out : void 0;
 }
 var GeminiProvider = class {
@@ -2013,8 +4418,8 @@ var GeminiProvider = class {
 };
 
 // src/providers/openai.ts
-function openAIStop(finish) {
-  switch (finish) {
+function openAIStop(finish2) {
+  switch (finish2) {
     case "stop":
     case "tool_calls":
     case "function_call":
@@ -2024,7 +4429,7 @@ function openAIStop(finish) {
     case "content_filter":
       return { reason: "error", message: "The provider's content filter stopped the reply." };
     default:
-      return { reason: "unknown", message: `Unrecognised finish reason "${finish}".` };
+      return { reason: "unknown", message: `Unrecognised finish reason "${finish2}".` };
   }
 }
 function openAIChatParser() {
@@ -2052,9 +4457,9 @@ function openAIChatParser() {
     const delta = choice == null ? void 0 : choice.delta;
     if (typeof (delta == null ? void 0 : delta.content) === "string" && delta.content)
       out.text = delta.content;
-    const finish = choice == null ? void 0 : choice.finish_reason;
-    if (typeof finish === "string" && finish)
-      out.stop = openAIStop(finish);
+    const finish2 = choice == null ? void 0 : choice.finish_reason;
+    if (typeof finish2 === "string" && finish2)
+      out.stop = openAIStop(finish2);
     return out.text || out.usage || out.stop ? out : void 0;
   };
 }
@@ -2305,843 +4710,11 @@ function getScoutProvider(settings, cwd) {
   }
 }
 
-// src/context-builder.ts
-var import_obsidian = require("obsidian");
-
-// src/privacy.ts
-function normalise(p) {
-  return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
-}
-function isExcludedPath(path, excludeFolders) {
-  if (!excludeFolders || excludeFolders.length === 0)
-    return false;
-  const target = normalise(path);
-  for (const raw of excludeFolders) {
-    const folder = normalise(raw != null ? raw : "");
-    if (!folder)
-      continue;
-    if (target === folder || target.startsWith(folder + "/"))
-      return true;
-  }
-  return false;
-}
-function isPrivateByFrontmatter(app, file, key) {
-  var _a, _b, _c;
-  const k = (key != null ? key : "private").trim();
-  if (!k)
-    return false;
-  const fm = (_c = (_b = (_a = app.metadataCache) == null ? void 0 : _a.getFileCache) == null ? void 0 : _b.call(_a, file)) == null ? void 0 : _c.frontmatter;
-  if (!fm)
-    return false;
-  const v = fm[k];
-  return v === true || typeof v === "string" && v.trim().toLowerCase() === "true";
-}
-function isExcluded(app, file, settings) {
-  return isExcludedPath(file.path, settings.excludeFolders) || isPrivateByFrontmatter(app, file, settings.excludeFrontmatterKey);
-}
-
-// src/context-builder.ts
-function unitCost(c) {
-  if (c < 128)
-    return 1;
-  if (c >= 55296 && c <= 56319)
-    return 8;
-  if (c >= 56320 && c <= 57343)
-    return 0;
-  if (c >= 11904 && c <= 40959 || // CJK radicals, kana, ideographs
-  c >= 44032 && c <= 55215 || // Hangul
-  c >= 63744 && c <= 64255 || // CJK compatibility
-  c >= 65280 && c <= 65519) {
-    return 4;
-  }
-  return 2;
-}
-function estimateTokens(text) {
-  if (!text)
-    return 0;
-  let q = 0;
-  for (let i = 0; i < text.length; i++)
-    q += unitCost(text.charCodeAt(i));
-  return Math.ceil(q / 4);
-}
-function sliceToTokens(text, maxTokens) {
-  if (maxTokens <= 0)
-    return "";
-  const maxQ = maxTokens * 4;
-  let q = 0;
-  let i = 0;
-  for (; i < text.length; i++) {
-    q += unitCost(text.charCodeAt(i));
-    if (q > maxQ)
-      break;
-  }
-  if (i >= text.length)
-    return text;
-  const prev = text.charCodeAt(i - 1);
-  if (prev >= 55296 && prev <= 56319)
-    i -= 1;
-  let cut = i;
-  const nl = text.lastIndexOf("\n", i - 1);
-  if (nl > i * 0.85)
-    cut = nl;
-  return text.slice(0, cut);
-}
-function truncateToTokens(text, maxTokens) {
-  const total = estimateTokens(text);
-  if (total <= maxTokens)
-    return { text, truncated: false, tokens: total };
-  const probe = `
-
-[\u2026 truncated: ~${total} of ~${total} tokens shown \u2026]`;
-  const markerTokens = estimateTokens(probe);
-  const body = sliceToTokens(text, Math.max(0, maxTokens - markerTokens));
-  const shown = estimateTokens(body);
-  const out = `${body}
-
-[\u2026 truncated: ~${shown} of ~${total} tokens shown \u2026]`;
-  return { text: out, truncated: true, tokens: estimateTokens(out) };
-}
-var SCORE_WEIGHTS = { depth: 0.55, links: 0.2, recency: 0.25 };
-function scoreCandidate(i) {
-  const depth = Math.max(1, i.depth);
-  const links = Math.max(1, i.linkCount);
-  const decay = i.decayDays > 0 ? i.decayDays : 14;
-  const recency = Number.isFinite(i.mtime) && i.mtime > 0 ? Math.exp(-Math.max(0, i.now - i.mtime) / 864e5 / decay) : 0.3;
-  const linkScore = Math.min(1, Math.log(1 + links) / Math.log(6));
-  const s = SCORE_WEIGHTS.depth / depth + SCORE_WEIGHTS.links * linkScore + SCORE_WEIGHTS.recency * recency;
-  return Math.min(1, Math.max(0, s));
-}
-var BFS_NODE_CAP = 200;
-var MAX_DEPTH_CEILING = 5;
-var MAX_NOTE_BYTES = 1e6;
-var FRAME_OVERHEAD_TOKENS = 30;
-var MIN_NOTE_TOKENS = 60;
-var ACTIVE_SHARE = 0.6;
-var PER_NOTE_SHARE = 0.4;
-var SELECTION_SHARE = 0.25;
-var OMITTED_LIST_MAX = 20;
-var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set(["md", "txt"]);
-var CACHE_MAX_ENTRIES = 400;
-var EXCLUDED_ACTIVE_PLACEHOLDER = "[This note is excluded from AI context by the user's privacy settings (excluded folder or private frontmatter). Its content was not shared.]";
-function noteTitle(path) {
-  var _a;
-  return ((_a = path.split("/").pop()) != null ? _a : path).replace(/\.(md|txt)$/i, "");
-}
-function isContextFile(file) {
-  var _a;
-  return ALLOWED_EXTENSIONS.has(((_a = file.extension) != null ? _a : "").toLowerCase());
-}
-function abortError2() {
-  const e = new Error("Context build aborted");
-  e.name = "AbortError";
-  return e;
-}
-function throwIfAborted(signal) {
-  if (signal == null ? void 0 : signal.aborted)
-    throw abortError2();
-}
-var readCaches = /* @__PURE__ */ new WeakMap();
-async function readNoteText(app, file) {
-  var _a, _b, _c, _d;
-  let cache = readCaches.get(app);
-  if (!cache) {
-    cache = /* @__PURE__ */ new Map();
-    readCaches.set(app, cache);
-  }
-  const mtime = (_b = (_a = file.stat) == null ? void 0 : _a.mtime) != null ? _b : 0;
-  const size = (_d = (_c = file.stat) == null ? void 0 : _c.size) != null ? _d : 0;
-  const hit = cache.get(file.path);
-  if (hit && mtime > 0 && hit.mtime === mtime && hit.size === size) {
-    cache.delete(file.path);
-    cache.set(file.path, hit);
-    return hit.text;
-  }
-  const text = await app.vault.cachedRead(file);
-  if (mtime > 0) {
-    cache.delete(file.path);
-    cache.set(file.path, { mtime, size, text });
-    if (cache.size > CACHE_MAX_ENTRIES) {
-      const oldest = cache.keys().next().value;
-      if (oldest !== void 0)
-        cache.delete(oldest);
-    }
-  }
-  return text;
-}
-function fnv1a(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h.toString(36);
-}
-function contextStalenessKey(app, file) {
-  var _a, _b, _c, _d, _e, _f;
-  const links = (_b = (_a = app.metadataCache.resolvedLinks) == null ? void 0 : _a[file.path]) != null ? _b : {};
-  const parts = Object.keys(links).sort().map((p) => {
-    var _a2, _b2;
-    const f = app.vault.getAbstractFileByPath(p);
-    const m = f instanceof import_obsidian.TFile ? (_b2 = (_a2 = f.stat) == null ? void 0 : _a2.mtime) != null ? _b2 : 0 : 0;
-    return `${p}:${links[p]}:${m}`;
-  });
-  return `${file.path}|${(_d = (_c = file.stat) == null ? void 0 : _c.mtime) != null ? _d : 0}|${(_f = (_e = file.stat) == null ? void 0 : _e.size) != null ? _f : 0}|${fnv1a(parts.join(","))}`;
-}
-function normHeading(s) {
-  return s.replace(/\[\[|\]\]|[*_`~]/g, "").replace(/[:#|^\[\]%]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
-}
-function parseHeadings(lines) {
-  const out = [];
-  let fence = null;
-  for (let i = 0; i < lines.length; i++) {
-    const l = lines[i];
-    const f = /^\s*(```|~~~)/.exec(l);
-    if (f) {
-      if (fence === null)
-        fence = f[1];
-      else if (fence === f[1])
-        fence = null;
-      continue;
-    }
-    if (fence)
-      continue;
-    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-    if (m)
-      out.push({ line: i, level: m[1].length, text: normHeading(m[2]) });
-  }
-  return out;
-}
-function extractHeading(lines, parts) {
-  const headings = parseHeadings(lines);
-  let start = 0;
-  let end = lines.length;
-  let found = null;
-  for (const raw of parts) {
-    const want = normHeading(raw);
-    const idx = headings.findIndex((h) => h.line >= start && h.line < end && h.text === want);
-    if (idx < 0)
-      return null;
-    found = headings[idx];
-    start = found.line;
-    end = lines.length;
-    for (let j = idx + 1; j < headings.length; j++) {
-      if (headings[j].level <= found.level) {
-        end = headings[j].line;
-        break;
-      }
-    }
-  }
-  if (!found)
-    return null;
-  return lines.slice(start, end).join("\n").trim();
-}
-function extractBlock(lines, id) {
-  const rx = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
-  const at = lines.findIndex((l) => rx.test(l));
-  if (at < 0)
-    return null;
-  const listItem = /^(\s*)([-*+]|\d+[.)])\s/.exec(lines[at]);
-  if (listItem) {
-    const indent = listItem[1].length;
-    let end = at + 1;
-    while (end < lines.length && lines[end].trim() !== "" && /^(\s*)/.exec(lines[end])[1].length > indent)
-      end++;
-    return lines.slice(at, end).join("\n").trim();
-  }
-  let s = at;
-  let e = at + 1;
-  while (s > 0 && lines[s - 1].trim() !== "")
-    s--;
-  while (e < lines.length && lines[e].trim() !== "")
-    e++;
-  return lines.slice(s, e).join("\n").trim();
-}
-function extractSubpath(text, subpath) {
-  const sp = subpath.trim().replace(/^#+/, "").trim();
-  if (!sp)
-    return null;
-  const lines = text.split(/\r?\n/);
-  if (sp.startsWith("^"))
-    return extractBlock(lines, sp.slice(1));
-  return extractHeading(
-    lines,
-    sp.split("#").map((s) => s.trim()).filter(Boolean)
-  );
-}
-function collectSectionScopes(app, active) {
-  var _a, _b, _c, _d;
-  const out = /* @__PURE__ */ new Map();
-  const cache = (_b = (_a = app.metadataCache).getFileCache) == null ? void 0 : _b.call(_a, active);
-  const resolve = app.metadataCache.getFirstLinkpathDest;
-  if (!cache || typeof resolve !== "function")
-    return out;
-  for (const l of [...(_c = cache.links) != null ? _c : [], ...(_d = cache.embeds) != null ? _d : []]) {
-    if (!(l == null ? void 0 : l.link))
-      continue;
-    const hash = l.link.indexOf("#");
-    const linkpath = (hash >= 0 ? l.link.slice(0, hash) : l.link).trim();
-    if (!linkpath)
-      continue;
-    const dest = resolve.call(app.metadataCache, linkpath, active.path);
-    if (!dest)
-      continue;
-    const sub = hash >= 0 ? l.link.slice(hash + 1).trim() : "";
-    const prev = out.get(dest.path);
-    if (!sub || prev === "whole")
-      out.set(dest.path, "whole");
-    else
-      out.set(dest.path, [...prev != null ? prev : [], sub]);
-  }
-  return out;
-}
-function discover(app, active, settings, maxDepth, includeBacklinks, now) {
-  var _a, _b, _c, _d, _e, _f, _g, _h;
-  const resolved = (_a = app.metadataCache.resolvedLinks) != null ? _a : {};
-  const visited = /* @__PURE__ */ new Set([active.path]);
-  const found = /* @__PURE__ */ new Map();
-  let excludedCount = 0;
-  let capped = false;
-  const accept = (path) => {
-    if (visited.has(path))
-      return null;
-    visited.add(path);
-    const f = app.vault.getAbstractFileByPath(path);
-    if (!f || !(f instanceof import_obsidian.TFile))
-      return null;
-    if (!isContextFile(f))
-      return null;
-    if (isExcluded(app, f, settings)) {
-      excludedCount++;
-      return null;
-    }
-    return f;
-  };
-  let frontier = [];
-  for (const p of Object.keys((_b = resolved[active.path]) != null ? _b : {}))
-    frontier.push({ path: p, depth: 1 });
-  if (includeBacklinks) {
-    for (const [src, targets] of Object.entries(resolved)) {
-      if (src !== active.path && targets && targets[active.path]) {
-        frontier.push({ path: src, depth: -1 });
-      }
-    }
-  }
-  while (frontier.length > 0 && !capped) {
-    const next = [];
-    for (const item of frontier) {
-      const backlink = item.depth === -1;
-      const depth = backlink ? 1 : item.depth;
-      const file = accept(item.path);
-      if (!file)
-        continue;
-      if (found.size >= BFS_NODE_CAP) {
-        capped = true;
-        break;
-      }
-      found.set(file.path, { file, depth, backlink });
-      if (depth < maxDepth) {
-        for (const p of Object.keys((_c = resolved[file.path]) != null ? _c : {})) {
-          if (!visited.has(p))
-            next.push({ path: p, depth: depth + 1 });
-        }
-      }
-    }
-    frontier = next;
-  }
-  const sources = /* @__PURE__ */ new Set([active.path, ...found.keys()]);
-  const inbound = /* @__PURE__ */ new Map();
-  for (const src of sources) {
-    const targets = (_d = resolved[src]) != null ? _d : {};
-    for (const [t, n] of Object.entries(targets)) {
-      if (found.has(t))
-        inbound.set(t, ((_e = inbound.get(t)) != null ? _e : 0) + Math.min(3, Math.max(1, n || 1)));
-    }
-  }
-  for (const [path, info] of found) {
-    if (info.backlink && !inbound.has(path))
-      inbound.set(path, 1);
-  }
-  const scopes = collectSectionScopes(app, active);
-  const candidates = [];
-  for (const [path, info] of found) {
-    const linkCount = (_f = inbound.get(path)) != null ? _f : 1;
-    const scope = scopes.get(path);
-    candidates.push({
-      file: info.file,
-      depth: info.depth,
-      backlink: info.backlink || void 0,
-      linkCount,
-      sections: info.depth === 1 && Array.isArray(scope) ? scope : void 0,
-      score: scoreCandidate({
-        depth: info.depth,
-        linkCount,
-        mtime: (_h = (_g = info.file.stat) == null ? void 0 : _g.mtime) != null ? _h : 0,
-        decayDays: settings.contextDecayDays,
-        now
-      })
-    });
-  }
-  sortCandidates(candidates);
-  return { candidates, excludedCount, capped };
-}
-function sortCandidates(c) {
-  c.sort((a, b) => b.score - a.score || (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
-}
-async function fillLinkedNotes(app, items, available, signal) {
-  var _a, _b;
-  const res = { linked: [], included: [], dropped: [], truncated: [], omitted: [], used: 0 };
-  let remaining = Math.max(0, available);
-  const pushSummary = (item) => {
-    if (!item.annotation)
-      return false;
-    const tokens = estimateTokens(item.annotation);
-    if (tokens + FRAME_OVERHEAD_TOKENS > remaining)
-      return false;
-    const path = item.file.path;
-    res.linked.push({
-      path,
-      content: item.annotation,
-      score: item.score,
-      depth: item.depth,
-      annotation: item.annotation,
-      summaryOnly: true,
-      tokens,
-      backlink: item.backlink || void 0
-    });
-    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)" });
-    remaining -= tokens + FRAME_OVERHEAD_TOKENS;
-    return true;
-  };
-  for (const item of items) {
-    throwIfAborted(signal);
-    const path = item.file.path;
-    const title = noteTitle(path);
-    const size = (_b = (_a = item.file.stat) == null ? void 0 : _a.size) != null ? _b : 0;
-    const lowerBound = Math.ceil(size / 4);
-    const budgetDrop = (tokens2) => res.dropped.push({ path, title, tokens: tokens2, reason: "token budget exhausted" });
-    if (size > MAX_NOTE_BYTES) {
-      res.omitted.push({ path, title, tokens: lowerBound, reason: `file too large (${Math.round(size / 1024)} KB)` });
-      continue;
-    }
-    if (remaining < FRAME_OVERHEAD_TOKENS + MIN_NOTE_TOKENS) {
-      if (!(item.lowPriority && pushSummary(item)))
-        budgetDrop(lowerBound);
-      continue;
-    }
-    if (item.lowPriority && lowerBound + FRAME_OVERHEAD_TOKENS > remaining) {
-      if (!pushSummary(item))
-        budgetDrop(lowerBound);
-      continue;
-    }
-    let text;
-    try {
-      text = await readNoteText(app, item.file);
-    } catch (e) {
-      res.omitted.push({ path, title, tokens: lowerBound, reason: "could not be read" });
-      continue;
-    }
-    throwIfAborted(signal);
-    let section;
-    if (item.sections && item.sections.length > 0) {
-      const parts = [];
-      const names = [];
-      for (const sp of item.sections) {
-        const part = extractSubpath(text, sp);
-        if (part) {
-          parts.push(part);
-          names.push(sp);
-        }
-      }
-      if (parts.length > 0) {
-        text = parts.join("\n\n[\u2026]\n\n");
-        section = names.join(", ");
-      }
-    }
-    const tokens = estimateTokens(text);
-    const base = {
-      path,
-      score: item.score,
-      depth: item.depth,
-      annotation: item.annotation,
-      backlink: item.backlink || void 0,
-      section
-    };
-    if (tokens + FRAME_OVERHEAD_TOKENS <= remaining) {
-      res.linked.push({ ...base, content: text, tokens });
-      res.included.push({ path, title, tokens, reason: "included" });
-      remaining -= tokens + FRAME_OVERHEAD_TOKENS;
-      continue;
-    }
-    if (item.lowPriority) {
-      if (!pushSummary(item))
-        budgetDrop(tokens);
-      continue;
-    }
-    const allowance = Math.min(
-      remaining - FRAME_OVERHEAD_TOKENS,
-      Math.max(MIN_NOTE_TOKENS * 2, Math.floor(available * PER_NOTE_SHARE))
-    );
-    if (allowance < MIN_NOTE_TOKENS) {
-      budgetDrop(tokens);
-      continue;
-    }
-    const cut = truncateToTokens(text, allowance);
-    res.linked.push({ ...base, content: cut.text, tokens: cut.tokens, truncated: true });
-    res.included.push({ path, title, tokens: cut.tokens, reason: "truncated to fit budget" });
-    res.truncated.push({ path, title, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens` });
-    remaining -= cut.tokens + FRAME_OVERHEAD_TOKENS;
-  }
-  res.used = Math.max(0, available) - remaining;
-  return res;
-}
-async function buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride, options) {
-  var _a, _b, _c, _d;
-  if (!activeFile) {
-    new import_obsidian.Notice("gstack: open a note first");
-    return null;
-  }
-  const opts = options != null ? options : {};
-  throwIfAborted(opts.signal);
-  const now = (_a = opts.now) != null ? _a : Date.now();
-  const maxDepth = Math.max(0, Math.min(Math.floor(maxDepthOverride), MAX_DEPTH_CEILING));
-  const limit = Math.max(0, Math.floor(maxTokensOverride != null ? maxTokensOverride : settings.maxTokens));
-  const available = Math.max(0, limit - Math.max(0, Math.floor((_b = opts.reservedTokens) != null ? _b : 0)));
-  const staleKey = contextStalenessKey(app, activeFile);
-  if (isExcluded(app, activeFile, settings)) {
-    const used2 = estimateTokens(EXCLUDED_ACTIVE_PLACEHOLDER);
-    return {
-      activeNote: { path: activeFile.path, content: EXCLUDED_ACTIVE_PLACEHOLDER, excluded: true },
-      linkedNotes: [],
-      tokenCount: used2,
-      candidates: [],
-      included: [],
-      dropped: [],
-      truncated: [],
-      omitted: [],
-      excludedCount: 0,
-      budget: { limit, used: used2, remaining: Math.max(0, limit - used2) },
-      linkedBudget: 0,
-      staleKey
-    };
-  }
-  const activeText = (_c = opts.liveText) != null ? _c : await app.vault.cachedRead(activeFile);
-  throwIfAborted(opts.signal);
-  const discovery = maxDepth >= 1 ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now) : { candidates: [], excludedCount: 0, capped: false };
-  const { candidates } = discovery;
-  if (discovery.capped) {
-    new import_obsidian.Notice(`gstack: large vault \u2014 context capped at ${BFS_NODE_CAP} notes`);
-  }
-  let selection;
-  let selectionTokens = 0;
-  const rawSel = (_d = opts.selection) == null ? void 0 : _d.trim();
-  if (rawSel) {
-    const cut = truncateToTokens(rawSel, Math.max(MIN_NOTE_TOKENS, Math.floor(available * SELECTION_SHARE)));
-    selection = cut.text;
-    selectionTokens = cut.tokens + FRAME_OVERHEAD_TOKENS;
-  }
-  const omittedReserve = candidates.length > 0 ? Math.min(200, Math.floor(available * 0.05)) : 0;
-  const afterSelection = Math.max(0, available - selectionTokens - omittedReserve);
-  const activeCap = Math.max(
-    MIN_NOTE_TOKENS,
-    (candidates.length > 0 ? Math.floor(afterSelection * ACTIVE_SHARE) : afterSelection) - FRAME_OVERHEAD_TOKENS
-  );
-  const activeCut = truncateToTokens(activeText, activeCap);
-  const activeUsed = activeCut.tokens + FRAME_OVERHEAD_TOKENS;
-  const linkedBudget = Math.max(0, afterSelection - activeUsed);
-  const fill = await fillLinkedNotes(
-    app,
-    candidates.map((c) => ({
-      file: c.file,
-      score: c.score,
-      depth: c.depth,
-      backlink: c.backlink,
-      sections: c.sections
-    })),
-    linkedBudget,
-    opts.signal
-  );
-  const used = activeUsed + selectionTokens + fill.used;
-  const truncated = [...fill.truncated];
-  if (activeCut.truncated) {
-    truncated.unshift({
-      path: activeFile.path,
-      title: noteTitle(activeFile.path),
-      tokens: activeCut.tokens,
-      reason: "open note truncated to its share of the budget"
-    });
-  }
-  return {
-    activeNote: { path: activeFile.path, content: activeCut.text, truncated: activeCut.truncated || void 0 },
-    linkedNotes: fill.linked,
-    tokenCount: used,
-    candidates,
-    selection,
-    included: fill.included,
-    dropped: fill.dropped,
-    truncated,
-    omitted: fill.omitted,
-    budget: { limit, used, remaining: Math.max(0, limit - used) },
-    linkedBudget,
-    excludedCount: discovery.excludedCount,
-    capped: discovery.capped || void 0,
-    staleKey
-  };
-}
-function formatVaultContext(ctx) {
-  var _a;
-  const a = ctx.activeNote;
-  const activeAttrs = `title="${escapeAttr(noteTitle(a.path))}" path="${escapeAttr(a.path)}"` + (a.truncated ? ` truncated="true"` : "") + (a.excluded ? ` excluded="true"` : "");
-  const parts = [`<active-note ${activeAttrs}>
-${escapeForFraming(a.content)}
-</active-note>`];
-  if (ctx.selection && ctx.selection.trim()) {
-    parts.push(`<selection>
-${escapeForFraming(ctx.selection)}
-</selection>`);
-  }
-  for (const note of ctx.linkedNotes) {
-    const title = noteTitle(note.path);
-    const score = note.score.toFixed(2);
-    const annotation = (_a = note.annotation) != null ? _a : "";
-    const common = `title="${escapeAttr(title)}" path="${escapeAttr(note.path)}" score="${score}" depth="${note.depth}"` + (note.backlink ? ` backlink="true"` : "") + (note.section ? ` section="${escapeAttr(note.section)}"` : "") + (note.truncated ? ` truncated="true"` : "");
-    if (note.summaryOnly && annotation) {
-      parts.push(
-        `<context ${common} annotation="${escapeAttr(annotation)}" summary-only="true">${escapeForFraming(annotation)}</context>`
-      );
-    } else {
-      const annotationAttr = annotation ? ` annotation="${escapeAttr(annotation)}"` : "";
-      parts.push(`<context ${common}${annotationAttr}>
-${escapeForFraming(note.content)}
-</context>`);
-    }
-  }
-  const omitted = formatOmittedNotes(ctx);
-  if (omitted)
-    parts.push(omitted);
-  return parts.join("\n\n");
-}
-function oneLine(s) {
-  return s.replace(/[\r\n]+/g, " ");
-}
-function formatOmittedNotes(ctx) {
-  var _a, _b, _c;
-  const entries = [...(_a = ctx.dropped) != null ? _a : [], ...(_b = ctx.omitted) != null ? _b : []];
-  const excluded = (_c = ctx.excludedCount) != null ? _c : 0;
-  if (entries.length === 0 && excluded === 0 && !ctx.capped)
-    return "";
-  const lines = [
-    "These notes are linked to the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing."
-  ];
-  for (const e of entries.slice(0, OMITTED_LIST_MAX)) {
-    lines.push(`- ${escapeForFraming(oneLine(e.path))} \u2014 ${escapeForFraming(oneLine(e.reason))}`);
-  }
-  if (entries.length > OMITTED_LIST_MAX)
-    lines.push(`- \u2026 and ${entries.length - OMITTED_LIST_MAX} more`);
-  if (excluded > 0)
-    lines.push(`- ${excluded} linked note(s) withheld by the user's privacy settings`);
-  if (ctx.capped)
-    lines.push(`- link traversal stopped at ${BFS_NODE_CAP} notes; further linked notes were not considered`);
-  return `<omitted-notes>
-${lines.join("\n")}
-</omitted-notes>`;
-}
-function escapeAttr(s) {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\r\n]+/g, " ");
-}
-var FRAMING_TAGS = "context|active-note|mentioned-note|selection|omitted-notes|ask";
-var GAP = "[\\s\\u200b-\\u200d\\u2060\\ufeff]*";
-var FRAMING_RX = new RegExp(`<${GAP}\\/?${GAP}(?:${FRAMING_TAGS})(?![\\w])`, "gi");
-function escapeForFraming(content) {
-  return content.replace(FRAMING_RX, (m) => "&lt;" + m.slice(1));
-}
-var VAULT_CONTEXT_PLACEHOLDER = "{{VAULT_CONTEXT}}";
-function injectVaultContext(systemPrompt, vaultContext) {
-  if (systemPrompt.includes(VAULT_CONTEXT_PLACEHOLDER)) {
-    return systemPrompt.split(VAULT_CONTEXT_PLACEHOLDER).join(vaultContext);
-  }
-  if (!vaultContext.trim())
-    return systemPrompt;
-  return `${systemPrompt}
-
-${vaultContext}`;
-}
-
-// src/context-scout.ts
-var SCOUT_CANDIDATE_CAP = 50;
-var SCOUT_PREVIEW_CHARS = 200;
-var SCOUT_TIMEOUT_MS = 8e3;
-var MAX_PREVIEW_BYTES = 1e6;
-function normaliseScoutPath(p) {
-  return p.normalize("NFC").trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").toLowerCase();
-}
-function clamp01(n) {
-  return Math.min(1, Math.max(0, n));
-}
-function previewOf(content) {
-  const body = content.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
-  return escapeForFraming(body.replace(/\s+/g, " ").trim().slice(0, SCOUT_PREVIEW_CHARS));
-}
-async function previewFor(c, ctx, app) {
-  var _a, _b;
-  const included = ctx.linkedNotes.find((n) => n.path === c.file.path && !n.summaryOnly);
-  if (included)
-    return previewOf(included.content);
-  if (!isContextFile(c.file) || ((_b = (_a = c.file.stat) == null ? void 0 : _a.size) != null ? _b : 0) > MAX_PREVIEW_BYTES)
-    return "";
-  try {
-    return previewOf(await readNoteText(app, c.file));
-  } catch (e) {
-    return "";
-  }
-}
-async function scoutContext(candidates, ctx, app, settings, options) {
-  var _a, _b, _c, _d, _e, _f, _g, _h;
-  const topCandidates = candidates.slice(0, SCOUT_CANDIDATE_CAP);
-  if (topCandidates.length === 0)
-    return null;
-  if (ctx.activeNote.excluded)
-    return null;
-  if ((_a = options == null ? void 0 : options.signal) == null ? void 0 : _a.aborted)
-    return null;
-  let failed = false;
-  const fail = (reason) => {
-    var _a2;
-    if (!failed) {
-      failed = true;
-      try {
-        (_a2 = options == null ? void 0 : options.onFailure) == null ? void 0 : _a2.call(options, reason);
-      } catch (e) {
-      }
-    }
-    return null;
-  };
-  const adapter = app.vault.adapter;
-  const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-  const scoutProviderId = !settings.scoutProvider || settings.scoutProvider === "inherit" ? settings.provider : settings.scoutProvider;
-  if (isCliProvider(scoutProviderId) && !((_b = settings.scoutModel) != null ? _b : "").trim())
-    return null;
-  let provider;
-  try {
-    provider = getScoutProvider(settings, cwd);
-  } catch (err2) {
-    return fail(`scout provider unavailable: ${(_c = err2 == null ? void 0 : err2.message) != null ? _c : String(err2)}`);
-  }
-  if (!provider)
-    return null;
-  const activeTitle = noteTitle(ctx.activeNote.path);
-  const activePreview = previewOf(ctx.activeNote.content);
-  const previews = await Promise.all(topCandidates.map((c) => previewFor(c, ctx, app)));
-  if ((_d = options == null ? void 0 : options.signal) == null ? void 0 : _d.aborted)
-    return null;
-  const candidateList = topCandidates.map((c, i) => `${i + 1}. "${noteTitle(c.file.path)}" \u2014 ${previews[i] || "[no preview]"}`).join("\n");
-  const systemPrompt = `You are a relevance scorer. The user is working on a note titled "${activeTitle}".
-Active note preview: ${activePreview}
-
-Below are candidate linked notes. Score each for relevance to the active note on a scale of 0.0 to 1.0 and provide a one-line annotation.
-
-Return ONLY a JSON array with this exact structure:
-[{"path": "<exact path>", "score": <0.0-1.0>, "annotation": "<one line>"}]
-
-Candidate notes:
-${candidateList}
-
-Paths for reference:
-${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
-  const ac = new AbortController();
-  let timedOut = false;
-  const onExternalAbort = () => ac.abort();
-  (_e = options == null ? void 0 : options.signal) == null ? void 0 : _e.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => {
-    timedOut = true;
-    ac.abort();
-  }, SCOUT_TIMEOUT_MS);
-  const stop = {};
-  const collecting = collectStream(provider, systemPrompt, ac.signal, stop);
-  collecting.catch(() => void 0);
-  const aborted = new Promise((resolve) => {
-    if (ac.signal.aborted)
-      resolve("aborted");
-    else
-      ac.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
-  });
-  let output;
-  try {
-    output = await Promise.race([collecting, aborted]);
-  } catch (err2) {
-    return fail(`scout request failed: ${(_f = err2 == null ? void 0 : err2.message) != null ? _f : String(err2)}`);
-  } finally {
-    clearTimeout(timer);
-    (_g = options == null ? void 0 : options.signal) == null ? void 0 : _g.removeEventListener("abort", onExternalAbort);
-  }
-  if (output === "aborted") {
-    return timedOut ? fail(`scout timed out after ${SCOUT_TIMEOUT_MS / 1e3}s`) : null;
-  }
-  if (!output.trim()) {
-    return fail(stop.reason === "error" ? `scout request failed: ${(_h = stop.message) != null ? _h : "provider error"}` : "scout returned an empty response");
-  }
-  try {
-    const jsonMatch = output.match(/\[[\s\S]*\]/);
-    if (!jsonMatch)
-      return fail("scout response had no JSON array");
-    const parsed = JSON.parse(jsonMatch[0]);
-    if (!Array.isArray(parsed))
-      return fail("scout response was not a JSON array");
-    const results = [];
-    for (const r of parsed) {
-      if (!r || typeof r.path !== "string")
-        continue;
-      const score = typeof r.score === "string" ? Number(r.score) : r.score;
-      if (typeof score !== "number" || !Number.isFinite(score))
-        continue;
-      const annotation = typeof r.annotation === "string" ? r.annotation.replace(/\s+/g, " ").trim().slice(0, 240) : "";
-      results.push({ path: r.path, score: clamp01(score), annotation });
-    }
-    return results;
-  } catch (e) {
-    return fail("scout response was not valid JSON");
-  }
-}
-async function collectStream(provider, systemPrompt, signal, stop) {
-  let result = "";
-  for await (const chunk of provider.stream({
-    systemPrompt,
-    userMessage: "Score the candidate notes now.",
-    signal,
-    onStop: (info) => {
-      stop.reason = info.reason;
-      stop.message = info.message;
-    }
-  })) {
-    if (signal.aborted)
-      break;
-    if (typeof chunk === "string")
-      result += chunk;
-  }
-  return result;
-}
-function scoreMapOf(results) {
-  return new Map(results.map((r) => [normaliseScoutPath(r.path), { ...r, score: clamp01(r.score) }]));
-}
-function applyScoutResults(ctx, scoutResults, highScoreThreshold = 0.5) {
-  const scoreMap = scoreMapOf(scoutResults);
-  const hide = ctx.budget === void 0;
-  const updatedNotes = ctx.linkedNotes.map((note) => {
-    const scout = scoreMap.get(normaliseScoutPath(note.path));
-    if (!scout)
-      return note;
-    return {
-      ...note,
-      score: scout.score,
-      annotation: `Scout: ${scout.annotation}`,
-      summaryOnly: hide ? scout.score < highScoreThreshold : note.summaryOnly
-    };
-  });
-  updatedNotes.sort((a, b) => b.score - a.score);
-  return { ...ctx, linkedNotes: updatedNotes };
-}
+// src/chat/turn-runner.ts
+var import_obsidian9 = require("obsidian");
 
 // src/tools/vault-tools.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 
 // src/tools/tool-paths.ts
 var MAX_PATH_LENGTH = 512;
@@ -3209,7 +4782,7 @@ function normaliseAllowedFolders(folders) {
 }
 
 // src/tools/write-gate.ts
-var import_obsidian2 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var NO_WRITE_FOLDERS_MSG = 'ERROR: agent writes are enabled but no folders are allowed. Add one or more folders under Settings \u2192 ogstack \u2192 Agent safety \u2192 "Allowed write folders" (use / for the whole vault).';
 function err(msg) {
   return `ERROR: ${msg}`;
@@ -3262,7 +4835,7 @@ async function ensureFolder(app, folder) {
   if (!folder)
     return;
   const existing = app.vault.getAbstractFileByPath(folder);
-  if (existing instanceof import_obsidian2.TFolder)
+  if (existing instanceof import_obsidian6.TFolder)
     return;
   if (await app.vault.adapter.exists(folder))
     return;
@@ -3290,15 +4863,15 @@ async function gatedWrite(app, mode, rawPath, content, opts) {
   if (!snap.ok)
     return err(snap.reason);
   const existing = app.vault.getAbstractFileByPath(path);
-  if (existing && !(existing instanceof import_obsidian2.TFile))
+  if (existing && !(existing instanceof import_obsidian6.TFile))
     return err(`${path} is a folder, not a note`);
-  if (existing instanceof import_obsidian2.TFile) {
+  if (existing instanceof import_obsidian6.TFile) {
     if (existing.extension !== "md")
       return err("agent writes are limited to .md notes");
     if (isExcluded(app, existing, opts))
       return err("this note is not accessible to agent tools");
   }
-  const before = existing instanceof import_obsidian2.TFile ? await app.vault.read(existing) : null;
+  const before = existing instanceof import_obsidian6.TFile ? await app.vault.read(existing) : null;
   let after;
   if (mode === "append" && before !== null) {
     const sep = before === "" || before.endsWith("\n") ? "" : "\n";
@@ -3322,14 +4895,14 @@ async function gatedWrite(app, mode, rawPath, content, opts) {
   if (before === null && current)
     return err(`${path} was created while waiting for confirmation; nothing written`);
   if (before !== null) {
-    if (!(current instanceof import_obsidian2.TFile))
+    if (!(current instanceof import_obsidian6.TFile))
       return err(`${path} was moved or deleted while waiting for confirmation; nothing written`);
     const now = await app.vault.read(current);
     if (now !== before)
       return err(`${path} changed while waiting for confirmation; nothing written`);
   }
   let snapshotPath = null;
-  if (before !== null && current instanceof import_obsidian2.TFile) {
+  if (before !== null && current instanceof import_obsidian6.TFile) {
     try {
       snapshotPath = await takeSnapshot(app, path, before, snap.path);
     } catch (e) {
@@ -3582,7 +5155,7 @@ function resolveVisibleNote(app, raw, privacy) {
   if (!r.ok)
     return null;
   const file = app.vault.getAbstractFileByPath(r.path);
-  if (!(file instanceof import_obsidian3.TFile))
+  if (!(file instanceof import_obsidian7.TFile))
     return null;
   return isVisible(app, file, privacy) ? file : null;
 }
@@ -3694,7 +5267,7 @@ function getBacklinks(app, raw, privacy) {
     if (!count || src === target.path)
       continue;
     const f = app.vault.getAbstractFileByPath(src);
-    if (!(f instanceof import_obsidian3.TFile) || !isVisible(app, f, privacy))
+    if (!(f instanceof import_obsidian7.TFile) || !isVisible(app, f, privacy))
       continue;
     hits.push({ path: src, count });
   }
@@ -3713,7 +5286,7 @@ function getOutgoingLinks(app, raw, privacy) {
   const lines = [];
   for (const [dest, count] of Object.entries(resolved)) {
     const f = app.vault.getAbstractFileByPath(dest);
-    if (!(f instanceof import_obsidian3.TFile) || !isVisible(app, f, privacy))
+    if (!(f instanceof import_obsidian7.TFile) || !isVisible(app, f, privacy))
       continue;
     lines.push(`${dest} (${count})`);
   }
@@ -4132,134 +5705,335 @@ async function* runClaudeAgent(args) {
   };
 }
 
-// src/mention-resolver.ts
-var import_obsidian4 = require("obsidian");
-var WIKI_LINK_RX = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g;
-var DEFAULT_MENTION_BUDGET = 4e3;
-var MIN_MENTION_TOKENS = 60;
-var MAX_MENTION_BYTES = 1e6;
-function parseTarget(inner) {
-  const raw = inner.trim();
-  const hash = raw.indexOf("#");
-  return {
-    raw,
-    linkpath: (hash >= 0 ? raw.slice(0, hash) : raw).trim(),
-    subpath: hash >= 0 ? raw.slice(hash + 1).trim() : ""
-  };
+// src/chat/history.ts
+var PROVIDER_WINDOWS = {
+  claude: 2e5,
+  "claude-cli": 2e5,
+  openai: 128e3,
+  "codex-cli": 128e3,
+  gemini: 128e3,
+  "gemini-cli": 128e3,
+  grok: 131072,
+  // Matches the Ollama provider's num_ctx ceiling.
+  ollama: 32768
+};
+var FALLBACK_WINDOW_TOKENS = 32768;
+var WINDOW_SAFETY_TOKENS = 512;
+var PRIOR_TOOL_OUTPUT_CHARS = 2e3;
+function modelWindowFor(provider, _model) {
+  var _a;
+  return (_a = PROVIDER_WINDOWS[provider]) != null ? _a : FALLBACK_WINDOW_TOKENS;
 }
-function makeFallbackResolver(app) {
-  let index = null;
-  return (linkpath) => {
-    var _a;
-    if (!index) {
-      index = /* @__PURE__ */ new Map();
-      for (const f of app.vault.getFiles()) {
-        const withoutExt = f.path.replace(/\.[^.]+$/, "").toLowerCase();
-        if (!index.has(withoutExt))
-          index.set(withoutExt, f);
-        const base = f.basename.toLowerCase();
-        if (!index.has(base))
-          index.set(base, f);
-      }
-    }
-    const key = linkpath.replace(/\.md$/i, "").toLowerCase();
-    return (_a = index.get(key)) != null ? _a : null;
-  };
+function outputReserveFor(window2, maxOutputTokens) {
+  const want = typeof maxOutputTokens === "number" && maxOutputTokens > 0 ? maxOutputTokens : 8192;
+  return Math.max(256, Math.min(Math.floor(want), Math.floor(window2 / 4)));
 }
-async function resolveMentionsDetailed(text, app, opts = {}) {
-  var _a, _b, _c, _d;
-  const result = { block: "", resolved: [], unresolved: [], excluded: [], skipped: [] };
-  const targets = [...text.matchAll(WIKI_LINK_RX)].map((m) => parseTarget(m[1])).filter((t) => t.raw);
-  if (targets.length === 0)
-    return result;
-  const sourcePath = (_a = opts.sourcePath) != null ? _a : "";
-  const cache = app.metadataCache;
-  const fallback = typeof cache.getFirstLinkpathDest === "function" ? null : makeFallbackResolver(app);
-  const resolveLink = (t) => {
-    if (!t.linkpath) {
-      const self = sourcePath ? app.vault.getAbstractFileByPath(sourcePath) : null;
-      return self instanceof import_obsidian4.TFile ? self : null;
-    }
-    return fallback ? fallback(t.linkpath) : cache.getFirstLinkpathDest(t.linkpath, sourcePath);
-  };
-  let budget = Math.max(0, Math.floor((_b = opts.tokenBudget) != null ? _b : DEFAULT_MENTION_BUDGET));
-  const seen = /* @__PURE__ */ new Set();
-  const unique = [];
-  for (const t of targets) {
-    let file = null;
-    try {
-      file = resolveLink(t);
-    } catch (e) {
-      file = null;
-    }
-    if (!file || !isContextFile(file)) {
-      if (!result.unresolved.includes(t.raw))
-        result.unresolved.push(t.raw);
-      continue;
-    }
-    if (isExcluded(app, file, opts)) {
-      if (!result.excluded.includes(t.raw))
-        result.excluded.push(t.raw);
-      continue;
-    }
-    const key = `${file.path}#${t.subpath.toLowerCase()}`;
-    if (seen.has(key))
-      continue;
-    seen.add(key);
-    unique.push({ t, file });
+var EARLIER_OMITTED_MARKER = (n) => `[${n} earlier message${n === 1 ? " was" : "s were"} left out to fit the model's context window.]`;
+function messageTokens(m) {
+  var _a, _b, _c;
+  let t = estimateTokens(m.content) + 4;
+  for (const c of (_a = m.toolCalls) != null ? _a : []) {
+    t += estimateTokens(JSON.stringify((_b = c.input) != null ? _b : {}));
+    t += estimateTokens(((_c = c.output) != null ? _c : "").slice(0, PRIOR_TOOL_OUTPUT_CHARS));
   }
-  const snippets = [];
-  for (let i = 0; i < unique.length; i++) {
-    const { t, file } = unique[i];
-    if (budget < MIN_MENTION_TOKENS) {
-      result.skipped.push(t.raw);
-      continue;
-    }
-    if (((_d = (_c = file.stat) == null ? void 0 : _c.size) != null ? _d : 0) > MAX_MENTION_BYTES) {
-      result.skipped.push(t.raw);
-      continue;
-    }
-    let content;
-    try {
-      content = await readNoteText(app, file);
-    } catch (e) {
-      if (!result.unresolved.includes(t.raw))
-        result.unresolved.push(t.raw);
-      continue;
-    }
-    let section = "";
-    if (t.subpath) {
-      const part = extractSubpath(content, t.subpath);
-      if (part) {
-        content = part;
-        section = t.subpath;
-      }
-    }
-    const share = Math.max(MIN_MENTION_TOKENS, Math.floor(budget / (unique.length - i)));
-    const cut = truncateToTokens(content, Math.min(budget, share));
-    budget -= Math.min(budget, cut.tokens);
-    const attrs = `title="${escapeAttr(noteTitle(file.path))}" path="${escapeAttr(file.path)}"` + (section ? ` section="${escapeAttr(section)}"` : "") + (cut.truncated ? ` truncated="true"` : "");
-    snippets.push(`<mentioned-note ${attrs}>
-${escapeForFraming(cut.text)}
-</mentioned-note>`);
-    result.resolved.push({
-      path: file.path,
-      title: noteTitle(file.path),
-      tokens: cut.tokens || estimateTokens(cut.text),
-      truncated: cut.truncated
-    });
-  }
-  result.block = snippets.join("\n\n");
-  return result;
+  return t;
 }
-async function resolveMentions(text, app, opts) {
-  return (await resolveMentionsDetailed(text, app, opts)).block;
+function normaliseTurnOrder(messages) {
+  var _a, _b;
+  const out = [];
+  for (const m of messages) {
+    if (out.length === 0 && m.role === "assistant")
+      continue;
+    const last = out[out.length - 1];
+    if (last && last.role === m.role) {
+      const calls = [...(_a = last.toolCalls) != null ? _a : [], ...(_b = m.toolCalls) != null ? _b : []];
+      out[out.length - 1] = {
+        ...last,
+        content: [last.content, m.content].filter((s) => s.trim()).join("\n\n"),
+        ...calls.length > 0 ? { toolCalls: calls } : {}
+      };
+    } else {
+      out.push({ ...m });
+    }
+  }
+  return out;
+}
+function fitHistoryToBudget(messages, budgetTokens) {
+  if (messages.length === 0)
+    return { messages: [], dropped: 0 };
+  let used = 0;
+  let start = messages.length;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const cost = messageTokens(messages[i]);
+    const isLastTurn = i === messages.length - 1;
+    if (!isLastTurn && used + cost > budgetTokens)
+      break;
+    used += cost;
+    start = i;
+  }
+  while (start < messages.length - 1 && messages[start].role !== "user")
+    start++;
+  const dropped = start;
+  const kept = messages.slice(start).map((m) => ({ ...m }));
+  if (dropped > 0 && kept.length > 0 && kept[0].role === "user") {
+    kept[0] = { ...kept[0], content: `${EARLIER_OMITTED_MARKER(dropped)}
+
+${kept[0].content}` };
+  }
+  return { messages: kept, dropped };
+}
+function replayMessages(session) {
+  return normaliseTurnOrder(getMessagesForReplay(session));
+}
+function historyTokens(messages) {
+  return messages.reduce((n, m) => n + messageTokens(m), 0);
+}
+function toLLMMessages(messages) {
+  const out = messages.map((m) => ({ role: m.role, content: m.content }));
+  if (out.length === 0 || out[out.length - 1].role !== "user")
+    out.push({ role: "user", content: "Continue." });
+  return out;
+}
+function toAgentInput(messages) {
+  const copy = [...messages];
+  let userMessage = "Continue.";
+  if (copy.length > 0 && copy[copy.length - 1].role === "user")
+    userMessage = copy.pop().content;
+  const prior = copy.map((m) => ({
+    role: m.role,
+    content: m.content,
+    ...m.toolCalls && m.toolCalls.length > 0 ? { toolCalls: m.toolCalls } : {}
+  }));
+  return { prior, userMessage };
+}
+function sessionTokens(session) {
+  return session ? historyTokens(session.messages) : 0;
 }
 
-// src/bar-chat.ts
-var ASK_PATTERN = /<ask>([\s\S]*?)<\/ask>/gi;
-var ESTIMATED_TOKENS_PER_CHAR = 0.25;
-var SCRATCH_NOTE_PATH = "__ogstack_scratch__";
+// src/context-scout.ts
+var SCOUT_CANDIDATE_CAP = 50;
+var SCOUT_PREVIEW_CHARS = 200;
+var SCOUT_TIMEOUT_MS = 8e3;
+var MAX_PREVIEW_BYTES = 1e6;
+function normaliseScoutPath(p) {
+  return p.normalize("NFC").trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").toLowerCase();
+}
+function clamp01(n) {
+  return Math.min(1, Math.max(0, n));
+}
+function previewOf2(content) {
+  const body = content.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  return escapeForFraming(body.replace(/\s+/g, " ").trim().slice(0, SCOUT_PREVIEW_CHARS));
+}
+async function previewFor(c, ctx, app) {
+  var _a, _b;
+  const included = ctx.linkedNotes.find((n) => n.path === c.file.path && !n.summaryOnly);
+  if (included)
+    return previewOf2(included.content);
+  if (!isContextFile(c.file) || ((_b = (_a = c.file.stat) == null ? void 0 : _a.size) != null ? _b : 0) > MAX_PREVIEW_BYTES)
+    return "";
+  try {
+    return previewOf2(await readNoteText(app, c.file));
+  } catch (e) {
+    return "";
+  }
+}
+async function scoutContext(candidates, ctx, app, settings, options) {
+  var _a, _b, _c, _d, _e, _f, _g, _h;
+  const topCandidates = candidates.slice(0, SCOUT_CANDIDATE_CAP);
+  if (topCandidates.length === 0)
+    return null;
+  if (ctx.activeNote.excluded)
+    return null;
+  if ((_a = options == null ? void 0 : options.signal) == null ? void 0 : _a.aborted)
+    return null;
+  let failed = false;
+  const fail = (reason) => {
+    var _a2;
+    if (!failed) {
+      failed = true;
+      try {
+        (_a2 = options == null ? void 0 : options.onFailure) == null ? void 0 : _a2.call(options, reason);
+      } catch (e) {
+      }
+    }
+    return null;
+  };
+  const adapter = app.vault.adapter;
+  const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+  const scoutProviderId = !settings.scoutProvider || settings.scoutProvider === "inherit" ? settings.provider : settings.scoutProvider;
+  if (isCliProvider(scoutProviderId) && !((_b = settings.scoutModel) != null ? _b : "").trim())
+    return null;
+  let provider;
+  try {
+    provider = getScoutProvider(settings, cwd);
+  } catch (err2) {
+    return fail(`scout provider unavailable: ${(_c = err2 == null ? void 0 : err2.message) != null ? _c : String(err2)}`);
+  }
+  if (!provider)
+    return null;
+  const activeTitle = noteTitle(ctx.activeNote.path);
+  const activePreview = previewOf2(ctx.activeNote.content);
+  const previews = await Promise.all(topCandidates.map((c) => previewFor(c, ctx, app)));
+  if ((_d = options == null ? void 0 : options.signal) == null ? void 0 : _d.aborted)
+    return null;
+  const candidateList = topCandidates.map((c, i) => `${i + 1}. "${noteTitle(c.file.path)}" \u2014 ${previews[i] || "[no preview]"}`).join("\n");
+  const systemPrompt = `You are a relevance scorer. The user is working on a note titled "${activeTitle}".
+Active note preview: ${activePreview}
+
+Below are candidate linked notes. Score each for relevance to the active note on a scale of 0.0 to 1.0 and provide a one-line annotation.
+
+Return ONLY a JSON array with this exact structure:
+[{"path": "<exact path>", "score": <0.0-1.0>, "annotation": "<one line>"}]
+
+Candidate notes:
+${candidateList}
+
+Paths for reference:
+${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
+  const ac = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => ac.abort();
+  (_e = options == null ? void 0 : options.signal) == null ? void 0 : _e.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ac.abort();
+  }, SCOUT_TIMEOUT_MS);
+  const stop = {};
+  const collecting = collectStream(provider, systemPrompt, ac.signal, stop);
+  collecting.catch(() => void 0);
+  const aborted = new Promise((resolve) => {
+    if (ac.signal.aborted)
+      resolve("aborted");
+    else
+      ac.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+  });
+  let output;
+  try {
+    output = await Promise.race([collecting, aborted]);
+  } catch (err2) {
+    return fail(`scout request failed: ${(_f = err2 == null ? void 0 : err2.message) != null ? _f : String(err2)}`);
+  } finally {
+    clearTimeout(timer);
+    (_g = options == null ? void 0 : options.signal) == null ? void 0 : _g.removeEventListener("abort", onExternalAbort);
+  }
+  if (output === "aborted") {
+    return timedOut ? fail(`scout timed out after ${SCOUT_TIMEOUT_MS / 1e3}s`) : null;
+  }
+  if (!output.trim()) {
+    return fail(stop.reason === "error" ? `scout request failed: ${(_h = stop.message) != null ? _h : "provider error"}` : "scout returned an empty response");
+  }
+  try {
+    const jsonMatch = output.match(/\[[\s\S]*\]/);
+    if (!jsonMatch)
+      return fail("scout response had no JSON array");
+    const parsed = JSON.parse(jsonMatch[0]);
+    if (!Array.isArray(parsed))
+      return fail("scout response was not a JSON array");
+    const results = [];
+    for (const r of parsed) {
+      if (!r || typeof r.path !== "string")
+        continue;
+      const score = typeof r.score === "string" ? Number(r.score) : r.score;
+      if (typeof score !== "number" || !Number.isFinite(score))
+        continue;
+      const annotation = typeof r.annotation === "string" ? r.annotation.replace(/\s+/g, " ").trim().slice(0, 240) : "";
+      results.push({ path: r.path, score: clamp01(score), annotation });
+    }
+    return results;
+  } catch (e) {
+    return fail("scout response was not valid JSON");
+  }
+}
+async function collectStream(provider, systemPrompt, signal, stop) {
+  let result = "";
+  for await (const chunk of provider.stream({
+    systemPrompt,
+    userMessage: "Score the candidate notes now.",
+    signal,
+    onStop: (info) => {
+      stop.reason = info.reason;
+      stop.message = info.message;
+    }
+  })) {
+    if (signal.aborted)
+      break;
+    if (typeof chunk === "string")
+      result += chunk;
+  }
+  return result;
+}
+function scoreMapOf(results) {
+  return new Map(results.map((r) => [normaliseScoutPath(r.path), { ...r, score: clamp01(r.score) }]));
+}
+function applyScoutResults(ctx, scoutResults, highScoreThreshold = 0.5) {
+  const scoreMap = scoreMapOf(scoutResults);
+  const hide = ctx.budget === void 0;
+  const updatedNotes = ctx.linkedNotes.map((note) => {
+    const scout = scoreMap.get(normaliseScoutPath(note.path));
+    if (!scout)
+      return note;
+    return {
+      ...note,
+      score: scout.score,
+      annotation: `Scout: ${scout.annotation}`,
+      summaryOnly: hide ? scout.score < highScoreThreshold : note.summaryOnly
+    };
+  });
+  updatedNotes.sort((a, b) => b.score - a.score);
+  return { ...ctx, linkedNotes: updatedNotes };
+}
+async function refillWithScoutResults(ctx, scoutResults, app, highScoreThreshold = 0.5, options) {
+  var _a;
+  if (ctx.budget === void 0 || ctx.linkedBudget === void 0 || ctx.candidates.length === 0) {
+    return applyScoutResults(ctx, scoutResults, highScoreThreshold);
+  }
+  const scoreMap = scoreMapOf(scoutResults);
+  const items = ctx.candidates.map((c) => {
+    const scout = scoreMap.get(normaliseScoutPath(c.file.path));
+    return {
+      file: c.file,
+      score: scout ? scout.score : c.score,
+      depth: c.depth,
+      backlink: c.backlink,
+      sections: c.sections,
+      annotation: scout ? `Scout: ${scout.annotation}` : void 0,
+      lowPriority: scout ? scout.score < highScoreThreshold : false
+    };
+  });
+  items.sort(
+    (a, b) => Number(!!a.lowPriority) - Number(!!b.lowPriority) || b.score - a.score || (a.file.path < b.file.path ? -1 : 1)
+  );
+  const fill = await fillLinkedNotes(app, items, ctx.linkedBudget, options == null ? void 0 : options.signal);
+  const oldLinkedUsed = ctx.linkedNotes.reduce(
+    (sum, n) => {
+      var _a2;
+      return sum + ((_a2 = n.tokens) != null ? _a2 : estimateTokens(n.content)) + FRAME_OVERHEAD_TOKENS;
+    },
+    0
+  );
+  const used = Math.max(0, ctx.budget.used - oldLinkedUsed + fill.used);
+  const activeTruncated = ((_a = ctx.truncated) != null ? _a : []).filter((t) => t.path === ctx.activeNote.path);
+  const candidates = items.map((i) => {
+    const orig = ctx.candidates.find((c) => c.file.path === i.file.path);
+    return { ...orig, score: i.score };
+  });
+  sortCandidates(candidates);
+  return {
+    ...ctx,
+    linkedNotes: fill.linked,
+    candidates,
+    included: fill.included,
+    dropped: fill.dropped,
+    truncated: [...activeTruncated, ...fill.truncated],
+    omitted: fill.omitted,
+    tokenCount: used,
+    budget: { limit: ctx.budget.limit, used, remaining: Math.max(0, ctx.budget.limit - used) }
+  };
+}
+
+// src/chat/prompt-builder.ts
+var FREE_CHAT_BASE = "You are a concise AI assistant embedded in Obsidian. Help the user think through their notes. When listing or formatting, use markdown.";
 var ASK_PROTOCOL_PROMPT = `
 
 <!-- OGSTACK ASK PROTOCOL \u2014 MANDATORY -->
@@ -4297,46 +6071,732 @@ RIGHT (renders as buttons):
 - Set "allowOther": false only when "Other" makes no sense (e.g. yes/no). "Other" is on by default.
 - If you have enough context to proceed, don't ask anything \u2014 just answer.
 `;
-var BarChat = class extends import_obsidian5.Component {
+var NO_NOTE_LINE = "(No active note open.)";
+var FREE_CHAT_DEPTH = 2;
+var MENTION_SHARE = 0.5;
+var scoutCache = /* @__PURE__ */ new Map();
+function mentionText(paths) {
+  return paths.filter((p) => p && !/[\][|#]/.test(p)).map((p) => `[[${p}]]`).join(" ");
+}
+function basePromptFor(skill) {
+  var _a;
+  const own = ((_a = skill == null ? void 0 : skill.systemPrompt) == null ? void 0 : _a.trim()) ? skill.systemPrompt : "";
+  return own || FREE_CHAT_BASE;
+}
+function noteBudgetFor(skill, settings, windowRoom) {
+  var _a;
+  const wanted = (_a = skill == null ? void 0 : skill.maxTokens) != null ? _a : settings.maxTokens;
+  return Math.max(0, Math.floor(Math.min(wanted, windowRoom)));
+}
+async function buildTurnPrompt(input) {
+  var _a, _b, _c;
+  const { app, settings, skill, contextFile, signal } = input;
+  const warnings = [];
+  const base = basePromptFor(skill);
+  const noteBudget = noteBudgetFor(skill, settings, input.windowRoom);
+  let mentions = null;
+  const mText = mentionText(input.mentionedPaths);
+  if (mText) {
+    const share = contextFile ? Math.floor(noteBudget * MENTION_SHARE) : noteBudget;
+    mentions = await resolveMentionsDetailed(mText, app, {
+      excludeFolders: settings.excludeFolders,
+      excludeFrontmatterKey: settings.excludeFrontmatterKey,
+      sourcePath: (_a = contextFile == null ? void 0 : contextFile.path) != null ? _a : "",
+      tokenBudget: share
+    });
+    throwIfAborted2(signal);
+  }
+  const mentionTokens = (mentions == null ? void 0 : mentions.block) ? estimateTokens(mentions.block) : 0;
+  let context = null;
+  let vaultStr = "";
+  if (contextFile) {
+    try {
+      context = await buildVaultContext(
+        app,
+        contextFile,
+        settings,
+        skill ? skill.maxDepth : FREE_CHAT_DEPTH,
+        noteBudget,
+        { reservedTokens: mentionTokens, liveText: input.liveText, signal }
+      );
+      if (context && skill && ((_b = input.useScout) != null ? _b : settings.scoutEnabled) && context.candidates.length > 0) {
+        context = await applyScout(input, context, warnings);
+      }
+      if (context)
+        vaultStr = formatVaultContext(context);
+    } catch (err2) {
+      if (isAbortError(err2) || (signal == null ? void 0 : signal.aborted))
+        throw err2;
+      warnings.push(`Couldn't read the note context: ${(_c = err2 == null ? void 0 : err2.message) != null ? _c : "unknown error"}. Answering without it.`);
+    }
+  }
+  let systemPrompt;
+  if (skill) {
+    systemPrompt = injectVaultContext(base, vaultStr) + ASK_PROTOCOL_PROMPT;
+  } else {
+    systemPrompt = base + ASK_PROTOCOL_PROMPT + "\n\n" + (vaultStr || (contextFile ? "" : NO_NOTE_LINE));
+  }
+  if (mentions == null ? void 0 : mentions.block)
+    systemPrompt += `
+
+${mentions.block}`;
+  systemPrompt = systemPrompt.trimEnd();
+  if (!systemPrompt.trim())
+    systemPrompt = FREE_CHAT_BASE;
+  return { systemPrompt, context, mentions, warnings };
+}
+async function applyScout(input, ctx, warnings) {
+  var _a, _b, _c;
+  const { app, settings, signal } = input;
+  const cacheKey = `${(_b = (_a = input.skill) == null ? void 0 : _a.name) != null ? _b : ""}|${(_c = ctx.staleKey) != null ? _c : ""}`;
+  const cached = scoutCache.get(input.sessionId);
+  let results = cached && cached.key === cacheKey ? cached.results : null;
+  if (!results) {
+    results = await scoutContext(ctx.candidates, ctx, app, settings, {
+      signal,
+      onFailure: (reason) => warnings.push(`Context ranking (Scout) failed: ${reason}`)
+    });
+    throwIfAborted2(signal);
+    if (results && results.length > 0)
+      scoutCache.set(input.sessionId, { key: cacheKey, results });
+  }
+  if (!results || results.length === 0)
+    return ctx;
+  return refillWithScoutResults(ctx, results, app, 0.5, { signal });
+}
+function throwIfAborted2(signal) {
+  if (signal == null ? void 0 : signal.aborted) {
+    const e = new Error("aborted");
+    e.name = "AbortError";
+    throw e;
+  }
+}
+
+// src/chat/session-ops.ts
+var import_obsidian8 = require("obsidian");
+var MAX_MENTIONED_PATHS = 20;
+function isScratchPath(path) {
+  return !path || path === SCRATCH_NOTE_PATH;
+}
+async function updateSessionMeta(store, sessionId, patch) {
+  const session = store.getSession(sessionId);
+  if (!session)
+    throw new Error(`Chat ${sessionId} not found`);
+  let changed = false;
+  for (const [k, v] of Object.entries(patch)) {
+    const current = session[k];
+    if (v === void 0) {
+      if (current !== void 0) {
+        delete session[k];
+        changed = true;
+      }
+    } else if (JSON.stringify(current) !== JSON.stringify(v)) {
+      session[k] = v;
+      changed = true;
+    }
+  }
+  if (changed)
+    await store.replaceSessionMessages(sessionId, session.messages);
+}
+async function setSessionSkill(store, sessionId, skill, boundNotePath) {
+  await store.setAgentSkill(sessionId, (skill == null ? void 0 : skill.agent) ? skill.name : void 0);
+  const patch = { skillName: skill ? skill.name : void 0 };
+  if (boundNotePath !== void 0)
+    patch.boundNotePath = boundNotePath;
+  await updateSessionMeta(store, sessionId, patch);
+}
+function mergeMentionedPaths(existing, added) {
+  const out = [];
+  for (const p of [...added].reverse().concat(existing != null ? existing : [])) {
+    if (p && !out.includes(p))
+      out.push(p);
+  }
+  return out.slice(0, MAX_MENTIONED_PATHS);
+}
+async function rememberMentions(store, sessionId, paths) {
+  if (paths.length === 0)
+    return;
+  const session = store.getSession(sessionId);
+  if (!session)
+    return;
+  const merged = mergeMentionedPaths(session.mentionedPaths, paths);
+  await updateSessionMeta(store, sessionId, { mentionedPaths: merged });
+}
+async function appendAssistantMessage(store, sessionId, rec) {
+  if (!store.getSession(sessionId))
+    throw new Error(`Chat ${sessionId} not found`);
+  return store.addMessage(sessionId, "assistant", rec.content, rec.toolCalls, {
+    status: rec.status,
+    errorText: rec.errorText
+  });
+}
+async function dropTrailingAssistant(store, sessionId) {
+  const session = store.getSession(sessionId);
+  if (!session)
+    return 0;
+  let end = session.messages.length;
+  while (end > 0 && session.messages[end - 1].role === "assistant")
+    end--;
+  const removed = session.messages.length - end;
+  if (removed > 0)
+    await store.replaceSessionMessages(sessionId, session.messages.slice(0, end));
+  return removed;
+}
+function contextPathFor(session, activePath) {
+  var _a;
+  if (session.followNote)
+    return activePath;
+  const p = (_a = session.boundNotePath) != null ? _a : session.notePath;
+  return isScratchPath(p) ? null : p;
+}
+function contextFileFor(app, session, activePath) {
+  const p = contextPathFor(session, activePath);
+  if (!p)
+    return null;
+  const f = app.vault.getAbstractFileByPath(p);
+  return f instanceof import_obsidian8.TFile ? f : null;
+}
+
+// src/chat/turn-runner.ts
+var AGENT_NO_TEXT = "_(The agent used tools but wrote no reply.)_";
+var UNLOAD_NOTE = "Interrupted: Obsidian closed or the plugin was reloaded before the reply finished.";
+var MAX_TOKENS_NOTE = "The reply hit the output-token limit and was cut off. Raise \u201CMax output tokens\u201D in Settings \u2192 ogstack or ask for a shorter answer.";
+function resolveTurnMode(session, skills, provider) {
+  var _a;
+  const warnings = [];
+  const agentName = session.agentSkillName;
+  const name = agentName != null ? agentName : session.skillName;
+  const skill = name ? (_a = skills.get(name)) != null ? _a : null : null;
+  if (name && !skill) {
+    warnings.push(`The skill /${name} is no longer installed, so this turn is answered as plain chat.`);
+  }
+  if (agentName && skill && skill.agent) {
+    if (provider === "claude")
+      return { skill, mode: "agent-loop", warnings };
+    if (isAgentCapableProvider(provider))
+      return { skill, mode: "cli-agent", warnings };
+    warnings.push(
+      `/${skill.name} is an agent skill, but the ${provider} provider can't run its tools. This turn is answered as plain chat; switch to the Claude API, Claude CLI or Gemini CLI provider for tool use.`
+    );
+    return { skill, mode: "agent-fallback", warnings };
+  }
+  return { skill, mode: "chat", warnings };
+}
+function kickoffFor(skill, userMessage) {
+  if (!skill)
+    return userMessage;
+  const t = userMessage.trim();
+  const cmd = `/${skill.name}`;
+  if (t === cmd || t.startsWith(cmd + " ") || t.startsWith(cmd + "\n")) {
+    const rest = t.slice(cmd.length).trim();
+    return `Run skill: ${cmd}` + (rest ? `
+
+${rest}` : "");
+  }
+  return userMessage;
+}
+function vaultBasePath(app) {
+  const adapter = app.vault.adapter;
+  if (typeof adapter.getBasePath === "function")
+    return adapter.getBasePath();
+  if (typeof adapter.basePath === "string")
+    return adapter.basePath;
+  return void 0;
+}
+function liveEditorText(app, file) {
+  var _a, _b;
+  if (!file)
+    return void 0;
+  try {
+    const view = app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView);
+    if (view && ((_a = view.file) == null ? void 0 : _a.path) === file.path && typeof ((_b = view.editor) == null ? void 0 : _b.getValue) === "function") {
+      return view.editor.getValue();
+    }
+  } catch (e) {
+  }
+  return void 0;
+}
+function classifyStream(text, stop) {
+  const has = text.trim().length > 0;
+  switch (stop == null ? void 0 : stop.reason) {
+    case "max_tokens":
+      return { kind: has ? "partial" : "failed", text, errorText: MAX_TOKENS_NOTE };
+    case "error": {
+      const detail = stop.message ? `: ${stop.message}` : ".";
+      return { kind: has ? "partial" : "failed", text, errorText: `The provider stopped with an error${detail}` };
+    }
+    case "unknown":
+      return has ? { kind: "partial", text, errorText: "The connection ended before the reply finished; it may be incomplete." } : { kind: "failed", text, errorText: "The provider ended the reply without sending anything." };
+    case "aborted":
+      return { kind: "stopped", text };
+    default:
+      return has ? { kind: "ok", text } : { kind: "failed", text, errorText: "The model returned an empty reply." };
+  }
+}
+async function executeTurn(deps, job, req) {
+  var _a, _b;
+  const label = job.snapshot.label;
+  (_a = deps.setActivity) == null ? void 0 : _a.call(deps, "streaming", label);
+  let outcome;
+  try {
+    outcome = await runTurn(deps, job, req);
+  } catch (err2) {
+    const stopped = job.signal.aborted || isAbortError(err2);
+    outcome = {
+      status: stopped ? "stopped" : "error",
+      text: "",
+      errorText: stopped ? void 0 : describeProviderError(err2),
+      warnings: [...job.snapshot.warnings],
+      persisted: false
+    };
+  }
+  (_b = deps.setActivity) == null ? void 0 : _b.call(
+    deps,
+    outcome.status === "error" ? "error" : outcome.status === "stopped" ? "idle" : "done",
+    label
+  );
+  return outcome;
+}
+async function runTurn(deps, job, req) {
+  var _a, _b, _c;
+  const { app, settings, store } = deps;
+  const signal = job.signal;
+  const session = store.getSession(req.sessionId);
+  if (!session)
+    throw new Error("This chat no longer exists.");
+  const { skill, mode, warnings } = resolveTurnMode(session, deps.getSkills(), settings.provider);
+  warnings.forEach((w) => job.warn(w));
+  const activePath = (_b = (_a = app.workspace.getActiveFile()) == null ? void 0 : _a.path) != null ? _b : null;
+  const contextFile = contextFileFor(app, session, activePath);
+  const wantedPath = contextPathFor(session, activePath);
+  if (wantedPath && !contextFile) {
+    job.warn(`The note this chat is about (${wantedPath}) was not found, so it is answered without that note.`);
+  }
+  const history = replayMessages(session);
+  const window2 = modelWindowFor(settings.provider, getModel(settings));
+  const outReserve = outputReserveFor(window2, settings.maxOutputTokens);
+  const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
+  const windowRoom = window2 - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
+  const prompt = await buildTurnPrompt({
+    app,
+    settings,
+    sessionId: session.id,
+    skill,
+    contextFile,
+    liveText: liveEditorText(app, contextFile),
+    mentionedPaths: (_c = session.mentionedPaths) != null ? _c : [],
+    windowRoom,
+    signal
+  });
+  prompt.warnings.forEach((w) => job.warn(w));
+  if (prompt.mentions && prompt.mentions.skipped.length > 0) {
+    job.warn(`Some mentioned notes didn't fit the token budget: ${prompt.mentions.skipped.join(", ")}`);
+  }
+  const historyBudget = window2 - outReserve - estimateTokens(prompt.systemPrompt) - WINDOW_SAFETY_TOKENS;
+  const fit = fitHistoryToBudget(history, historyBudget);
+  if (fit.dropped > 0) {
+    job.warn(`${EARLIER_OMITTED_MARKER(fit.dropped)} Use Compact to summarize them.`);
+  }
+  if (signal.aborted)
+    return finish(deps, job, req.sessionId, { kind: "stopped", text: "" });
+  job.update({ phase: "streaming", agent: mode === "agent-loop" });
+  const result = mode === "agent-loop" ? await streamAgent(deps, job, skill, prompt.systemPrompt, fit.messages, req.kickoff) : await streamChat(deps, job, prompt.systemPrompt, fit.messages);
+  return finish(deps, job, req.sessionId, result);
+}
+async function streamChat(deps, job, systemPrompt, messages) {
+  const { app, settings } = deps;
+  const signal = job.signal;
+  let text = "";
+  let stop = null;
+  try {
+    const provider = getProvider(settings, vaultBasePath(app));
+    const stream = provider.stream({
+      systemPrompt,
+      messages: toLLMMessages(messages),
+      signal,
+      maxOutputTokens: settings.maxOutputTokens,
+      onStop: (info) => {
+        stop = info;
+      }
+    });
+    for await (const token of stream) {
+      if (signal.aborted)
+        break;
+      text += token;
+      job.update({ text });
+    }
+  } catch (err2) {
+    if (signal.aborted)
+      return { kind: "stopped", text };
+    if (isAbortError(err2))
+      return { kind: text.trim() ? "partial" : "failed", text, errorText: "The request was cancelled before it finished." };
+    return { kind: text.trim() ? "partial" : "failed", text, errorText: describeProviderError(err2) };
+  }
+  if (signal.aborted)
+    return { kind: "stopped", text };
+  return classifyStream(text, stop);
+}
+async function streamAgent(deps, job, skill, systemPrompt, messages, kickoff) {
+  const { app, settings } = deps;
+  const signal = job.signal;
+  const { prior, userMessage } = toAgentInput(messages);
+  const calls = [];
+  let text = "";
+  let done = false;
+  let maxTokens = false;
+  let errorText;
+  try {
+    const events = runClaudeAgent({
+      app,
+      apiKey: getApiKey(settings, "claude"),
+      model: getModel(settings, "claude") || DEFAULT_MODELS.claude,
+      systemPrompt,
+      userMessage: kickoff != null ? kickoff : kickoffFor(skill, userMessage),
+      priorMessages: prior,
+      allowedTools: skill.allowedTools,
+      signal,
+      allowWrites: settings.allowAgentWrites,
+      maxRounds: skill.maxRounds,
+      excludeFolders: settings.excludeFolders,
+      excludeFrontmatterKey: settings.excludeFrontmatterKey,
+      allowedWriteFolders: settings.allowedWriteFolders,
+      maxOutputTokens: settings.maxOutputTokens
+    });
+    for await (const evt of events) {
+      if (signal.aborted)
+        break;
+      if (evt.type === "text_delta") {
+        text += evt.text;
+        job.update({ text });
+      } else if (evt.type === "tool_call") {
+        calls.push({ id: evt.id, name: evt.name, input: evt.input, output: "", isError: false, done: false });
+        job.update({ toolCalls: [...calls] });
+      } else if (evt.type === "tool_result") {
+        const c = calls.find((x) => x.id === evt.id && !x.done);
+        if (c) {
+          c.output = evt.output;
+          c.isError = evt.isError;
+          c.done = true;
+          job.update({ toolCalls: [...calls] });
+        }
+      } else if (evt.type === "warning") {
+        if (evt.code === "max_tokens")
+          maxTokens = true;
+        job.warn(evt.message);
+      } else if (evt.type === "error") {
+        errorText = evt.message;
+      } else if (evt.type === "done") {
+        done = true;
+      }
+    }
+  } catch (err2) {
+    if (!signal.aborted)
+      errorText = describeProviderError(err2);
+  }
+  const toolCalls = calls.map(({ done: _d, ...c }) => c);
+  const content = text.trim() ? text : toolCalls.length > 0 ? AGENT_NO_TEXT : "";
+  const has = !!content;
+  if (signal.aborted)
+    return { kind: "stopped", text: content, toolCalls };
+  if (errorText)
+    return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls };
+  if (!done) {
+    return {
+      kind: has ? "partial" : "failed",
+      text: content,
+      errorText: "The agent stopped before finishing; the reply may be incomplete.",
+      toolCalls
+    };
+  }
+  if (maxTokens)
+    return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls };
+  if (!has)
+    return { kind: "failed", text: "", errorText: "The model returned an empty reply." };
+  return { kind: "ok", text: content, toolCalls };
+}
+async function finish(deps, job, sessionId, r) {
+  var _a;
+  const warnings = [...job.snapshot.warnings];
+  let status;
+  let stored;
+  if (r.kind === "stopped") {
+    status = "stopped";
+    const errorText2 = job.stopReason === "unload" ? UNLOAD_NOTE : void 0;
+    stored = r.text.trim() ? { content: r.text, status: "stopped", errorText: errorText2 } : null;
+  } else if (r.kind === "failed") {
+    status = "error";
+    stored = { content: "", status: "error", errorText: r.errorText };
+  } else if (r.kind === "partial") {
+    status = "partial";
+    stored = { content: r.text, status: "partial", errorText: r.errorText };
+  } else {
+    status = "ok";
+    stored = { content: r.text, status: "ok" };
+  }
+  let persisted = false;
+  let errorText = r.errorText;
+  if (stored) {
+    try {
+      await appendAssistantMessage(deps.store, sessionId, { ...stored, toolCalls: r.toolCalls });
+      persisted = true;
+    } catch (err2) {
+      errorText = `Couldn't save the reply: ${(_a = err2 == null ? void 0 : err2.message) != null ? _a : "unknown error"}`;
+      status = "error";
+    }
+  }
+  return { status, text: r.text, errorText, warnings, persisted };
+}
+
+// src/chat/compaction.ts
+var COMPACT_HEADER = "**[Earlier conversation, compacted]**";
+var MIN_SUMMARY_CHARS = 40;
+var PER_MESSAGE_CHARS = 4e3;
+var TOTAL_INPUT_CHARS = 48e3;
+var SUMMARY_OUTPUT_TOKENS = 2048;
+function splitForCompaction(messages) {
+  if (messages.length < 4)
+    return null;
+  let start = messages.length - 2;
+  if (messages[start].role !== "assistant" && start - 1 >= 2 && messages[start - 1].role === "assistant")
+    start -= 1;
+  return { older: messages.slice(0, start), recent: messages.slice(start) };
+}
+function clip2(s, n) {
+  return s.length <= n ? s : `${s.slice(0, n)} [\u2026${s.length - n} more chars]`;
+}
+function buildCompactionInput(messages) {
+  const blocks = messages.map((m, i) => {
+    var _a;
+    const tag = `turn-${i + 1} ${m.role}`;
+    const toolLines = ((_a = m.toolCalls) != null ? _a : []).map((t) => {
+      var _a2, _b;
+      return `  [tool: ${t.name}(${clip2(JSON.stringify((_a2 = t.input) != null ? _a2 : {}), 120)}) \u2192 ${t.isError ? "ERROR" : clip2((_b = t.output) != null ? _b : "", 200)}]`;
+    }).join("\n");
+    const body = clip2(m.content, PER_MESSAGE_CHARS);
+    return `[${tag}]
+${toolLines ? `${toolLines}
+` : ""}${body}
+[/${tag}]`;
+  });
+  const kept = [];
+  let total = 0;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    if (total + blocks[i].length > TOTAL_INPUT_CHARS && kept.length > 0) {
+      kept.unshift(`[${i + 1} earliest turn(s) left out for length]`);
+      break;
+    }
+    kept.unshift(blocks[i]);
+    total += blocks[i].length;
+  }
+  return kept.join("\n\n");
+}
+function validateSummary(summary) {
+  const t = summary.trim();
+  if (!t)
+    return "the summary came back empty";
+  if (t.length < MIN_SUMMARY_CHARS)
+    return "the summary was too short to trust";
+  return null;
+}
+function compactedMessages(summary, recent) {
+  return [{ role: "user", content: `${COMPACT_HEADER}
+
+${summary.trim()}`, timestamp: Date.now() }, ...recent];
+}
+async function compactSession(deps, job, sessionId) {
+  var _a, _b;
+  const { store, settings, app } = deps;
+  const session = store.getSession(sessionId);
+  if (!session)
+    return { ok: false, reason: "this chat no longer exists" };
+  const split = splitForCompaction(session.messages);
+  if (!split || split.older.length < 2)
+    return { ok: false, reason: "there isn't enough earlier conversation to compact yet" };
+  const before = { length: session.messages.length, last: (_a = session.messages[session.messages.length - 1]) == null ? void 0 : _a.timestamp };
+  let backupPath = null;
+  try {
+    backupPath = await store.backupSession(sessionId);
+  } catch (e) {
+    backupPath = null;
+  }
+  if (!backupPath)
+    return { ok: false, reason: "a backup of the chat couldn't be made, so nothing was changed" };
+  const prompt = "Summarize the following conversation into a compact set of key points. Preserve all decisions, facts the user shared, conclusions reached, AND every distinct vault note already explored or modified by agent tools (so the agent doesn't re-read them later). Be brief.\n\n" + buildCompactionInput(split.older);
+  let summary = "";
+  try {
+    const provider = getProvider(settings, vaultBasePath(app));
+    const stream = provider.stream({
+      systemPrompt: "You compress conversations losslessly into concise bullet points.",
+      userMessage: prompt,
+      signal: job.signal,
+      maxOutputTokens: SUMMARY_OUTPUT_TOKENS
+    });
+    for await (const token of stream) {
+      if (job.signal.aborted)
+        break;
+      summary += token;
+    }
+  } catch (err2) {
+    if (job.signal.aborted)
+      return { ok: false, reason: "compaction was stopped" };
+    return { ok: false, reason: describeProviderError(err2) };
+  }
+  if (job.signal.aborted)
+    return { ok: false, reason: "compaction was stopped" };
+  const bad = validateSummary(summary);
+  if (bad)
+    return { ok: false, reason: `${bad}; the chat was left unchanged` };
+  const now = store.getSession(sessionId);
+  if (!now)
+    return { ok: false, reason: "this chat no longer exists" };
+  if (now.messages.length !== before.length || ((_b = now.messages[now.messages.length - 1]) == null ? void 0 : _b.timestamp) !== before.last) {
+    return { ok: false, reason: "the chat changed while it was being summarized; try again" };
+  }
+  await store.replaceSessionMessages(sessionId, compactedMessages(summary, split.recent));
+  return { ok: true, backupPath, removed: split.older.length };
+}
+
+// src/chat/turn-registry.ts
+var TurnJob = class {
+  constructor(sessionId, label) {
+    this.controller = new AbortController();
+    this.stopReason = null;
+    this.ended = false;
+    this.listeners = /* @__PURE__ */ new Set();
+    this.snapshot = { sessionId, label, phase: "preparing", text: "", toolCalls: [], warnings: [], agent: false };
+  }
+  get signal() {
+    return this.controller.signal;
+  }
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+  update(patch) {
+    Object.assign(this.snapshot, patch);
+    for (const l of this.listeners) {
+      try {
+        l(this.snapshot);
+      } catch (e) {
+      }
+    }
+  }
+  warn(message) {
+    if (!this.snapshot.warnings.includes(message))
+      this.update({ warnings: [...this.snapshot.warnings, message] });
+  }
+  stop(reason = "user") {
+    if (this.ended)
+      return;
+    if (!this.stopReason)
+      this.stopReason = reason;
+    this.controller.abort();
+  }
+};
+var TurnRegistry = class {
+  constructor() {
+    this.jobs = /* @__PURE__ */ new Map();
+    this.listeners = /* @__PURE__ */ new Set();
+  }
+  /** Take the session's lock. Returns null when a turn is already running for it. */
+  begin(sessionId, label) {
+    if (this.jobs.has(sessionId))
+      return null;
+    const job = new TurnJob(sessionId, label);
+    this.jobs.set(sessionId, job);
+    this.emit(sessionId);
+    return job;
+  }
+  /** Release the lock. Idempotent. */
+  end(job) {
+    if (job.ended)
+      return;
+    job.ended = true;
+    if (this.jobs.get(job.snapshot.sessionId) === job)
+      this.jobs.delete(job.snapshot.sessionId);
+    this.emit(job.snapshot.sessionId);
+  }
+  get(sessionId) {
+    return sessionId ? this.jobs.get(sessionId) : void 0;
+  }
+  isBusy(sessionId) {
+    return !!sessionId && this.jobs.has(sessionId);
+  }
+  activeCount() {
+    return this.jobs.size;
+  }
+  onChange(fn) {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+  /** Plugin unload: stop every running turn (each persists what it has as "stopped"). */
+  stopAll(reason = "unload") {
+    for (const job of [...this.jobs.values()])
+      job.stop(reason);
+  }
+  emit(sessionId) {
+    for (const l of this.listeners) {
+      try {
+        l(sessionId);
+      } catch (e) {
+      }
+    }
+  }
+};
+var registries = /* @__PURE__ */ new WeakMap();
+function turnRegistryFor(store) {
+  let r = registries.get(store);
+  if (!r) {
+    r = new TurnRegistry();
+    registries.set(store, r);
+  }
+  return r;
+}
+
+// src/bar-chat.ts
+var COMPACT_LABEL = "compacting";
+var BarChat = class extends import_obsidian10.Component {
   constructor(config) {
     var _a;
     super();
-    // Session-driven state
+    this.streamingEl = null;
+    // Binding (A1/A57): an explicit session id, or a draft that becomes a session
+    // on its first message.
     this.currentSessionId = null;
-    // Streaming state (transient, not persisted yet)
-    this.state = "idle";
-    this.streamingAssistantEl = null;
-    this.streamingContent = "";
-    this.currentSkill = null;
-    this.currentSystemPrompt = "";
-    // The active-note path at the time currentSystemPrompt was built. We compare
-    // this against the current active file before each free-chat turn — if the
-    // user switched notes, the system prompt is stale and needs rebuilding so
-    // the model sees the right vault context.
-    this.currentSystemPromptForNote = null;
-    this.abortController = null;
+    this.draft = null;
+    // Window-local busy flag for the awaits before a turn holds the session lock.
+    this.sending = false;
+    this.destroyed = false;
+    this.lastBusy = false;
+    this.reporterState = null;
+    this.turnNotes = null;
+    this.lastOutcome = null;
     // Suggestions
     this.filteredEntries = [];
     this.selectedSuggestIdx = -1;
     this.triggerPos = -1;
     this.suggestDebounceTimer = null;
     this.storeUnsubscribe = null;
+    this.registryUnsubscribe = null;
+    this.jobUnsubscribe = null;
     this.activeLeafUnregister = null;
+    this.renderSig = "";
     // ── Drag-to-reposition + resize persistence (floating mode only) ────
     this.resizeObserver = null;
     this.dragCleanup = null;
     // ── Render ───────────────────────────────────────────────────────
-    // Render coalescing: chatStore.addMessage fires onChange synchronously, and
-    // the listener calls renderConversation() un-awaited. Meanwhile handleSend
-    // awaits its own renderConversation(). Without serialization, those two
-    // async renders interleave: each empty()s the container mid-flight, and
-    // MarkdownRenderer.render's await points let messages get appended twice.
-    // We allow at most one render in flight, mark subsequent requests dirty,
-    // and re-render once when the in-flight one finishes.
+    // Render coalescing: at most one render in flight; later requests mark the
+    // render dirty and it runs once more when the in-flight one finishes.
     this.renderInFlight = false;
     this.renderDirty = false;
     this.config = config;
     this.embedded = !!config.host;
+    this.followLeaf = config.followActiveLeaf !== false;
+    this.registry = turnRegistryFor(config.chatStore);
     this.container = document.createElement("div");
     this.container.className = "gstack-bar2-container" + (this.embedded ? " embedded" : "");
     this.suggestPopup = document.createElement("div");
@@ -4368,11 +6828,12 @@ var BarChat = class extends import_obsidian5.Component {
       this.restoreGeometry();
     }
     this.storeUnsubscribe = this.config.chatStore.onChange(() => this.onStoreChange());
-    const followLeaf = config.followActiveLeaf !== false;
-    if (followLeaf) {
+    this.registryUnsubscribe = this.registry.onChange((sessionId) => this.onRegistryChange(sessionId));
+    if (this.followLeaf) {
       const ref = this.config.app.workspace.on("active-leaf-change", () => this.onActiveLeafChange());
       this.activeLeafUnregister = () => {
-        this.config.app.workspace.offref(ref);
+        var _a2, _b;
+        (_b = (_a2 = this.config.app.workspace).offref) == null ? void 0 : _b.call(_a2, ref);
       };
     }
     this.applyState();
@@ -4380,10 +6841,10 @@ var BarChat = class extends import_obsidian5.Component {
   // ── Public API ───────────────────────────────────────────────────
   show() {
     this.container.classList.add("visible");
-    if (!this.currentSessionId)
-      this.attachToActiveNote();
+    if (this.followLeaf)
+      void this.syncToActiveNote();
     else
-      this.renderConversation();
+      void this.renderConversation();
   }
   hide() {
     if (this.embedded)
@@ -4398,18 +6859,19 @@ var BarChat = class extends import_obsidian5.Component {
   isVisible() {
     return this.container.classList.contains("visible");
   }
-  // Embedded host calls this to switch sessions from its sessions list.
+  /** Bind this window to a stored session (sidebar list, reload). */
   async setSession(sessionId) {
-    const session = this.config.chatStore.getSession(sessionId);
-    if (!session)
+    if (!this.config.chatStore.getSession(sessionId))
       return;
-    this.currentSessionId = sessionId;
-    this.currentSkill = null;
-    this.currentSystemPrompt = "";
-    this.currentSystemPromptForNote = null;
-    this.setState("idle");
+    this.bindTo(sessionId, null);
     await this.renderConversation();
-    this.updateTitle();
+  }
+  /** Bind this window to an unsaved chat; the session is created on the first message (A57). */
+  async startDraft(notePath, noteTitle2) {
+    var _a;
+    const draft = notePath !== void 0 && !isScratchPath(notePath) ? { notePath, noteTitle: noteTitle2 || ((_a = notePath.split("/").pop()) == null ? void 0 : _a.replace(/\.md$/, "")) || "Chat" } : notePath !== void 0 ? { notePath: SCRATCH_NOTE_PATH, noteTitle: "Scratch" } : this.draftForActiveNote();
+    this.bindTo(null, draft);
+    await this.renderConversation();
   }
   getCurrentSessionId() {
     return this.currentSessionId;
@@ -4417,16 +6879,26 @@ var BarChat = class extends import_obsidian5.Component {
   updateSettings(settings) {
     this.config.settings = settings;
   }
+  /** True while a reply (or compaction) runs for the bound session, or a send is being prepared. */
+  isBusy() {
+    return this.sending || this.registry.isBusy(this.currentSessionId);
+  }
   destroy() {
-    var _a, _b, _c, _d, _e;
-    (_a = this.abortController) == null ? void 0 : _a.abort();
+    var _a, _b, _c, _d, _e, _f;
+    if (this.destroyed)
+      return;
+    this.destroyed = true;
+    (_a = this.jobUnsubscribe) == null ? void 0 : _a.call(this);
     (_b = this.storeUnsubscribe) == null ? void 0 : _b.call(this);
-    (_c = this.activeLeafUnregister) == null ? void 0 : _c.call(this);
+    (_c = this.registryUnsubscribe) == null ? void 0 : _c.call(this);
+    (_d = this.activeLeafUnregister) == null ? void 0 : _d.call(this);
     if (this.suggestDebounceTimer)
       clearTimeout(this.suggestDebounceTimer);
-    (_d = this.resizeObserver) == null ? void 0 : _d.disconnect();
-    (_e = this.dragCleanup) == null ? void 0 : _e.call(this);
+    (_e = this.resizeObserver) == null ? void 0 : _e.disconnect();
+    (_f = this.dragCleanup) == null ? void 0 : _f.call(this);
     this.container.remove();
+    if (!this.embedded)
+      this.registry.stopAll("unload");
   }
   installDragHandle() {
     let dragStart = null;
@@ -4454,7 +6926,6 @@ var BarChat = class extends import_obsidian5.Component {
       const dx = e.clientX - dragStart.x;
       const dy = e.clientY - dragStart.y;
       const cw = this.container.offsetWidth;
-      const ch = this.container.offsetHeight;
       const minX = 60 - cw;
       const minY = 0;
       const maxX = window.innerWidth - 60;
@@ -4488,6 +6959,8 @@ var BarChat = class extends import_obsidian5.Component {
     };
   }
   installResizePersistence() {
+    if (typeof ResizeObserver === "undefined")
+      return;
     let persistTimer = null;
     this.resizeObserver = new ResizeObserver(() => {
       if (persistTimer)
@@ -4500,15 +6973,14 @@ var BarChat = class extends import_obsidian5.Component {
     var _a, _b;
     const rect = this.container.getBoundingClientRect();
     const cardRect = this.card.getBoundingClientRect();
-    const geom = {
+    (_b = (_a = this.config).onSaveGeometry) == null ? void 0 : _b.call(_a, {
       left: rect.left,
       top: rect.top,
       width: cardRect.width,
       height: cardRect.height,
       vw: window.innerWidth,
       vh: window.innerHeight
-    };
-    (_b = (_a = this.config).onSaveGeometry) == null ? void 0 : _b.call(_a, geom);
+    });
   }
   restoreGeometry() {
     const geom = this.config.initialGeometry;
@@ -4527,288 +6999,359 @@ var BarChat = class extends import_obsidian5.Component {
       this.card.style.height = `${geom.height}px`;
     }
   }
-  // ── ProgressReporter (back-compat) ───────────────────────────────
+  // ── ProgressReporter (legacy auto-insert skill runner) ───────────
+  // Status lines only: these never lock the input (A28).
   setRunning(message) {
     this.show();
+    this.reporterState = "streaming";
     this.appendStatusMessage(message);
+    this.applyState();
   }
-  setDone(_message) {
+  setDone(message) {
     this.show();
+    this.reporterState = "done";
+    if (message)
+      this.appendStatusMessage(message);
+    this.applyState();
   }
   setError(message) {
     this.show();
+    this.reporterState = "error";
     this.appendStatusMessage(`\u2715 ${message}`, true);
-    this.setState("error");
+    this.applyState();
   }
   // ── Skill execution ──────────────────────────────────────────────
-  async runSkill(skill) {
-    var _a, _b;
-    this.show();
-    this.currentSkill = skill;
-    const activeFile = this.config.app.workspace.getActiveFile();
-    if (!activeFile) {
+  /**
+   * Run a skill in the bound chat. The skill (and its agent stickiness and
+   * context note) is stored on the session before the turn (A2). Returns true
+   * when the run's user message was saved.
+   */
+  async runSkill(skill, typed) {
+    var _a, _b, _c, _d;
+    this.container.classList.add("visible");
+    if (this.followLeaf)
+      await this.syncToActiveNote();
+    if (this.isBusy()) {
+      new import_obsidian10.Notice("ogstack: a reply is still being written in this chat \u2014 wait for it or press Stop.");
+      return false;
+    }
+    const activePath = (_b = (_a = this.config.app.workspace.getActiveFile()) == null ? void 0 : _a.path) != null ? _b : null;
+    const session = this.currentSession();
+    const boundPath = session ? contextPathFor(session, activePath) : this.draft && !isScratchPath(this.draft.notePath) ? this.draft.notePath : null;
+    const contextPath = boundPath != null ? boundPath : activePath;
+    if (!contextPath) {
       this.appendStatusMessage("Open a note first.", true);
-      return;
+      return false;
     }
-    if (!this.config.settings.apiKey && !isLocalOrCliProvider2(this.config.settings.provider)) {
-      this.appendStatusMessage("Add your API key in Settings \u2192 ogstack", true);
-      return;
-    }
-    await this.ensureSession(activeFile);
-    const prepEl = this.appendStatusMessage(`Preparing /${skill.name}\u2026`);
-    let systemPrompt;
-    try {
-      const ctx = await buildVaultContext(
-        this.config.app,
-        activeFile,
-        this.config.settings,
-        skill.maxDepth,
-        (_a = skill.maxTokens) != null ? _a : this.config.settings.maxTokens
-      );
-      if (!ctx) {
-        prepEl.textContent = "\u2715 Could not build context.";
-        return;
-      }
-      let finalCtx = ctx;
-      if (this.config.settings.scoutEnabled && ctx.candidates.length > 0) {
-        prepEl.textContent = "Scoring context relevance\u2026";
-        const results = await scoutContext(ctx.candidates, ctx, this.config.app, this.config.settings);
-        if (results && results.length > 0)
-          finalCtx = applyScoutResults(ctx, results);
-      }
-      const vaultStr = formatVaultContext(finalCtx);
-      systemPrompt = skill.systemPrompt.replace("{{VAULT_CONTEXT}}", vaultStr);
-      systemPrompt += ASK_PROTOCOL_PROMPT;
-    } catch (err2) {
-      prepEl.textContent = `\u2715 ${(_b = err2.message) != null ? _b : "Failed to prepare"}`;
-      return;
-    }
-    prepEl.remove();
-    this.currentSystemPrompt = systemPrompt;
-    await this.config.chatStore.addMessage(this.currentSessionId, "user", `/${skill.name}`);
-    this.renderConversation();
-    if (skill.agent) {
-      await this.config.chatStore.setAgentSkill(this.currentSessionId, skill.name);
-      await this.runAgentTurn(skill);
-    } else {
-      await this.config.chatStore.setAgentSkill(this.currentSessionId, void 0);
-      await this.streamAssistantTurn();
-    }
-    if (skill.autoInsert && this.state === "done") {
-      const session = this.currentSession();
-      const lastMsg = session == null ? void 0 : session.messages[session.messages.length - 1];
+    const store = this.config.chatStore;
+    const ok = await this.submitUserText((typed == null ? void 0 : typed.trim()) || `/${skill.name}`, {
+      label: `/${skill.name}`,
+      prepare: (id) => setSessionSkill(store, id, skill, boundPath ? void 0 : contextPath)
+    });
+    if (ok && skill.autoInsert && ((_c = this.lastOutcome) == null ? void 0 : _c.status) === "ok" && !this.destroyed) {
+      const lastMsg = (_d = this.currentSession()) == null ? void 0 : _d.messages.slice(-1)[0];
       if ((lastMsg == null ? void 0 : lastMsg.role) === "assistant" && extractAsks(lastMsg.content).length === 0) {
         await this.insertIntoNote(stripAsks(lastMsg.content), "cursor");
       }
     }
+    return ok;
   }
-  // ── Session attach / switch ──────────────────────────────────────
-  async attachToActiveNote() {
-    const activeFile = this.config.app.workspace.getActiveFile();
-    await this.ensureSession(activeFile);
-    this.renderConversation();
-  }
-  async ensureSession(activeFile) {
-    var _a, _b;
-    const notePath = (_a = activeFile == null ? void 0 : activeFile.path) != null ? _a : SCRATCH_NOTE_PATH;
-    const noteTitle2 = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Scratch";
-    const existing = this.config.chatStore.getSessionsForNote(notePath)[0];
-    if (existing) {
-      this.currentSessionId = existing.id;
-    } else {
-      const created = await this.config.chatStore.createSession(notePath, noteTitle2);
-      this.currentSessionId = created.id;
-    }
+  // ── Binding ──────────────────────────────────────────────────────
+  bindTo(sessionId, draft) {
+    this.currentSessionId = sessionId;
+    this.draft = sessionId ? null : draft;
+    this.reporterState = null;
+    if (this.turnNotes && this.turnNotes.sessionId !== sessionId)
+      this.turnNotes = null;
+    this.renderSig = "";
+    this.attachJob();
     this.updateTitle();
   }
-  async onActiveLeafChange() {
-    var _a;
+  draftForActiveNote() {
+    const f = this.config.app.workspace.getActiveFile();
+    return f ? { notePath: f.path, noteTitle: f.basename } : { notePath: SCRATCH_NOTE_PATH, noteTitle: "Scratch" };
+  }
+  // Follow-the-note mode (floating bar): show the active note's latest chat,
+  // or a draft for it. Never switches while a turn is being prepared or runs.
+  async syncToActiveNote() {
+    var _a, _b;
+    if (this.isBusy()) {
+      await this.renderConversation();
+      return;
+    }
+    const f = this.config.app.workspace.getActiveFile();
+    const notePath = (_a = f == null ? void 0 : f.path) != null ? _a : SCRATCH_NOTE_PATH;
+    const current = this.currentSession();
+    const same = current ? current.notePath === notePath : !!this.draft && this.draft.notePath === notePath;
+    if (!same) {
+      const existing = this.config.chatStore.getSessionsForNote(notePath)[0];
+      if (existing)
+        this.bindTo(existing.id, null);
+      else
+        this.bindTo(null, { notePath, noteTitle: (_b = f == null ? void 0 : f.basename) != null ? _b : "Scratch" });
+    }
+    await this.renderConversation();
+  }
+  onActiveLeafChange() {
     if (!this.isVisible())
       return;
-    if (this.state === "streaming" || this.state === "waiting-ask")
-      return;
-    const activeFile = this.config.app.workspace.getActiveFile();
-    const notePath = (_a = activeFile == null ? void 0 : activeFile.path) != null ? _a : SCRATCH_NOTE_PATH;
-    const current = this.currentSession();
-    if (current && current.notePath === notePath)
-      return;
-    await this.ensureSession(activeFile);
-    this.renderConversation();
+    void this.syncToActiveNote();
+  }
+  async createBoundSession() {
+    var _a, _b, _c;
+    const d = (_a = this.draft) != null ? _a : this.draftForActiveNote();
+    const s = await this.config.chatStore.createSession(d.notePath, d.noteTitle);
+    this.bindTo(s.id, null);
+    (_c = (_b = this.config).onSessionBound) == null ? void 0 : _c.call(_b, s.id);
+    return s;
   }
   onStoreChange() {
-    if (this.state === "streaming" || this.state === "waiting-ask")
+    var _a;
+    if (this.destroyed)
       return;
-    this.renderConversation();
+    if (this.currentSessionId && !this.config.chatStore.getSession(this.currentSessionId) && !this.isBusy()) {
+      this.bindTo(null, this.followLeaf ? this.draftForActiveNote() : (_a = this.draft) != null ? _a : this.draftForActiveNote());
+    }
+    if (this.signature() === this.renderSig) {
+      this.updateTitle();
+      return;
+    }
+    void this.renderConversation();
+  }
+  onRegistryChange(sessionId) {
+    if (this.destroyed || sessionId !== this.currentSessionId)
+      return;
+    this.attachJob();
+    void this.renderConversation();
+  }
+  attachJob() {
+    var _a;
+    (_a = this.jobUnsubscribe) == null ? void 0 : _a.call(this);
+    this.jobUnsubscribe = null;
+    const job = this.registry.get(this.currentSessionId);
+    if (job)
+      this.jobUnsubscribe = job.subscribe((s) => this.renderLiveTurn(s));
   }
   currentSession() {
     if (!this.currentSessionId)
       return void 0;
     return this.config.chatStore.getSession(this.currentSessionId);
   }
-  // ── Streaming loop ───────────────────────────────────────────────
-  async streamAssistantTurn(systemPromptOverride) {
-    var _a;
-    if (!this.currentSessionId)
+  // ── Send pipeline (one dispatcher for typed text, skills and ASK answers) ──
+  async handleSend() {
+    const raw = this.inputEl.value;
+    const text = raw.trim();
+    if (!text || this.isBusy())
       return;
-    this.setState("streaming");
-    this.streamingContent = "";
-    this.streamingAssistantEl = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming" });
-    this.renderStreamingText(this.streamingAssistantEl, "");
-    this.scrollToBottom();
-    const history = this.buildLLMHistory();
-    const provider = getProvider(this.config.settings, getVaultBasePath(this.config.app));
-    const controller = new AbortController();
-    this.abortController = controller;
+    if (text.startsWith("/")) {
+      const skillName = text.slice(1).split(/\s/)[0];
+      const skill = this.config.getSkills().get(skillName);
+      if (skill) {
+        this.clearInput();
+        const ok2 = await this.runSkill(skill, text);
+        if (!ok2)
+          this.restoreInput(raw);
+        return;
+      }
+    }
+    this.clearInput();
+    const ok = await this.submitUserText(text);
+    if (!ok)
+      this.restoreInput(raw);
+  }
+  clearInput() {
+    this.inputEl.value = "";
+    this.autoResize();
+    this.hideSuggestPopup();
+  }
+  // A29: a message that was not saved comes back into the input.
+  restoreInput(raw) {
+    if (this.destroyed || this.inputEl.value.trim())
+      return;
+    this.inputEl.value = raw;
+    this.autoResize();
+  }
+  sessionLabel() {
+    var _a;
+    const s = this.currentSession();
+    const name = (_a = s == null ? void 0 : s.agentSkillName) != null ? _a : s == null ? void 0 : s.skillName;
+    return name ? `/${name}` : "thinking";
+  }
+  turnDeps() {
+    const plugin = this.config.plugin;
+    return {
+      app: this.config.app,
+      settings: this.config.settings,
+      store: this.config.chatStore,
+      getSkills: this.config.getSkills,
+      setActivity: (plugin == null ? void 0 : plugin.setActivity) ? (s, l) => {
+        var _a;
+        return (_a = plugin.setActivity) == null ? void 0 : _a.call(plugin, s, l);
+      } : void 0
+    };
+  }
+  async ensureDisclosure() {
+    var _a;
+    const plugin = (_a = this.config.plugin) != null ? _a : {
+      app: this.config.app,
+      settings: this.config.settings,
+      saveSettings: async () => void 0
+    };
+    return ensureCloudDisclosure(plugin);
+  }
+  checkReady() {
+    if (!hasCredentials(this.config.settings)) {
+      new import_obsidian10.Notice(`ogstack: add your ${this.config.settings.provider} API key in Settings \u2192 ogstack`);
+      return false;
+    }
+    return true;
+  }
+  /**
+   * Save `text` as the user's turn in the bound chat and run the reply. The
+   * session lock is taken synchronously before any await when the chat exists
+   * (A9: double send). Returns true when the user message was saved.
+   */
+  async submitUserText(text, opts = {}) {
+    var _a;
+    if (this.destroyed || this.sending)
+      return false;
+    const label = (_a = opts.label) != null ? _a : this.sessionLabel();
+    const existing = this.currentSession();
+    let job = null;
+    if (existing) {
+      job = this.registry.begin(existing.id, label);
+      if (!job) {
+        new import_obsidian10.Notice("ogstack: a reply is still being written in this chat \u2014 wait for it or press Stop.");
+        return false;
+      }
+    }
+    this.sending = true;
+    this.turnNotes = null;
+    this.reporterState = null;
+    this.applyState();
+    let persisted = false;
     try {
-      const stream = provider.stream({
-        systemPrompt: (_a = systemPromptOverride != null ? systemPromptOverride : this.currentSystemPrompt) != null ? _a : await this.buildFreeChatSystemPrompt(),
-        messages: history
-      });
-      for await (const token of stream) {
-        if (controller.signal.aborted)
-          break;
-        this.streamingContent += token;
-        if (this.streamingAssistantEl) {
-          this.renderStreamingText(this.streamingAssistantEl, this.streamingContent);
-        }
-        this.scrollToBottom();
+      if (!this.checkReady())
+        return false;
+      if (!await this.ensureDisclosure()) {
+        new import_obsidian10.Notice("ogstack: not sent \u2014 notes are only sent to a cloud provider after you accept the notice.");
+        return false;
       }
-      await this.finalizeAssistantTurn();
+      const session = existing != null ? existing : await this.createBoundSession();
+      if (!job) {
+        job = this.registry.begin(session.id, label);
+        if (!job)
+          return false;
+      }
+      if (this.currentSessionId === session.id)
+        this.attachJob();
+      if (opts.prepare)
+        await opts.prepare(session.id);
+      await this.rememberMentionsIn(session.id, text);
+      await this.config.chatStore.addMessage(session.id, "user", text);
+      persisted = true;
+      this.sending = false;
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id });
+      this.afterTurn(session.id, outcome);
+      return true;
     } catch (err2) {
-      const e = err2;
-      const errText = formatProviderError(e, this.config.settings.provider);
-      if (this.streamingAssistantEl) {
-        this.streamingAssistantEl.empty();
-        this.streamingAssistantEl.createSpan({ text: errText, cls: "gstack-bar2-msg-error" });
-      }
-      this.setState("error");
+      new import_obsidian10.Notice(
+        persisted ? `ogstack: the reply failed \u2014 ${describeProviderError(err2)}` : `ogstack: your message wasn't sent \u2014 ${describeProviderError(err2)}`
+      );
+      return persisted;
     } finally {
-      if (this.abortController === controller)
-        this.abortController = null;
+      this.sending = false;
+      if (job)
+        this.registry.end(job);
+      if (!this.destroyed)
+        this.applyState();
     }
   }
-  // Agent skill turn. Three paths:
-  //   - "claude" (API)       → our streaming agent loop with vault tools
-  //   - "claude-cli" / "codex-cli" → fall through to normal streaming; the CLI
-  //                            is itself an agent with its own native tools
-  //   - anything else        → tell the user to switch provider
-  // For the agent-loop path we collect structured tool calls and persist them
-  // separately from the assistant text so the bubble re-renders correctly
-  // after a reload.
-  // `kickoffMessage` is what the model sees as the latest user turn. For the
-  // initial skill invocation this is "Run skill: /name" (default). For follow-up
-  // turns in an already-active agent session, the caller passes the user's
-  // actual new message so the agent continues the conversation naturally.
-  async runAgentTurn(skill, kickoffMessage) {
-    var _a;
-    if (!this.currentSessionId)
+  // Retry (failed / unanswered last turn) and Regenerate (last reply): drop the
+  // trailing assistant message and run the turn again from the stored user turn.
+  async rerunLastTurn() {
+    const session = this.currentSession();
+    if (!session || this.isBusy())
       return;
-    const provider = this.config.settings.provider;
-    if (provider === "claude-cli" || provider === "codex-cli") {
-      await this.streamAssistantTurn();
+    const job = this.registry.begin(session.id, this.sessionLabel());
+    if (!job)
       return;
+    this.turnNotes = null;
+    try {
+      if (!this.checkReady())
+        return;
+      if (!await this.ensureDisclosure())
+        return;
+      await dropTrailingAssistant(this.config.chatStore, session.id);
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id });
+      this.afterTurn(session.id, outcome);
+    } catch (err2) {
+      new import_obsidian10.Notice(`ogstack: retry failed \u2014 ${describeProviderError(err2)}`);
+    } finally {
+      this.registry.end(job);
+      if (!this.destroyed)
+        this.applyState();
     }
-    if (provider !== "claude") {
-      this.appendStatusMessage(
-        `Skill "${skill.name}" is an agent. Use the Claude API, Claude CLI, or Codex CLI provider (Settings \u2192 ogstack).`,
-        true
-      );
+  }
+  afterTurn(sessionId, outcome) {
+    this.lastOutcome = outcome;
+    if (this.destroyed)
       return;
-    }
-    this.setState("streaming");
-    const bubble = this.conversationEl.createDiv({
-      cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming"
+    const lines = outcome.warnings.filter((w) => w !== outcome.errorText);
+    if (outcome.status === "error" && !outcome.persisted && outcome.errorText)
+      lines.push(`\u2715 ${outcome.errorText}`);
+    if (outcome.status === "stopped" && !outcome.persisted)
+      lines.push("Stopped before any reply arrived.");
+    this.turnNotes = lines.length > 0 ? { sessionId, lines } : null;
+    this.renderSig = "";
+    void this.renderConversation();
+    if (outcome.status === "ok" || outcome.status === "partial")
+      this.maybePromptCompaction();
+  }
+  // A5: remember every resolved [[mention]] on the session (re-injected every
+  // turn by the prompt builder), and tell the user about the ones that failed.
+  async rememberMentionsIn(sessionId, text) {
+    var _a, _b, _c;
+    if (!text.includes("[["))
+      return;
+    const session = this.config.chatStore.getSession(sessionId);
+    if (!session)
+      return;
+    const activePath = (_b = (_a = this.config.app.workspace.getActiveFile()) == null ? void 0 : _a.path) != null ? _b : null;
+    const settings = this.config.settings;
+    const r = await resolveMentionsDetailed(text, this.config.app, {
+      excludeFolders: settings.excludeFolders,
+      excludeFrontmatterKey: settings.excludeFrontmatterKey,
+      sourcePath: (_c = contextPathFor(session, activePath)) != null ? _c : "",
+      tokenBudget: 1e6
     });
-    const toolsEl = bubble.createDiv({ cls: "gstack-bar2-agent-tools" });
-    const textEl = bubble.createDiv({ cls: "gstack-bar2-agent-text" });
-    this.scrollToBottom();
-    const controller = new AbortController();
-    this.abortController = controller;
-    const textChunks = [];
-    const toolCalls = [];
-    const inflight = /* @__PURE__ */ new Map();
-    try {
-      const events = runClaudeAgent({
-        app: this.config.app,
-        apiKey: this.config.settings.apiKey,
-        model: this.config.settings.model || "claude-sonnet-4-6",
-        systemPrompt: this.currentSystemPrompt,
-        userMessage: kickoffMessage != null ? kickoffMessage : `Run skill: /${skill.name}`,
-        priorMessages: this.buildLLMHistory().slice(0, -1),
-        // exclude the latest user turn we're sending as userMessage
-        allowedTools: skill.allowedTools,
-        signal: controller.signal,
-        allowWrites: this.config.settings.allowAgentWrites,
-        maxRounds: skill.maxRounds
-      });
-      for await (const evt of events) {
-        if (controller.signal.aborted)
-          break;
-        if (evt.type === "text_delta") {
-          textChunks.push(evt.text);
-          textEl.textContent = textChunks.join("");
-        } else if (evt.type === "tool_call") {
-          const summary = `\u{1F527} ${evt.name}(${formatToolInput(evt.input)})`;
-          const line = toolsEl.createDiv({ cls: "gstack-bar2-agent-tool-call", text: summary });
-          const idx = toolCalls.length;
-          toolCalls.push({ id: evt.id, name: evt.name, input: evt.input, output: "", isError: false });
-          inflight.set(evt.id, { idx, el: line });
-        } else if (evt.type === "tool_result") {
-          const entry = inflight.get(evt.id);
-          if (entry) {
-            toolCalls[entry.idx].output = evt.output;
-            toolCalls[entry.idx].isError = evt.isError;
-            entry.el.appendChild(document.createTextNode(evt.isError ? " \u2715" : " \u2713"));
-            if (evt.isError)
-              entry.el.addClass("gstack-bar2-agent-tool-error");
-            entry.el.title = evt.output.length > 200 ? evt.output.slice(0, 200) + "\u2026" : evt.output;
-            inflight.delete(evt.id);
-          }
-        } else if (evt.type === "error") {
-          const isLimit = /gave up after \d+ tool rounds/.test(evt.message);
-          if (isLimit) {
-            const block = textEl.createDiv({ cls: "gstack-bar2-msg-error gstack-bar2-agent-limit" });
-            block.createDiv({ text: "\u26A0 Agent stopped at the tool-round limit.", cls: "gstack-bar2-agent-limit-title" });
-            block.createDiv({ text: evt.message, cls: "gstack-bar2-agent-limit-detail" });
-          } else {
-            textEl.createSpan({ text: `\u2715 ${evt.message}`, cls: "gstack-bar2-msg-error" });
-          }
-        }
-        this.scrollToBottom();
-      }
-      if (controller.signal.aborted) {
-        textEl.createSpan({ text: " (stopped)", cls: "gstack-bar2-msg-status" });
-      }
-      await this.config.chatStore.addMessage(
-        this.currentSessionId,
-        "assistant",
-        textChunks.join(""),
-        toolCalls.length > 0 ? toolCalls : void 0
-      );
-      this.setState("done");
-      await this.renderConversation();
-    } catch (err2) {
-      const msg = (_a = err2.message) != null ? _a : "Agent failed";
-      textEl.createSpan({ text: `\u2715 ${msg}`, cls: "gstack-bar2-msg-error" });
-      this.setState("error");
-    } finally {
-      if (this.abortController === controller)
-        this.abortController = null;
-    }
+    await rememberMentions(this.config.chatStore, sessionId, r.resolved.map((m) => m.path));
+    const problems = [
+      ...r.unresolved.map((u) => `[[${u}]] wasn't found`),
+      ...r.excluded.map((u) => `[[${u}]] is excluded by your privacy settings`),
+      ...r.skipped.map((u) => `[[${u}]] is too large to include`)
+    ];
+    if (problems.length > 0)
+      new import_obsidian10.Notice(`ogstack: ${problems.join("; ")}`);
   }
-  async finalizeAssistantTurn() {
-    if (!this.currentSessionId)
-      return;
-    const content = this.streamingContent;
-    this.streamingContent = "";
-    this.streamingAssistantEl = null;
-    await this.config.chatStore.addMessage(this.currentSessionId, "assistant", content);
-    const asks = extractAsks(content);
-    this.setState(asks.length > 0 ? "waiting-ask" : "done");
-    await this.renderConversation();
-    this.maybePromptCompaction();
+  stopStream() {
+    var _a;
+    (_a = this.registry.get(this.currentSessionId)) == null ? void 0 : _a.stop("user");
+  }
+  signature() {
+    var _a, _b, _c, _d, _e;
+    const s = this.currentSession();
+    return [
+      (_c = this.currentSessionId) != null ? _c : `draft:${(_b = (_a = this.draft) == null ? void 0 : _a.notePath) != null ? _b : ""}`,
+      (_d = s == null ? void 0 : s.messages.length) != null ? _d : 0,
+      (_e = s == null ? void 0 : s.updatedAt) != null ? _e : 0,
+      this.registry.isBusy(this.currentSessionId) ? 1 : 0,
+      this.sending ? 1 : 0
+    ].join("|");
   }
   async renderConversation() {
+    if (this.destroyed)
+      return;
     if (this.renderInFlight) {
       this.renderDirty = true;
       return;
@@ -4825,59 +7368,124 @@ var BarChat = class extends import_obsidian5.Component {
     }
   }
   async doRenderConversation() {
+    this.renderSig = this.signature();
     const session = this.currentSession();
     this.conversationEl.empty();
+    this.streamingEl = null;
     this.updateTitle();
-    if (!session || session.messages.length === 0) {
-      this.applyState();
-      return;
+    if (session) {
+      const busy = this.isBusy();
+      for (let i = 0; i < session.messages.length; i++) {
+        const isLast = i === session.messages.length - 1;
+        await this.renderStoredMessage(session, session.messages[i], isLast, busy);
+      }
     }
-    for (let i = 0; i < session.messages.length; i++) {
-      const msg = session.messages[i];
-      const isLast = i === session.messages.length - 1;
-      await this.renderStoredMessage(msg, isLast);
+    const job = this.registry.get(this.currentSessionId);
+    if (job)
+      this.renderLiveTurn(job.snapshot, true);
+    if (this.turnNotes && this.turnNotes.sessionId === this.currentSessionId && !job) {
+      for (const line of this.turnNotes.lines) {
+        this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-status gstack-bar2-msg-warning", text: line });
+      }
     }
     this.applyState();
     this.scrollToBottom();
   }
-  async renderStoredMessage(msg, isLast) {
+  sourcePathFor(session) {
+    var _a;
+    const p = (_a = session.boundNotePath) != null ? _a : session.notePath;
+    return isScratchPath(p) ? "" : p;
+  }
+  async renderStoredMessage(session, msg, isLast, busy) {
     if (msg.role === "user") {
       const el2 = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-user" });
       el2.textContent = msg.content;
+      if (isLast && !busy)
+        this.renderRetryAction(el2, "Retry");
+      return;
+    }
+    if (msg.status === "error") {
+      const el2 = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-failed" });
+      if (msg.toolCalls && msg.toolCalls.length > 0)
+        this.renderToolCalls(el2, msg.toolCalls.map((t) => ({ ...t, done: true })));
+      el2.createSpan({ cls: "gstack-bar2-msg-error", text: `\u2715 ${msg.errorText || "The reply failed."}` });
+      if (isLast && !busy)
+        this.renderRetryAction(el2, "Retry");
       return;
     }
     const el = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-assistant" });
-    const asks = extractAsks(msg.content);
+    const asks = pendingAsks(msg);
     const visible = stripAsks(msg.content);
-    if (msg.toolCalls && msg.toolCalls.length > 0) {
-      this.renderPersistedToolCalls(el, msg.toolCalls);
-    }
+    if (msg.toolCalls && msg.toolCalls.length > 0)
+      this.renderToolCalls(el, msg.toolCalls.map((t) => ({ ...t, done: true })));
     const contentEl = el.createDiv({ cls: "gstack-bar2-msg-content" });
-    if (visible) {
-      await import_obsidian5.MarkdownRenderer.render(this.config.app, visible, contentEl, "", this);
+    if (visible)
+      await import_obsidian10.MarkdownRenderer.render(this.config.app, visible, contentEl, this.sourcePathFor(session), this);
+    if (msg.status === "partial" || msg.status === "stopped") {
+      el.createDiv({
+        cls: "gstack-bar2-msg-status gstack-bar2-msg-warning",
+        text: msg.errorText || (msg.status === "stopped" ? "(stopped)" : "(incomplete)")
+      });
     }
-    if (visible) {
-      this.renderActionButtons(el, visible);
-    }
-    if (isLast && asks.length > 0 && this.state === "waiting-ask") {
-      this.renderAskUI(el, asks);
+    if (visible)
+      this.renderActionButtons(el, visible, isLast && !busy);
+    else if (isLast && !busy)
+      this.renderRetryAction(el, "Regenerate");
+    if (isLast && asks.length > 0 && !busy) {
+      renderAskForm(el, asks, {
+        app: this.config.app,
+        component: this,
+        sourcePath: this.sourcePathFor(session),
+        onSubmit: (answer) => this.submitUserText(answer)
+      });
     }
   }
-  renderStreamingText(el, content) {
-    el.textContent = stripAsks(content);
+  // Live bubble for the bound session's running turn (also after re-mounting
+  // a window while the turn kept running in the background).
+  renderLiveTurn(s, fromRender = false) {
+    if (this.destroyed || s.sessionId !== this.currentSessionId)
+      return;
+    if (this.renderInFlight && !fromRender)
+      return;
+    if (!this.streamingEl || !this.streamingEl.isConnected) {
+      this.streamingEl = this.conversationEl.createDiv({
+        cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming"
+      });
+    }
+    const el = this.streamingEl;
+    el.empty();
+    for (const w of s.warnings)
+      el.createDiv({ cls: "gstack-bar2-msg-status gstack-bar2-msg-warning", text: `\u26A0 ${w}` });
+    if (s.toolCalls.length > 0)
+      this.renderToolCalls(el, s.toolCalls);
+    const visible = stripAsksForStreaming(s.text);
+    if (s.label === COMPACT_LABEL) {
+      el.createSpan({ cls: "gstack-bar2-msg-status", text: "Compacting older messages\u2026" });
+    } else if (s.phase === "preparing" && !visible) {
+      el.createSpan({ cls: "gstack-bar2-msg-status", text: s.label.startsWith("/") ? `Preparing ${s.label}\u2026` : "Gathering note context\u2026" });
+    } else {
+      el.createDiv({ cls: s.agent ? "gstack-bar2-agent-text" : "gstack-bar2-msg-content", text: visible });
+    }
+    this.scrollToBottom();
   }
-  renderPersistedToolCalls(parent, calls) {
+  renderToolCalls(parent, calls) {
     const toolsEl = parent.createDiv({ cls: "gstack-bar2-agent-tools" });
     for (const t of calls) {
-      const summary = `\u{1F527} ${t.name}(${formatToolInput(t.input)}) ${t.isError ? "\u2715" : "\u2713"}`;
+      const mark = t.done ? t.isError ? " \u2715" : " \u2713" : "";
       const line = toolsEl.createDiv({
         cls: "gstack-bar2-agent-tool-call" + (t.isError ? " gstack-bar2-agent-tool-error" : ""),
-        text: summary
+        text: `\u{1F527} ${t.name}(${formatToolInput(t.input)})${mark}`
       });
-      line.title = t.output.length > 200 ? t.output.slice(0, 200) + "\u2026" : t.output;
+      if (t.done)
+        line.title = t.output.length > 200 ? t.output.slice(0, 200) + "\u2026" : t.output;
     }
   }
-  renderActionButtons(parent, content) {
+  renderRetryAction(parent, label) {
+    const actions = parent.createDiv({ cls: "gstack-bar2-msg-actions" });
+    const btn = actions.createEl("button", { cls: "gstack-bar2-action-btn gstack-bar2-retry-btn", text: label });
+    btn.addEventListener("click", () => void this.rerunLastTurn());
+  }
+  renderActionButtons(parent, content, withRegenerate) {
     const actions = parent.createDiv({ cls: "gstack-bar2-msg-actions" });
     const insertBtn = actions.createEl("button", { cls: "gstack-bar2-action-btn", text: "Insert at cursor" });
     insertBtn.addEventListener("click", () => this.insertIntoNote(content, "cursor"));
@@ -4885,184 +7493,26 @@ var BarChat = class extends import_obsidian5.Component {
     appendBtn.addEventListener("click", () => this.insertIntoNote(content, "end"));
     const copyBtn = actions.createEl("button", { cls: "gstack-bar2-action-btn", text: "Copy" });
     copyBtn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(content);
-      copyBtn.textContent = "Copied!";
+      try {
+        await navigator.clipboard.writeText(content);
+        copyBtn.textContent = "Copied!";
+      } catch (e) {
+        copyBtn.textContent = "Copy failed";
+      }
       setTimeout(() => {
         copyBtn.textContent = "Copy";
       }, 1500);
     });
-  }
-  renderAskUI(parent, asks) {
-    const askContainer = parent.createDiv({ cls: "gstack-bar2-ask" });
-    askContainer.createDiv({
-      cls: "gstack-bar2-ask-header",
-      text: asks.length > 1 ? `${asks.length} questions` : "1 question"
-    });
-    const specs = asks.map(parseAskBody);
-    const readers = [];
-    let firstFocusable = null;
-    const submit = async () => doSubmit();
-    for (let i = 0; i < specs.length; i++) {
-      const spec = specs[i];
-      const row = askContainer.createDiv({ cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
-      const qEl = row.createDiv({ cls: "gstack-bar2-ask-question" });
-      void import_obsidian5.MarkdownRenderer.render(this.config.app, spec.question, qEl, "", this);
-      if (spec.type === "text") {
-        const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" });
-        ta.rows = 1;
-        ta.placeholder = "Your answer\u2026 (Enter to send, Shift+Enter for newline)";
-        ta.addEventListener("input", () => {
-          ta.style.height = "auto";
-          ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
-        });
-        ta.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            void submit();
-          }
-        });
-        readers.push(() => ta.value.trim());
-        if (!firstFocusable)
-          firstFocusable = ta;
-        continue;
-      }
-      const groupName = `gstack-ask-${Date.now()}-${i}`;
-      const optionsList = row.createDiv({ cls: "gstack-bar2-ask-options" });
-      const aiOtherIdx = spec.options.findIndex((o) => isOtherLikeOption(o));
-      const aiHasOther = aiOtherIdx !== -1;
-      const showOtherRow = !aiHasOther && spec.allowOther;
-      const inputs = [];
-      let aiOtherInput = null;
-      for (let oi = 0; oi < spec.options.length; oi++) {
-        const opt = spec.options[oi];
-        const id = `${groupName}-${oi}`;
-        const isAiOther = oi === aiOtherIdx;
-        const optionRow = optionsList.createEl("label", {
-          cls: "gstack-bar2-ask-option" + (isAiOther ? " gstack-bar2-ask-option-other" : "")
-        });
-        optionRow.setAttribute("for", id);
-        const input = optionRow.createEl("input", {
-          attr: {
-            type: spec.type === "single" ? "radio" : "checkbox",
-            name: groupName,
-            value: opt,
-            id
-          }
-        });
-        optionRow.createEl("span", { text: opt, cls: "gstack-bar2-ask-option-label" });
-        inputs.push(input);
-        if (isAiOther)
-          aiOtherInput = input;
-        if (!firstFocusable)
-          firstFocusable = input;
-      }
-      let otherInput = aiOtherInput;
-      let otherText = null;
-      let otherTextWrap = null;
-      if (aiHasOther || showOtherRow) {
-        if (showOtherRow) {
-          const id = `${groupName}-other`;
-          const otherRow = optionsList.createEl("label", {
-            cls: "gstack-bar2-ask-option gstack-bar2-ask-option-other"
-          });
-          otherRow.setAttribute("for", id);
-          otherInput = otherRow.createEl("input", {
-            attr: { type: spec.type === "single" ? "radio" : "checkbox", name: groupName, value: "__other__", id }
-          });
-          otherRow.createEl("span", { text: "Other", cls: "gstack-bar2-ask-option-label" });
-        }
-        otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
-        otherText = otherTextWrap.createEl("textarea", {
-          cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input"
-        });
-        otherText.rows = 1;
-        otherText.placeholder = "Type your answer\u2026 (Enter to send)";
-        otherTextWrap.style.display = "none";
-        const syncOther = () => {
-          const show = !!(otherInput == null ? void 0 : otherInput.checked);
-          if (otherTextWrap)
-            otherTextWrap.style.display = show ? "" : "none";
-          if (show)
-            otherText == null ? void 0 : otherText.focus();
-        };
-        otherInput == null ? void 0 : otherInput.addEventListener("change", syncOther);
-        if (spec.type === "single") {
-          for (const inp of inputs) {
-            if (inp !== otherInput)
-              inp.addEventListener("change", syncOther);
-          }
-        }
-        otherText.addEventListener("input", () => {
-          otherText.style.height = "auto";
-          otherText.style.height = Math.min(otherText.scrollHeight, 120) + "px";
-        });
-        otherText.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            void submit();
-          }
-        });
-      }
-      for (const inp of inputs) {
-        inp.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            void submit();
-          }
-        });
-      }
-      readers.push(() => {
-        var _a, _b;
-        const picked = [];
-        for (const inp of inputs) {
-          if (!inp.checked)
-            continue;
-          if (inp === aiOtherInput) {
-            const txt = (_a = otherText == null ? void 0 : otherText.value.trim()) != null ? _a : "";
-            picked.push(txt ? `${inp.value}: ${txt}` : inp.value);
-          } else {
-            picked.push(inp.value);
-          }
-        }
-        if (!aiHasOther && showOtherRow && (otherInput == null ? void 0 : otherInput.checked)) {
-          const otherVal = (_b = otherText == null ? void 0 : otherText.value.trim()) != null ? _b : "";
-          picked.push(otherVal ? `Other: ${otherVal}` : "Other");
-        }
-        return picked.join("; ");
-      });
+    if (withRegenerate) {
+      const regen = actions.createEl("button", { cls: "gstack-bar2-action-btn gstack-bar2-retry-btn", text: "Regenerate" });
+      regen.addEventListener("click", () => void this.rerunLastTurn());
     }
-    const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" });
-    const doSubmit = async () => {
-      if (submitBtn.disabled)
-        return;
-      const answers = readers.map((read, idx) => {
-        const a = read();
-        return `**Q: ${specs[idx].question}**
-A: ${a || "(no answer)"}`;
-      });
-      submitBtn.disabled = true;
-      askContainer.querySelectorAll("input, textarea").forEach((el) => {
-        el.disabled = true;
-      });
-      if (!this.currentSessionId)
-        return;
-      const answerText = answers.join("\n\n");
-      const mentionBlock = await resolveMentions(answerText, this.config.app);
-      const systemPromptForTurn = mentionBlock ? `${this.currentSystemPrompt}
-
-${mentionBlock}` : this.currentSystemPrompt;
-      await this.config.chatStore.addMessage(this.currentSessionId, "user", answerText);
-      await this.renderConversation();
-      await this.streamAssistantTurn(systemPromptForTurn);
-    };
-    submitBtn.addEventListener("click", () => void doSubmit());
-    setTimeout(() => firstFocusable == null ? void 0 : firstFocusable.focus(), 50);
   }
   // ── Toolbar / input ──────────────────────────────────────────────
   buildToolbar() {
     if (this.embedded && this.config.onClose) {
       const backBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn gstack-bar2-toolbar-back", text: "\u2190" });
-      backBtn.title = "Back to chats";
+      backBtn.title = "Back to chats (a running reply keeps going)";
       backBtn.setAttribute("aria-label", "Back to chats");
       backBtn.addEventListener("click", () => {
         var _a, _b;
@@ -5073,11 +7523,11 @@ ${mentionBlock}` : this.currentSystemPrompt;
     const newBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "+ New chat" });
     newBtn.title = "Start a new conversation for the active note";
     newBtn.setAttribute("aria-label", "Start new chat");
-    newBtn.addEventListener("click", () => this.startNewChat());
+    newBtn.addEventListener("click", () => void this.startNewChat());
     const compactBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "Compact \u2191" });
-    compactBtn.title = "Summarize older messages to save tokens";
+    compactBtn.title = "Summarize older messages to save tokens (a backup is kept)";
     compactBtn.setAttribute("aria-label", "Compact conversation");
-    compactBtn.addEventListener("click", () => this.compactConversation());
+    compactBtn.addEventListener("click", () => void this.compactConversation());
     const saveBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "Save to note" });
     saveBtn.title = "Append the whole conversation as a markdown transcript to the bound note";
     saveBtn.setAttribute("aria-label", "Save chat to note");
@@ -5094,36 +7544,23 @@ ${mentionBlock}` : this.currentSystemPrompt;
     }
   }
   updateTitle() {
-    var _a;
-    const session = this.currentSession();
+    var _a, _b;
     if (!this.titleEl)
       return;
-    const baseTitle = (_a = session == null ? void 0 : session.noteTitle) != null ? _a : "ogstack";
-    const display = baseTitle === "Scratch" ? "Scratch chat" : baseTitle;
+    const session = this.currentSession();
+    const baseTitle = session ? session.title || session.noteTitle : (_b = (_a = this.draft) == null ? void 0 : _a.noteTitle) != null ? _b : "ogstack";
+    const scratch = session ? isScratchPath(session.notePath) : !!this.draft && isScratchPath(this.draft.notePath);
+    const display = scratch && (baseTitle === "Scratch" || !baseTitle) ? "Scratch chat" : baseTitle || "ogstack";
     this.titleEl.empty();
     this.titleEl.createSpan({ text: display });
     if (session == null ? void 0 : session.agentSkillName) {
-      this.titleEl.createSpan({
-        text: ` \xB7 agent: /${session.agentSkillName}`,
-        cls: "gstack-bar2-toolbar-agent-tag"
-      });
+      this.titleEl.createSpan({ text: ` \xB7 agent: /${session.agentSkillName}`, cls: "gstack-bar2-toolbar-agent-tag" });
+    } else if (session == null ? void 0 : session.skillName) {
+      this.titleEl.createSpan({ text: ` \xB7 /${session.skillName}`, cls: "gstack-bar2-toolbar-agent-tag" });
     }
   }
   async startNewChat() {
-    var _a, _b;
-    if (this.state === "streaming")
-      this.stopStream();
-    const activeFile = this.config.app.workspace.getActiveFile();
-    const notePath = (_a = activeFile == null ? void 0 : activeFile.path) != null ? _a : SCRATCH_NOTE_PATH;
-    const noteTitle2 = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Scratch";
-    const session = await this.config.chatStore.createSession(notePath, noteTitle2);
-    this.currentSessionId = session.id;
-    this.currentSkill = null;
-    this.currentSystemPrompt = "";
-    this.currentSystemPromptForNote = null;
-    await this.config.chatStore.setAgentSkill(session.id, void 0);
-    this.setState("idle");
-    this.updateTitle();
+    this.bindTo(null, this.draftForActiveNote());
     await this.renderConversation();
     this.inputEl.focus();
   }
@@ -5150,9 +7587,9 @@ ${mentionBlock}` : this.currentSystemPrompt;
     });
     this.inputEl.addEventListener("keydown", (e) => this.handleKeydown(e));
     this.sendBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-send", text: "\u2191" });
-    this.sendBtn.title = "Send (Enter)";
+    this.sendBtn.title = this.config.settings.sendKey === "mod-enter" ? "Send (Ctrl/Cmd+Enter)" : "Send (Enter)";
     this.sendBtn.setAttribute("aria-label", "Send message");
-    this.sendBtn.addEventListener("click", () => this.handleSend());
+    this.sendBtn.addEventListener("click", () => void this.handleSend());
     this.stopBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-stop", text: "\u25A0" });
     this.stopBtn.title = "Stop";
     this.stopBtn.setAttribute("aria-label", "Stop generation");
@@ -5164,69 +7601,15 @@ ${mentionBlock}` : this.currentSystemPrompt;
     this.inputEl.style.height = "auto";
     this.inputEl.style.height = Math.min(this.inputEl.scrollHeight, 120) + "px";
   }
-  // ── Input → action ───────────────────────────────────────────────
-  async handleSend() {
-    var _a;
-    const text = this.inputEl.value.trim();
-    if (!text || this.state === "streaming")
-      return;
-    if (text.startsWith("/")) {
-      const skillName = text.slice(1).split(/\s/)[0];
-      const skill = this.config.getSkills().get(skillName);
-      if (skill) {
-        this.inputEl.value = "";
-        this.autoResize();
-        this.hideSuggestPopup();
-        await this.runSkill(skill);
-        return;
-      }
-    }
-    this.inputEl.value = "";
-    this.autoResize();
-    this.hideSuggestPopup();
-    const activeFile = this.config.app.workspace.getActiveFile();
-    await this.ensureSession(activeFile);
-    const session = this.currentSession();
-    const stuckAgentSkillName = session == null ? void 0 : session.agentSkillName;
-    if (stuckAgentSkillName) {
-      const agentSkill = this.config.getSkills().get(stuckAgentSkillName);
-      if (agentSkill) {
-        await this.config.chatStore.addMessage(this.currentSessionId, "user", text);
-        await this.renderConversation();
-        await this.runAgentTurn(agentSkill, text);
-        return;
-      }
-    }
-    const activePath = (_a = activeFile == null ? void 0 : activeFile.path) != null ? _a : null;
-    const isFreeChat = !this.currentSkill;
-    const noteChanged = isFreeChat && this.currentSystemPromptForNote !== activePath;
-    if (isFreeChat && ((session == null ? void 0 : session.messages.length) === 0 || noteChanged)) {
-      this.currentSystemPrompt = await this.buildFreeChatSystemPrompt();
-      this.currentSystemPromptForNote = activePath;
-    }
-    const mentionBlock = await resolveMentions(text, this.config.app);
-    const systemPromptForTurn = mentionBlock ? `${this.currentSystemPrompt}
-
-${mentionBlock}` : this.currentSystemPrompt;
-    await this.config.chatStore.addMessage(this.currentSessionId, "user", text);
-    await this.renderConversation();
-    await this.streamAssistantTurn(systemPromptForTurn);
-  }
-  async buildFreeChatSystemPrompt() {
-    const activeFile = this.config.app.workspace.getActiveFile();
-    const base = "You are a concise AI assistant embedded in Obsidian. Help the user think through their notes. When listing or formatting, use markdown.";
-    if (!activeFile)
-      return base + ASK_PROTOCOL_PROMPT + "\n\n(No active note open.)";
-    try {
-      const ctx = await buildVaultContext(this.config.app, activeFile, this.config.settings, 2, Math.min(this.config.settings.maxTokens, 4e3));
-      if (!ctx)
-        return base + ASK_PROTOCOL_PROMPT;
-      return base + ASK_PROTOCOL_PROMPT + "\n\n" + formatVaultContext(ctx);
-    } catch (e) {
-      return base + ASK_PROTOCOL_PROMPT;
-    }
+  // ── Keyboard ─────────────────────────────────────────────────────
+  isSendChord(e) {
+    if (this.config.settings.sendKey === "mod-enter")
+      return (e.metaKey || e.ctrlKey) && !e.shiftKey;
+    return !e.shiftKey;
   }
   handleKeydown(e) {
+    if (e.key === "Enter" && (e.isComposing || e.keyCode === 229))
+      return;
     if (this.filteredEntries.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -5240,12 +7623,10 @@ ${mentionBlock}` : this.currentSystemPrompt;
         this.updateSuggestSelection();
         return;
       }
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && this.selectedSuggestIdx >= 0) {
         e.preventDefault();
-        if (this.selectedSuggestIdx >= 0) {
-          this.applySuggestEntry(this.filteredEntries[this.selectedSuggestIdx]);
-          return;
-        }
+        this.applySuggestEntry(this.filteredEntries[this.selectedSuggestIdx]);
+        return;
       }
       if (e.key === "Escape") {
         e.preventDefault();
@@ -5253,14 +7634,14 @@ ${mentionBlock}` : this.currentSystemPrompt;
         return;
       }
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && this.isSendChord(e)) {
       e.preventDefault();
-      this.handleSend();
+      void this.handleSend();
       return;
     }
     if (e.key === "Escape") {
       e.preventDefault();
-      if (this.state === "streaming")
+      if (this.isBusy())
         this.stopStream();
       else
         this.hide();
@@ -5339,24 +7720,29 @@ ${mentionBlock}` : this.currentSystemPrompt;
     this.filteredEntries = [];
     this.selectedSuggestIdx = -1;
   }
-  // ── State ────────────────────────────────────────────────────────
-  setState(state) {
-    var _a, _b;
-    const wasStreaming = this.state === "streaming";
-    this.state = state;
-    this.applyState();
-    const isStreaming = state === "streaming";
-    if (wasStreaming !== isStreaming) {
-      const label = this.currentSkill ? `/${this.currentSkill.name}` : "thinking";
-      (_b = (_a = this.config).onStreamingChange) == null ? void 0 : _b.call(_a, isStreaming, label);
-    }
+  // ── State (derived, A28) ─────────────────────────────────────────
+  computeState() {
+    if (this.isBusy())
+      return "streaming";
+    const session = this.currentSession();
+    if (isAwaitingAnswer(session))
+      return "waiting-ask";
+    const last = session == null ? void 0 : session.messages[session.messages.length - 1];
+    if ((last == null ? void 0 : last.role) === "assistant" && last.status === "error")
+      return "error";
+    if (this.reporterState)
+      return this.reporterState;
+    return last ? "done" : "idle";
   }
   applyState() {
-    this.card.dataset.state = this.state;
-    const showStop = this.state === "streaming";
-    this.stopBtn.style.display = showStop ? "" : "none";
-    this.sendBtn.style.display = showStop ? "none" : "";
-    this.inputEl.disabled = this.state === "streaming";
+    var _a, _b, _c, _d;
+    if (this.destroyed)
+      return;
+    const state = this.computeState();
+    const busy = this.isBusy();
+    this.card.dataset.state = state;
+    this.stopBtn.style.display = busy ? "" : "none";
+    this.sendBtn.style.display = busy ? "none" : "";
     const session = this.currentSession();
     const hasConvo = !!session && session.messages.length > 0;
     this.toolbar.style.display = "";
@@ -5365,16 +7751,15 @@ ${mentionBlock}` : this.currentSystemPrompt;
       this.card.classList.add("has-conversation");
     else
       this.card.classList.remove("has-conversation");
-  }
-  stopStream() {
-    var _a;
-    (_a = this.abortController) == null ? void 0 : _a.abort();
-    this.abortController = null;
-    this.setState("done");
+    if (busy !== this.lastBusy) {
+      this.lastBusy = busy;
+      (_d = (_c = this.config).onStreamingChange) == null ? void 0 : _d.call(_c, busy, (_b = (_a = this.registry.get(this.currentSessionId)) == null ? void 0 : _a.snapshot.label) != null ? _b : this.sessionLabel());
+    }
   }
   // ── Helpers ──────────────────────────────────────────────────────
   scrollToBottom() {
-    requestAnimationFrame(() => {
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 0);
+    raf(() => {
       this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
     });
   }
@@ -5383,36 +7768,17 @@ ${mentionBlock}` : this.currentSystemPrompt;
       cls: "gstack-bar2-msg gstack-bar2-msg-status" + (isError ? " gstack-bar2-msg-error" : ""),
       text
     });
-    this.setState(isError ? "error" : "streaming");
     this.scrollToBottom();
     return el;
   }
-  buildLLMHistory() {
-    const session = this.currentSession();
-    if (!session)
-      return [{ role: "user", content: "Begin." }];
-    const history = session.messages.map((m) => ({ role: m.role, content: m.content }));
-    if (history.length === 0 || history.every((h) => h.role === "assistant")) {
-      history.push({ role: "user", content: "Begin." });
-    }
-    return history;
-  }
-  // Route insert/append to the note the chat session is bound to, NOT whatever
-  // note happens to be focused right now. Users often click between notes while
-  // an assistant reply is on screen — without this routing, "Insert at cursor"
-  // would silently dump the content into the wrong file.
-  // Build a markdown transcript of the current session and append it to the
-  // bound note. Strips ASK tags (UI affordances, not user-readable content)
-  // and renders agent tool calls as a code-fenced sidebar so the saved record
-  // still shows what the agent did.
   async exportTranscript() {
     var _a;
     const session = this.currentSession();
     if (!session || session.messages.length === 0) {
-      new import_obsidian5.Notice("ogstack: nothing to save \u2014 this chat is empty");
+      new import_obsidian10.Notice("ogstack: nothing to save \u2014 this chat is empty");
       return;
     }
-    const title = session.noteTitle || "Chat";
+    const title = session.title || session.noteTitle || "Chat";
     const stamp = new Date((_a = session.updatedAt) != null ? _a : Date.now()).toLocaleString();
     const lines = [`## ogstack chat \u2014 ${title}`, `*${stamp}*`, ""];
     for (const msg of session.messages) {
@@ -5420,43 +7786,46 @@ ${mentionBlock}` : this.currentSystemPrompt;
         lines.push("**You:**", "", msg.content.trim(), "");
         continue;
       }
+      if (msg.status === "error")
+        continue;
       lines.push("**Assistant:**", "");
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         lines.push("```text");
         for (const t of msg.toolCalls) {
-          const status = t.isError ? "\u2715" : "\u2713";
-          lines.push(`${status} ${t.name}(${formatToolInputForLog(t.input)})`);
+          lines.push(`${t.isError ? "\u2715" : "\u2713"} ${t.name}(${formatToolInputForLog(t.input)})`);
         }
         lines.push("```", "");
       }
       const visible = stripAsks(msg.content).trim();
-      if (visible) {
+      if (visible)
         lines.push(visible, "");
-      }
+      if (msg.status === "partial" || msg.status === "stopped")
+        lines.push(`*(${msg.errorText || msg.status})*`, "");
     }
-    const transcript = lines.join("\n").trimEnd() + "\n";
-    await this.insertIntoNote(transcript, "end");
+    await this.insertIntoNote(lines.join("\n").trimEnd() + "\n", "end");
   }
+  // Route insert/append to the note the chat session is bound to, NOT whatever
+  // note happens to be focused right now.
   async insertIntoNote(content, mode) {
-    var _a, _b, _c, _d, _e, _f;
+    var _a, _b, _c, _d, _e, _f, _g;
     const session = this.currentSession();
-    const targetPath = session == null ? void 0 : session.notePath;
-    const isScratch = !targetPath || targetPath === SCRATCH_NOTE_PATH;
+    const targetPath = session ? (_a = session.boundNotePath) != null ? _a : session.notePath : void 0;
+    const isScratch = isScratchPath(targetPath);
     let editor = null;
     let openedTargetNote = false;
     if (!isScratch && targetPath) {
       const targetFile = this.config.app.vault.getAbstractFileByPath(targetPath);
-      if (targetFile instanceof import_obsidian5.TFile) {
-        const activeView = this.config.app.workspace.getActiveViewOfType(import_obsidian5.MarkdownView);
-        if (activeView && ((_a = activeView.file) == null ? void 0 : _a.path) === targetPath) {
+      if (targetFile instanceof import_obsidian10.TFile) {
+        const activeView = this.config.app.workspace.getActiveViewOfType(import_obsidian10.MarkdownView);
+        if (activeView && ((_b = activeView.file) == null ? void 0 : _b.path) === targetPath) {
           editor = activeView.editor;
         } else {
           const leaf = this.config.app.workspace.getLeaf(false);
           try {
             await leaf.openFile(targetFile);
             openedTargetNote = true;
-            const reopenedView = this.config.app.workspace.getActiveViewOfType(import_obsidian5.MarkdownView);
-            editor = (_b = reopenedView == null ? void 0 : reopenedView.editor) != null ? _b : null;
+            const reopenedView = this.config.app.workspace.getActiveViewOfType(import_obsidian10.MarkdownView);
+            editor = (_c = reopenedView == null ? void 0 : reopenedView.editor) != null ? _c : null;
           } catch (e) {
             editor = null;
           }
@@ -5464,11 +7833,15 @@ ${mentionBlock}` : this.currentSystemPrompt;
       }
     }
     if (!editor) {
-      editor = (_d = (_c = this.config.app.workspace.getActiveViewOfType(import_obsidian5.MarkdownView)) == null ? void 0 : _c.editor) != null ? _d : null;
+      editor = (_e = (_d = this.config.app.workspace.getActiveViewOfType(import_obsidian10.MarkdownView)) == null ? void 0 : _d.editor) != null ? _e : null;
     }
     if (!editor) {
-      await navigator.clipboard.writeText(content);
-      new import_obsidian5.Notice("ogstack: no editor open \u2014 content copied to clipboard");
+      try {
+        await navigator.clipboard.writeText(content);
+        new import_obsidian10.Notice("ogstack: no editor open \u2014 content copied to clipboard");
+      } catch (e) {
+        new import_obsidian10.Notice("ogstack: no editor open and the clipboard is unavailable");
+      }
       return;
     }
     if (mode === "cursor") {
@@ -5480,21 +7853,13 @@ ${mentionBlock}` : this.currentSystemPrompt;
       editor.replaceRange(insert, { line: lastLine, ch: lastLineLen });
     }
     if (openedTargetNote && !isScratch && targetPath) {
-      const name = (_f = (_e = targetPath.split("/").pop()) == null ? void 0 : _e.replace(/\.md$/, "")) != null ? _f : targetPath;
-      new import_obsidian5.Notice(`ogstack: inserted into ${name}`);
+      const name = (_g = (_f = targetPath.split("/").pop()) == null ? void 0 : _f.replace(/\.md$/, "")) != null ? _g : targetPath;
+      new import_obsidian10.Notice(`ogstack: inserted into ${name}`);
     }
   }
-  // ── Compaction ───────────────────────────────────────────────────
-  estimateTokens() {
-    const session = this.currentSession();
-    if (!session)
-      return 0;
-    return Math.floor(
-      session.messages.reduce((sum, m) => sum + m.content.length, 0) * ESTIMATED_TOKENS_PER_CHAR
-    );
-  }
+  // ── Compaction (A7/A15) ──────────────────────────────────────────
   maybePromptCompaction() {
-    const tokens = this.estimateTokens();
+    const tokens = sessionTokens(this.currentSession());
     if (tokens < this.config.settings.compactionThreshold)
       return;
     if (this.toolbar.querySelector(".gstack-bar2-compact-prompt"))
@@ -5511,84 +7876,41 @@ ${mentionBlock}` : this.currentSystemPrompt;
   }
   async compactConversation() {
     const session = this.currentSession();
-    if (!session || session.messages.length < 4)
+    if (!session || !splitForCompaction(session.messages)) {
+      new import_obsidian10.Notice("ogstack: nothing to compact yet \u2014 a chat needs at least 4 messages.");
       return;
-    const toSummarize = session.messages.slice(0, -2);
-    const recent = session.messages.slice(-2);
-    const text = toSummarize.map((m, i) => {
-      var _a;
-      const tag = `turn-${i + 1} ${m.role}`;
-      const toolLines = ((_a = m.toolCalls) != null ? _a : []).map((t) => `  [tool: ${t.name}(${formatToolInputForLog(t.input)}) \u2192 ${t.isError ? "ERROR" : truncateForLog(t.output, 200)}]`).join("\n");
-      const body = toolLines ? `${toolLines}
-${m.content}` : m.content;
-      return `[${tag}]
-${body}
-[/${tag}]`;
-    }).join("\n\n");
-    const compactionPrompt = `Summarize the following conversation into a compact set of key points. Preserve all decisions, facts the user shared, conclusions reached, AND every distinct vault note already explored or modified by agent tools (so the agent doesn't re-read them later). Be brief.
-
-${text}`;
-    const statusEl = this.appendStatusMessage("Compacting older messages\u2026");
+    }
+    if (this.isBusy()) {
+      new import_obsidian10.Notice("ogstack: wait for the current reply to finish before compacting.");
+      return;
+    }
+    const job = this.registry.begin(session.id, COMPACT_LABEL);
+    if (!job)
+      return;
     try {
-      const provider = getProvider(this.config.settings, getVaultBasePath(this.config.app));
-      let summary = "";
-      const stream = provider.stream({
-        systemPrompt: "You compress conversations losslessly into concise bullet points.",
-        userMessage: compactionPrompt
-      });
-      for await (const token of stream)
-        summary += token;
-      statusEl.remove();
-      await this.config.chatStore.replaceSessionMessages(session.id, [
-        { role: "assistant", content: `**[Earlier conversation, compacted]**
-
-${summary}`, timestamp: Date.now() },
-        ...recent
-      ]);
-      this.setState("done");
-      await this.renderConversation();
+      if (!this.checkReady())
+        return;
+      if (!await this.ensureDisclosure())
+        return;
+      const result = await compactSession(
+        { app: this.config.app, settings: this.config.settings, store: this.config.chatStore },
+        job,
+        session.id
+      );
+      new import_obsidian10.Notice(
+        result.ok ? `ogstack: compacted ${result.removed} older messages (backup: ${result.backupPath})` : `ogstack: chat not compacted \u2014 ${result.reason}`
+      );
     } catch (err2) {
-      statusEl.textContent = `\u2715 Compaction failed: ${err2.message}`;
+      new import_obsidian10.Notice(`ogstack: chat not compacted \u2014 ${describeProviderError(err2)}`);
+    } finally {
+      this.registry.end(job);
+      if (!this.destroyed) {
+        this.renderSig = "";
+        void this.renderConversation();
+      }
     }
   }
 };
-function isOtherLikeOption(label) {
-  const s = label.trim().toLowerCase();
-  if (!s)
-    return false;
-  const head = s.replace(/\s*\([^)]*\)\s*$/, "").trim();
-  return head === "other" || head === "something else" || head === "none of the above" || head === "n/a" || head === "na";
-}
-function parseAskBody(body) {
-  const trimmed = body.trim();
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const obj = JSON.parse(trimmed);
-      const q = typeof obj.question === "string" ? obj.question.trim() : "";
-      if (q) {
-        const rawType = obj.type;
-        const type = rawType === "multi" || rawType === "multiple" || rawType === "checkbox" ? "multi" : rawType === "single" || rawType === "radio" || rawType === "choice" ? "single" : "text";
-        const options = Array.isArray(obj.options) ? obj.options.map((o) => String(o)).filter((s) => s.length > 0) : [];
-        const finalType = type === "text" && options.length > 0 ? "single" : type;
-        const allowOther = options.length > 0 && obj.allowOther !== false;
-        return { question: q, type: finalType, options, allowOther };
-      }
-    } catch (e) {
-    }
-  }
-  return { question: trimmed, type: "text", options: [], allowOther: false };
-}
-function extractAsks(text) {
-  const out = [];
-  ASK_PATTERN.lastIndex = 0;
-  let m;
-  while ((m = ASK_PATTERN.exec(text)) !== null) {
-    const q = m[1].trim();
-    if (q)
-      out.push(q);
-  }
-  return out;
-}
 function formatToolInputForLog(input) {
   const keys = Object.keys(input);
   if (keys.length === 0)
@@ -5617,1197 +7939,12 @@ function formatToolInput(input) {
 function truncate(s, n) {
   return s.length > n ? s.slice(0, n - 1) + "\u2026" : s;
 }
-function getVaultBasePath(app) {
-  const adapter = app.vault.adapter;
-  if (typeof adapter.getBasePath === "function")
-    return adapter.getBasePath();
-  if (typeof adapter.basePath === "string")
-    return adapter.basePath;
-  return void 0;
-}
-function stripAsks(text) {
-  return text.replace(ASK_PATTERN, "").trim();
-}
-function isLocalOrCliProvider2(p) {
-  return p === "ollama" || p === "claude-cli" || p === "codex-cli" || p === "gemini-cli";
-}
-function formatProviderError(e, provider) {
-  var _a, _b, _c;
-  if (e.name === "AbortError" || e.message === "timeout")
-    return "Timed out after 120s.";
-  if (e.status === 401)
-    return "Invalid API key \u2014 check Settings \u2192 ogstack.";
-  if (e.status === 0)
-    return `Cannot reach ${provider}. ${(_a = e.body) != null ? _a : ""}`.trim();
-  if (e.status && e.status >= 400)
-    return `Provider error ${e.status}: ${(_b = e.body) != null ? _b : "no detail"}`;
-  return (_c = e.message) != null ? _c : `Could not reach ${provider}.`;
-}
-
-// src/chat-store.ts
-var import_obsidian6 = require("obsidian");
-
-// src/yaml-mini.ts
-function parseYamlFrontmatter(input) {
-  var _a, _b;
-  const out = {};
-  const lines = input.split(/\r?\n/);
-  let i = 0;
-  while (i < lines.length) {
-    const rawLine = lines[i];
-    const trimmedFull = stripTrailingComment(rawLine).trim();
-    if (trimmedFull === "") {
-      i++;
-      continue;
-    }
-    if (/^\s/.test(rawLine)) {
-      i++;
-      continue;
-    }
-    const colonIdx = findKeyColon(trimmedFull);
-    if (colonIdx <= 0)
-      return null;
-    const key = trimmedFull.slice(0, colonIdx).trim();
-    if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(key))
-      return null;
-    if (Object.prototype.hasOwnProperty.call(out, key))
-      return null;
-    const rawValue = trimmedFull.slice(colonIdx + 1).trim();
-    const header = parseBlockHeader(rawValue);
-    if (header) {
-      const folded = header.folded;
-      i++;
-      const collected = [];
-      let baseIndent = header.indent > 0 ? header.indent : -1;
-      while (i < lines.length) {
-        const ln = lines[i];
-        if (ln.trim() === "") {
-          collected.push("");
-          i++;
-          continue;
-        }
-        const indent = (_b = (_a = ln.match(/^(\s*)/)) == null ? void 0 : _a[1].length) != null ? _b : 0;
-        if (indent === 0)
-          break;
-        if (baseIndent === -1)
-          baseIndent = indent;
-        if (indent < baseIndent)
-          break;
-        collected.push(ln.slice(baseIndent));
-        i++;
-      }
-      let trailing = 0;
-      while (collected.length && collected[collected.length - 1] === "") {
-        collected.pop();
-        trailing++;
-      }
-      let text = folded ? collected.join(" ").replace(/\s+/g, " ").trim() : collected.join("\n");
-      if (header.chomp === "keep" && collected.length > 0)
-        text += "\n".repeat(trailing + 1);
-      out[key] = text;
-      continue;
-    }
-    if (rawValue.startsWith("[") && !flowClosed(rawValue)) {
-      let acc = rawValue;
-      i++;
-      let closed = false;
-      while (i < lines.length) {
-        const piece = stripTrailingComment(lines[i]).trim();
-        i++;
-        if (piece === "")
-          continue;
-        acc += " " + piece;
-        if (flowClosed(acc)) {
-          closed = true;
-          break;
-        }
-      }
-      if (!closed)
-        return null;
-      out[key] = normalizeFlowList(acc);
-      continue;
-    }
-    if (rawValue === "") {
-      i++;
-      const items = [];
-      let consumed = false;
-      while (i < lines.length) {
-        const ln = lines[i];
-        if (ln.trim() === "") {
-          i++;
-          continue;
-        }
-        if (!/^\s/.test(ln))
-          break;
-        const m = stripTrailingComment(ln).trim().match(/^-\s*(.*)$/);
-        if (m) {
-          let v = m[1].trim();
-          if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) {
-            v = v.slice(1, -1);
-          }
-          items.push(v);
-          consumed = true;
-          i++;
-          continue;
-        }
-        i++;
-      }
-      out[key] = consumed ? `[${items.join(", ")}]` : "";
-      continue;
-    }
-    const parsed = parseScalar(rawValue);
-    if (parsed === null)
-      return null;
-    out[key] = parsed;
-    i++;
-  }
-  return out;
-}
-function stripTrailingComment(line) {
-  let inSingle = false;
-  let inDouble = false;
-  let escape = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (escape) {
-      escape = false;
-      continue;
-    }
-    if (c === "\\" && inDouble) {
-      escape = true;
-      continue;
-    }
-    if (c === "'" && !inDouble)
-      inSingle = !inSingle;
-    else if (c === '"' && !inSingle)
-      inDouble = !inDouble;
-    else if (c === "#" && !inSingle && !inDouble) {
-      if (i === 0 || /\s/.test(line[i - 1]))
-        return line.slice(0, i);
-    }
-  }
-  return line;
-}
-function findKeyColon(line) {
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] !== ":")
-      continue;
-    if (i + 1 === line.length)
-      return i;
-    const next = line[i + 1];
-    if (next === " " || next === "	")
-      return i;
-  }
-  return -1;
-}
-function parseScalar(s) {
-  if (s === "")
-    return "";
-  const c = s[0];
-  if (c === '"' || c === "'")
-    return parseQuoted(s, c);
-  return s;
-}
-function parseQuoted(s, quote) {
-  if (s.length < 2 || s[s.length - 1] !== quote)
-    return null;
-  const body = s.slice(1, -1);
-  if (quote === "'") {
-    return body.replace(/''/g, "'");
-  }
-  let out = "";
-  let i = 0;
-  while (i < body.length) {
-    const ch = body[i];
-    if (ch === "\\" && i + 1 < body.length) {
-      const next = body[i + 1];
-      if (next === "n")
-        out += "\n";
-      else if (next === "t")
-        out += "	";
-      else if (next === "r")
-        out += "\r";
-      else
-        out += next;
-      i += 2;
-    } else {
-      out += ch;
-      i++;
-    }
-  }
-  return out;
-}
-function parseBlockHeader(raw) {
-  var _a, _b;
-  const m = raw.match(/^([|>])(?:([+-])(\d?)|(\d)([+-]?))?$/);
-  if (!m)
-    return null;
-  const chompCh = (_b = (_a = m[2]) != null ? _a : m[5]) != null ? _b : "";
-  const digit = m[3] || m[4] || "";
-  return {
-    folded: m[1] === ">",
-    chomp: chompCh === "+" ? "keep" : chompCh === "-" ? "strip" : "clip",
-    indent: digit ? parseInt(digit, 10) : 0
-  };
-}
-function flowClosed(text) {
-  let depth = 0;
-  let inSingle = false;
-  let inDouble = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\\" && inDouble) {
-      i++;
-      continue;
-    }
-    if (c === "'" && !inDouble)
-      inSingle = !inSingle;
-    else if (c === '"' && !inSingle)
-      inDouble = !inDouble;
-    else if (!inSingle && !inDouble) {
-      if (c === "[")
-        depth++;
-      else if (c === "]") {
-        depth--;
-        if (depth === 0)
-          return true;
-      }
-    }
-  }
-  return false;
-}
-function normalizeFlowList(text) {
-  return text.replace(/\s+/g, " ").replace(/\[\s+/g, "[").replace(/,\s*\]/g, "]").replace(/\s+\]/g, "]").trim();
-}
-
-// src/chat-store.ts
-var MESSAGE_STATUSES = ["ok", "error", "partial", "stopped"];
-var CHATS_FOLDER = "_agent/chats";
-var BACKUPS_FOLDER = `${CHATS_FOLDER}/backups`;
-var MAX_STORED_TOOL_OUTPUT = 2e3;
-var TRASH_TTL_MS = 3e4;
-var SCRATCH_NOTE_PATH2 = "__ogstack_scratch__";
-var MSG_DELIM_RX = /<!--\s*ogstack:msg\s+role=(user|assistant)\s+time=(\d+)\s*-->\r?\n?/g;
-var META_BLOCK_RX = /^<!--\s*ogstack:meta\s+(\{[^\r\n]*\})\s*-->\r?\n?/;
-var TOOLS_BLOCK_RX = /^<!--\s*ogstack:tools\r?\n([\s\S]*?)\r?\n-->\r?\n?/;
-var FM_RX = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
-var ChatStore = class {
-  constructor(plugin) {
-    this.plugin = plugin;
-    this.sessions = [];
-    this.sessionPaths = /* @__PURE__ */ new Map();
-    // sessionId -> file path
-    this.listeners = /* @__PURE__ */ new Set();
-    // Per-session write queues (A19): writes to one session never overlap.
-    this.queues = /* @__PURE__ */ new Map();
-    this.pendingWrites = /* @__PURE__ */ new Map();
-    // What we last wrote or read for each file; used to spot outside changes.
-    this.known = /* @__PURE__ */ new Map();
-    // Extra files carrying the same session id (sync conflict copies), per id.
-    this.duplicatePaths = /* @__PURE__ */ new Map();
-    this.trash = /* @__PURE__ */ new Map();
-  }
-  async load() {
-    await this.migrateFromDataJsonIfNeeded();
-    await this.ensureChatsFolder();
-    await this.scanFolder();
-  }
-  onChange(fn) {
-    this.listeners.add(fn);
-    return () => {
-      this.listeners.delete(fn);
-    };
-  }
-  notify() {
-    for (const l of this.listeners) {
-      try {
-        l();
-      } catch (e) {
-      }
-    }
-  }
-  getSessions() {
-    return [...this.sessions].sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-  getSessionsForNote(notePath) {
-    return this.sessions.filter((s) => s.notePath === notePath).sort((a, b) => b.updatedAt - a.updatedAt);
-  }
-  getSession(id) {
-    return this.sessions.find((s) => s.id === id);
-  }
-  async createSession(notePath, noteTitle2) {
-    const session = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      notePath,
-      noteTitle: noteTitle2,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      messages: []
-    };
-    this.sessions.push(session);
-    const path = this.buildFilePath(session);
-    this.sessionPaths.set(session.id, path);
-    await this.writeSessionFile(session, { path });
-    this.notify();
-    return session;
-  }
-  // Lazy flow (A57): UIs show an empty state without a session and call this when
-  // the first message is about to be sent. Returns the existing session when
-  // `existingId` still resolves, otherwise creates one. Nothing is written until then.
-  async getOrCreateSessionForFirstMessage(notePath, noteTitle2, existingId) {
-    if (existingId) {
-      const found = this.getSession(existingId);
-      if (found)
-        return found;
-    }
-    return this.createSession(notePath, noteTitle2);
-  }
-  // Scratch chats (no note) are unlimited; each call starts a fresh one.
-  async createScratchSession(noteTitle2 = "Scratch") {
-    return this.createSession(SCRATCH_NOTE_PATH2, noteTitle2);
-  }
-  // Removes sessions with no messages (leftovers from the old eager flow).
-  // Never called automatically. `exceptId` keeps the one currently on screen.
-  async deleteEmptySessions(exceptId) {
-    const empties = this.sessions.filter((s) => s.messages.length === 0 && s.id !== exceptId);
-    for (const s of empties)
-      await this.deleteSession(s.id);
-    return empties.length;
-  }
-  async addMessage(sessionId, role, content, toolCalls) {
-    const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      throw new Error(`Session ${sessionId} not found`);
-    const msg = {
-      role,
-      content,
-      timestamp: Date.now(),
-      ...toolCalls && toolCalls.length > 0 ? { toolCalls } : {}
-    };
-    session.messages.push(msg);
-    session.updatedAt = Date.now();
-    await this.writeSessionFile(session);
-    this.notify();
-    return msg;
-  }
-  async updateLastAssistantMessage(sessionId, content) {
-    const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      return;
-    const last = session.messages[session.messages.length - 1];
-    if ((last == null ? void 0 : last.role) === "assistant") {
-      last.content = content;
-      session.updatedAt = Date.now();
-      await this.writeSessionFile(session);
-      this.notify();
-    }
-  }
-  // Messages to send back to the provider on the next turn: drops failed turns
-  // and empty assistant placeholders so they don't poison the history.
-  getMessagesForReplay(session) {
-    return getMessagesForReplay(session);
-  }
-  // Stick (or unstick) an agent skill on a session. Once stuck, free-text
-  // follow-ups continue the agent loop with this skill until cleared or a new
-  // skill is run.
-  async setAgentSkill(sessionId, skillName) {
-    const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      return;
-    if (session.agentSkillName === skillName)
-      return;
-    if (skillName)
-      session.agentSkillName = skillName;
-    else
-      delete session.agentSkillName;
-    session.updatedAt = Date.now();
-    await this.writeSessionFile(session);
-    this.notify();
-  }
-  async replaceSessionMessages(sessionId, messages) {
-    const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      return;
-    session.messages = messages;
-    session.updatedAt = Date.now();
-    await this.writeSessionFile(session, { replace: true });
-    this.notify();
-  }
-  // Copy a session's file to _agent/chats/backups/<file>.<timestamp>.bak.md before a
-  // destructive rewrite (compaction). Returns the backup path, or null when the
-  // backup could not be made — callers must then refuse to proceed.
-  async backupSession(id) {
-    var _a;
-    const session = this.getSession(id);
-    const path = this.sessionPaths.get(id);
-    if (!session || !path)
-      return null;
-    try {
-      await ((_a = this.queues.get(id)) == null ? void 0 : _a.catch(() => void 0));
-      const adapter = this.plugin.app.vault.adapter;
-      let content;
-      try {
-        content = await adapter.exists(path) ? await adapter.read(path) : serializeChat(session);
-      } catch (e) {
-        content = serializeChat(session);
-      }
-      return await this.writeBackupFile(path, content, "bak");
-    } catch (err2) {
-      console.warn(`ogstack: could not back up chat ${id}`, err2);
-      return null;
-    }
-  }
-  async deleteSession(id) {
-    const path = this.sessionPaths.get(id);
-    this.sessions = this.sessions.filter((s) => s.id !== id);
-    this.sessionPaths.delete(id);
-    if (path) {
-      this.known.delete(path);
-      try {
-        const adapter = this.plugin.app.vault.adapter;
-        if (await adapter.exists(path))
-          await adapter.remove(path);
-      } catch (err2) {
-        console.warn(`ogstack: could not delete chat file ${path}`, err2);
-      }
-    }
-    this.notify();
-  }
-  // ── Chat management (A45) ───────────────────────────────────────
-  // Rename a chat. An empty or blank title clears it (display falls back to the
-  // auto title). Does not change updatedAt, so the list order stays put.
-  async setTitle(id, title) {
-    const session = this.getSession(id);
-    if (!session)
-      return;
-    const t = title.trim();
-    if (t)
-      session.title = t;
-    else
-      delete session.title;
-    await this.writeSessionFile(session);
-    this.notify();
-  }
-  // Title to show in lists: explicit title, else derived from the first user
-  // message, else the note title. Derived titles are never persisted.
-  getDisplayTitle(session) {
-    return displayTitleOf(session);
-  }
-  // Flips the pin flag and returns the new state (undefined when no such chat).
-  async togglePin(id) {
-    const session = this.getSession(id);
-    if (!session)
-      return void 0;
-    if (session.pinned)
-      delete session.pinned;
-    else
-      session.pinned = true;
-    await this.writeSessionFile(session);
-    this.notify();
-    return !!session.pinned;
-  }
-  // Case-insensitive search over titles and message text. Every whitespace
-  // separated term must match somewhere. Empty query returns every chat.
-  searchSessions(query) {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const all = this.getSessions();
-    if (terms.length === 0)
-      return all;
-    return all.filter((s) => {
-      var _a;
-      const hay = [(_a = s.title) != null ? _a : "", displayTitleOf(s), s.noteTitle, ...s.messages.map((m) => m.content)].join("\n").toLowerCase();
-      return terms.every((t) => hay.includes(t));
-    });
-  }
-  // Short plain-text preview of the latest message, tags and markdown stripped.
-  previewOf(session, maxLen = 100) {
-    return previewOf2(session, maxLen);
-  }
-  // Soft delete: removes the chat (file included) but keeps an in-memory snapshot
-  // for TRASH_TTL_MS so a UI "undo" toast can bring it back. Returns the token.
-  async trashSession(id) {
-    var _a, _b;
-    const session = this.getSession(id);
-    if (!session)
-      return null;
-    this.purgeTrash();
-    const path = (_a = this.sessionPaths.get(id)) != null ? _a : this.buildFilePath(session);
-    await ((_b = this.queues.get(id)) == null ? void 0 : _b.catch(() => void 0));
-    const token = `trash-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    this.trash.set(token, { session, path, expires: Date.now() + TRASH_TTL_MS });
-    await this.deleteSession(id);
-    return token;
-  }
-  async restoreSession(token) {
-    this.purgeTrash();
-    const entry = this.trash.get(token);
-    if (!entry)
-      return null;
-    this.trash.delete(token);
-    const { session, path } = entry;
-    const existing = this.getSession(session.id);
-    if (existing)
-      return existing;
-    this.sessions.push(session);
-    this.sessionPaths.set(session.id, path);
-    await this.writeSessionFile(session, { path, replace: true });
-    this.notify();
-    return session;
-  }
-  purgeTrash() {
-    const now = Date.now();
-    for (const [t, e] of this.trash)
-      if (e.expires <= now)
-        this.trash.delete(t);
-  }
-  // One markdown document containing every chat, newest first.
-  exportAll() {
-    var _a;
-    const out = ["# ogstack chat export", ""];
-    for (const s of this.getSessions()) {
-      out.push(`## ${displayTitleOf(s).replace(/\n+/g, " ")}`);
-      out.push(
-        `- note: ${s.notePath === SCRATCH_NOTE_PATH2 ? "(none)" : s.notePath}`,
-        `- created: ${new Date(s.createdAt).toISOString()}`,
-        `- updated: ${new Date(s.updatedAt).toISOString()}`,
-        ""
-      );
-      for (const m of s.messages) {
-        out.push(`**${m.role}** (${new Date(m.timestamp).toISOString()})`, "", m.content, "");
-        if ((_a = m.toolCalls) == null ? void 0 : _a.length)
-          out.push(`_tools: ${m.toolCalls.map((t) => t.name).join(", ")}_`, "");
-      }
-    }
-    return out.join("\n");
-  }
-  // ── Note rename / delete (A18) ──────────────────────────────────
-  // Follow a renamed note: sessions attached to oldPath (or bound to it, or
-  // mentioning it) move to newPath; matching sessions also adopt newTitle.
-  // Also handles a renamed folder (paths under oldPath/ get the new prefix).
-  // Returns the number of sessions changed.
-  async handleNoteRename(oldPath, newPath, newTitle) {
-    var _a;
-    const remap = (p) => {
-      if (!p)
-        return p;
-      if (p === oldPath)
-        return newPath;
-      if (p.startsWith(oldPath + "/"))
-        return newPath + p.slice(oldPath.length);
-      return p;
-    };
-    const changed = [];
-    for (const s of this.sessions) {
-      let dirty = false;
-      if (s.notePath !== SCRATCH_NOTE_PATH2) {
-        const np = remap(s.notePath);
-        if (np !== s.notePath) {
-          s.noteTitle = s.notePath === oldPath ? newTitle : basename(np);
-          s.notePath = np;
-          delete s.orphaned;
-          dirty = true;
-        }
-      }
-      const bp = remap(s.boundNotePath);
-      if (bp !== s.boundNotePath) {
-        s.boundNotePath = bp;
-        dirty = true;
-      }
-      if ((_a = s.mentionedPaths) == null ? void 0 : _a.some((p) => remap(p) !== p)) {
-        s.mentionedPaths = s.mentionedPaths.map((p) => remap(p));
-        dirty = true;
-      }
-      if (dirty)
-        changed.push(s);
-    }
-    for (const s of changed)
-      await this.writeSessionFile(s);
-    if (changed.length > 0)
-      this.notify();
-    return changed.length;
-  }
-  // A note (or folder) was deleted: flag its chats as orphaned. Never deletes.
-  async handleNoteDelete(path) {
-    const changed = this.sessions.filter(
-      (s) => s.notePath !== SCRATCH_NOTE_PATH2 && !s.orphaned && (s.notePath === path || s.notePath.startsWith(path + "/"))
-    );
-    for (const s of changed) {
-      s.orphaned = true;
-      await this.writeSessionFile(s);
-    }
-    if (changed.length > 0)
-      this.notify();
-    return changed.length;
-  }
-  // A note appeared at a path (e.g. restored from trash): its chats are no longer orphans.
-  async handleNoteCreate(path) {
-    const changed = this.sessions.filter((s) => s.orphaned && s.notePath === path);
-    for (const s of changed) {
-      delete s.orphaned;
-      await this.writeSessionFile(s);
-    }
-    if (changed.length > 0)
-      this.notify();
-    return changed.length;
-  }
-  getOrphanedSessions() {
-    return this.getSessions().filter((s) => s.orphaned);
-  }
-  // Explicit cleanup, only ever called from a user action. Returns how many were removed.
-  async deleteOrphans() {
-    const orphans = this.getOrphanedSessions();
-    for (const s of orphans)
-      await this.deleteSession(s.id);
-    return orphans.length;
-  }
-  // ── Outside changes (A19) ───────────────────────────────────────
-  // True when a vault path is a chat file this store owns (backups excluded).
-  isChatFilePath(path) {
-    return path.startsWith(CHATS_FOLDER + "/") && !path.startsWith(BACKUPS_FOLDER + "/") && !path.slice(CHATS_FOLDER.length + 1).includes("/") && path.endsWith(".md");
-  }
-  // Vault event entry point. With a path: re-read that one file; without: rescan
-  // the whole folder. Echoes of our own writes are recognised and ignored.
-  async reloadFromDisk(path) {
-    var _a, _b;
-    try {
-      if (path === void 0) {
-        await this.scanFolder();
-        this.notify();
-        return;
-      }
-      if (!this.isChatFilePath(path))
-        return;
-      const adapter = this.plugin.app.vault.adapter;
-      if (!await adapter.exists(path)) {
-        await this.reloadFromDisk();
-        return;
-      }
-      const content = await adapter.read(path);
-      if (((_a = this.known.get(path)) == null ? void 0 : _a.content) === content)
-        return;
-      const parsed = parseChatFile(content);
-      if (!parsed)
-        return;
-      const existing = this.getSession(parsed.id);
-      if (existing && this.sessionPaths.get(parsed.id) === path && !this.duplicatePaths.has(parsed.id)) {
-        await this.rememberFile(path, content);
-        if (((_b = this.pendingWrites.get(parsed.id)) != null ? _b : 0) > 0) {
-          adoptSession(existing, mergeSessions(existing, parsed));
-        } else {
-          adoptSession(existing, parsed);
-        }
-        this.notify();
-        return;
-      }
-      await this.scanFolder();
-      this.notify();
-    } catch (err2) {
-      console.warn(`ogstack: could not reload chat file ${path != null ? path : "(folder)"}`, err2);
-    }
-  }
-  // ── File I/O ────────────────────────────────────────────────────
-  async ensureChatsFolder() {
-    const adapter = this.plugin.app.vault.adapter;
-    if (!await adapter.exists("_agent")) {
-      try {
-        await adapter.mkdir("_agent");
-      } catch (e) {
-      }
-    }
-    if (!await adapter.exists(CHATS_FOLDER)) {
-      try {
-        await adapter.mkdir(CHATS_FOLDER);
-      } catch (e) {
-      }
-    }
-  }
-  // Reads every chat file, resolves duplicate ids deterministically, and
-  // reconciles the in-memory cache. Sessions with writes in flight are merged,
-  // not replaced, so a rescan can never drop unsaved local turns.
-  async scanFolder() {
-    var _a, _b, _c;
-    const adapter = this.plugin.app.vault.adapter;
-    if (!await adapter.exists(CHATS_FOLDER))
-      return;
-    const listing = await adapter.list(CHATS_FOLDER);
-    const mdFiles = listing.files.filter((f) => this.isChatFilePath(f)).sort();
-    const results = await Promise.allSettled(
-      mdFiles.map(async (filePath) => ({ filePath, content: await adapter.read(filePath) }))
-    );
-    const byId = /* @__PURE__ */ new Map();
-    for (const r of results) {
-      if (r.status === "rejected") {
-        console.warn("ogstack: could not read a chat file during scan", r.reason);
-        continue;
-      }
-      const { filePath, content } = r.value;
-      try {
-        const session = parseChatFile(content);
-        if (!session)
-          continue;
-        const list = (_a = byId.get(session.id)) != null ? _a : [];
-        list.push({ filePath, content, session });
-        byId.set(session.id, list);
-      } catch (err2) {
-        console.warn(`ogstack: could not parse chat file ${filePath}`, err2);
-      }
-    }
-    const loaded = [];
-    this.duplicatePaths.clear();
-    for (const [id, entries] of byId) {
-      entries.sort(
-        (a, b) => b.session.updatedAt - a.session.updatedAt || b.session.messages.length - a.session.messages.length || (a.filePath < b.filePath ? -1 : a.filePath > b.filePath ? 1 : 0)
-      );
-      const winner = entries[0];
-      let resolved = winner.session;
-      for (const loser of entries.slice(1))
-        resolved = mergeSessions(resolved, loser.session);
-      if (entries.length > 1)
-        this.duplicatePaths.set(id, entries.slice(1).map((e) => e.filePath));
-      const existing = this.getSession(id);
-      const pending = ((_b = this.pendingWrites.get(id)) != null ? _b : 0) > 0;
-      if (existing) {
-        adoptSession(existing, pending ? mergeSessions(existing, resolved) : resolved);
-        loaded.push(existing);
-      } else {
-        loaded.push(resolved);
-      }
-      this.sessionPaths.set(id, winner.filePath);
-      await this.rememberFile(winner.filePath, winner.content);
-    }
-    for (const s of this.sessions) {
-      if (!byId.has(s.id) && ((_c = this.pendingWrites.get(s.id)) != null ? _c : 0) > 0)
-        loaded.push(s);
-    }
-    for (const id of [...this.sessionPaths.keys()]) {
-      if (!loaded.some((s) => s.id === id)) {
-        const p = this.sessionPaths.get(id);
-        this.sessionPaths.delete(id);
-        if (p)
-          this.known.delete(p);
-      }
-    }
-    this.sessions = loaded;
-  }
-  buildFilePath(session) {
-    const slug = session.notePath === SCRATCH_NOTE_PATH2 || !session.notePath ? "_scratch" : slugify(session.noteTitle || basename(session.notePath));
-    return `${CHATS_FOLDER}/${slug}__${session.id}.md`;
-  }
-  async statMtime(path) {
-    const adapter = this.plugin.app.vault.adapter;
-    if (typeof adapter.stat !== "function")
-      return void 0;
-    try {
-      const st = await adapter.stat(path);
-      return st ? st.mtime : null;
-    } catch (e) {
-      return void 0;
-    }
-  }
-  async rememberFile(path, content) {
-    const mtime = await this.statMtime(path);
-    this.known.set(path, { content, ...typeof mtime === "number" ? { mtime } : {} });
-  }
-  // Returns the on-disk content when it changed since we last wrote/read it
-  // (mtime fast path, content comparison as the authority), else null.
-  async externalChange(path) {
-    const adapter = this.plugin.app.vault.adapter;
-    const known = this.known.get(path);
-    const mtime = await this.statMtime(path);
-    if (mtime === null)
-      return null;
-    if (known && typeof mtime === "number" && known.mtime === mtime)
-      return null;
-    if (!await adapter.exists(path))
-      return null;
-    const disk = await adapter.read(path);
-    if (known && disk === known.content) {
-      if (typeof mtime === "number")
-        this.known.set(path, { content: disk, mtime });
-      return null;
-    }
-    return disk;
-  }
-  // Queue a write for this session. Serialization happens when the write runs,
-  // so queued writes always persist the newest in-memory state.
-  writeSessionFile(session, opts = {}) {
-    var _a, _b;
-    const id = session.id;
-    const prev = (_a = this.queues.get(id)) != null ? _a : Promise.resolve();
-    this.pendingWrites.set(id, ((_b = this.pendingWrites.get(id)) != null ? _b : 0) + 1);
-    const run = prev.catch(() => void 0).then(() => this.doWrite(session, opts));
-    this.queues.set(id, run);
-    const done = () => {
-      var _a2;
-      const n = ((_a2 = this.pendingWrites.get(id)) != null ? _a2 : 1) - 1;
-      if (n <= 0)
-        this.pendingWrites.delete(id);
-      else
-        this.pendingWrites.set(id, n);
-      if (this.queues.get(id) === run)
-        this.queues.delete(id);
-    };
-    run.then(done, done);
-    return run;
-  }
-  async doWrite(session, opts) {
-    var _a, _b;
-    const adapter = this.plugin.app.vault.adapter;
-    const path = (_b = (_a = opts.path) != null ? _a : this.sessionPaths.get(session.id)) != null ? _b : this.buildFilePath(session);
-    this.sessionPaths.set(session.id, path);
-    await this.ensureChatsFolder();
-    let merged = false;
-    const disk = await this.externalChange(path);
-    if (disk !== null) {
-      const remote = parseChatFile(disk);
-      if (opts.replace || !remote || remote.id !== session.id) {
-        try {
-          await this.writeBackupFile(path, disk, "conflict");
-        } catch (err2) {
-          console.warn(`ogstack: could not save conflict copy of ${path}`, err2);
-        }
-      } else {
-        adoptSession(session, mergeSessions(session, remote));
-        merged = true;
-      }
-    }
-    const content = serializeChat(session);
-    await adapter.write(path, content);
-    await this.rememberFile(path, content);
-    if (merged)
-      this.notify();
-  }
-  async writeBackupFile(sourcePath, content, kind) {
-    var _a;
-    const adapter = this.plugin.app.vault.adapter;
-    await this.ensureChatsFolder();
-    if (!await adapter.exists(BACKUPS_FOLDER)) {
-      try {
-        await adapter.mkdir(BACKUPS_FOLDER);
-      } catch (e) {
-      }
-    }
-    const file = ((_a = sourcePath.split("/").pop()) != null ? _a : sourcePath).replace(/\.md$/, "");
-    const stamp = Date.now();
-    let dest = `${BACKUPS_FOLDER}/${file}.${stamp}.${kind}.md`;
-    for (let n = 1; await adapter.exists(dest); n++) {
-      dest = `${BACKUPS_FOLDER}/${file}.${stamp}-${n}.${kind}.md`;
-    }
-    await adapter.write(dest, content);
-    if (kind === "bak" && await adapter.read(dest) !== content) {
-      throw new Error("backup verification failed");
-    }
-    return dest;
-  }
-  // ── Migration ──────────────────────────────────────────────────
-  async migrateFromDataJsonIfNeeded() {
-    const data = await this.plugin.loadData();
-    const old = data == null ? void 0 : data.chatSessions;
-    if (!old || !Array.isArray(old) || old.length === 0)
-      return;
-    await this.ensureChatsFolder();
-    const adapter = this.plugin.app.vault.adapter;
-    let migrated = 0;
-    for (const session of old) {
-      if (!(session == null ? void 0 : session.id))
-        continue;
-      const path = `${CHATS_FOLDER}/${session.notePath === SCRATCH_NOTE_PATH2 || !session.notePath ? "_scratch" : slugify(session.noteTitle || basename(session.notePath))}__${session.id}.md`;
-      try {
-        if (await adapter.exists(path))
-          continue;
-        await adapter.write(path, serializeChat(session));
-        migrated++;
-      } catch (err2) {
-        console.warn(`ogstack: failed migrating session ${session.id}`, err2);
-      }
-    }
-    const rest = { ...data != null ? data : {} };
-    delete rest.chatSessions;
-    await this.plugin.saveData(rest);
-    if (migrated > 0) {
-      console.log(`ogstack: migrated ${migrated} chat session(s) to ${CHATS_FOLDER}/`);
-    }
-  }
-};
-function registerChatStoreEvents(plugin) {
-  const vault = plugin.app.vault;
-  const store = () => plugin.chatStore;
-  const inBackups = (p) => p.startsWith(BACKUPS_FOLDER + "/");
-  const isChatsArea = (p) => p.startsWith(CHATS_FOLDER + "/") || p === CHATS_FOLDER;
-  const isNote = (f) => f instanceof import_obsidian6.TFile && f.extension === "md";
-  const guard = (p) => {
-    p.catch((e) => console.warn("ogstack: chat store event failed", e));
-  };
-  plugin.registerEvent(vault.on("create", (file) => {
-    if (isChatsArea(file.path)) {
-      if (store().isChatFilePath(file.path))
-        guard(store().reloadFromDisk(file.path));
-    } else if (isNote(file)) {
-      guard(store().handleNoteCreate(file.path));
-    }
-  }));
-  plugin.registerEvent(vault.on("modify", (file) => {
-    if (store().isChatFilePath(file.path))
-      guard(store().reloadFromDisk(file.path));
-  }));
-  plugin.registerEvent(vault.on("delete", (file) => {
-    if (isChatsArea(file.path)) {
-      if (!inBackups(file.path))
-        guard(store().reloadFromDisk());
-    } else if (isNote(file) || file instanceof import_obsidian6.TFolder) {
-      guard(store().handleNoteDelete(file.path));
-    }
-  }));
-  plugin.registerEvent(vault.on("rename", (file, oldPath) => {
-    if (isChatsArea(file.path) || isChatsArea(oldPath)) {
-      if (!(inBackups(file.path) && inBackups(oldPath)))
-        guard(store().reloadFromDisk());
-    } else if (isNote(file)) {
-      guard(store().handleNoteRename(oldPath, file.path, file.basename));
-    } else if (file instanceof import_obsidian6.TFolder) {
-      guard(store().handleNoteRename(oldPath, file.path, file.name));
-    }
-  }));
-}
-function messageKeys(msgs) {
-  const seen = /* @__PURE__ */ new Map();
-  return msgs.map((m) => {
-    var _a;
-    const base = `${m.role}:${m.timestamp}`;
-    const n = (_a = seen.get(base)) != null ? _a : 0;
-    seen.set(base, n + 1);
-    return `${base}#${n}`;
-  });
-}
-function mergeSessions(local, remote) {
-  const have = new Set(messageKeys(local.messages));
-  const extra = [];
-  messageKeys(remote.messages).forEach((k, i) => {
-    if (!have.has(k))
-      extra.push(remote.messages[i]);
-  });
-  const messages = [...local.messages, ...extra].map((m, i) => ({ m, i })).sort((a, b) => a.m.timestamp - b.m.timestamp || a.i - b.i).map((x) => x.m);
-  const base = remote.updatedAt > local.updatedAt ? remote : local;
-  return {
-    ...base,
-    messages,
-    createdAt: Math.min(local.createdAt, remote.createdAt),
-    updatedAt: Math.max(local.updatedAt, remote.updatedAt)
-  };
-}
-function adoptSession(target, src) {
-  if (target === src)
-    return;
-  const t = target;
-  for (const k of Object.keys(t)) {
-    if (!(k in src))
-      delete t[k];
-  }
-  Object.assign(target, src);
-}
-function stripMarkup(text) {
-  return text.replace(/```[\s\S]*?```/g, " ").replace(/<!--[\s\S]*?-->/g, " ").replace(/<\/?[A-Za-z][^>\n]*>/g, " ").replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2").replace(/\[\[([^\]]*)\]\]/g, "$1").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, "").replace(/(\*\*|__|~~|`|\*)/g, "").replace(/\s+/g, " ").trim();
-}
-function clip(s, max) {
-  return s.length > max ? s.slice(0, Math.max(1, max - 1)).trimEnd() + "\u2026" : s;
-}
-function deriveTitle(session, maxLen = 60) {
-  const first = session.messages.find((m) => m.role === "user" && stripMarkup(m.content));
-  return first ? clip(stripMarkup(first.content), maxLen) : "";
-}
-function displayTitleOf(session) {
-  return session.title || deriveTitle(session) || session.noteTitle || "Chat";
-}
-function previewOf2(session, maxLen = 100) {
-  for (let i = session.messages.length - 1; i >= 0; i--) {
-    const t = stripMarkup(session.messages[i].content);
-    if (t)
-      return clip(t, maxLen);
-  }
-  return "";
-}
-function getMessagesForReplay(session) {
-  return session.messages.filter((m) => {
-    const empty = !m.content || m.content.trim() === "";
-    if (m.status === "error")
-      return false;
-    if (m.status === "partial" && empty)
-      return false;
-    if (m.role === "assistant" && empty)
-      return false;
-    return true;
-  });
-}
-var ZWSP = "\u200B";
-function escapeContent(text) {
-  return text.replace(/<!--(\u200b*)(\s*)ogstack:/g, `<!--${ZWSP}$1$2ogstack:`);
-}
-function unescapeContent(text) {
-  return text.replace(/<!--\u200b(\u200b*)(\s*)ogstack:/g, "<!--$1$2ogstack:");
-}
-function truncateToolOutput(output) {
-  const text = typeof output === "string" ? output : String(output != null ? output : "");
-  if (text.length <= MAX_STORED_TOOL_OUTPUT)
-    return text;
-  const marker = `
-\u2026[truncated ${text.length} chars]`;
-  return text.slice(0, MAX_STORED_TOOL_OUTPUT - marker.length) + marker;
-}
-function encodeTools(calls) {
-  const json = JSON.stringify(calls.map((c) => ({ ...c, output: truncateToolOutput(c.output) }))).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-  return `<!-- ogstack:tools
-${json}
--->
-`;
-}
-function encodeMeta(m) {
-  const meta = {};
-  if (m.status)
-    meta.status = m.status;
-  if (m.errorText)
-    meta.errorText = m.errorText;
-  if (Object.keys(meta).length === 0)
-    return "";
-  const json = JSON.stringify(meta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
-  return `<!-- ogstack:meta ${json} -->
-`;
-}
-function serializeChat(session) {
-  const fmLines = [
-    "---",
-    "ogstack: chat",
-    `id: ${session.id}`,
-    `notePath: ${yamlScalar(session.notePath)}`,
-    `noteTitle: ${yamlScalar(session.noteTitle)}`,
-    `createdAt: ${session.createdAt}`,
-    `updatedAt: ${session.updatedAt}`,
-    ...session.agentSkillName ? [`agentSkillName: ${yamlScalar(session.agentSkillName)}`] : [],
-    ...session.skillName ? [`skillName: ${yamlScalar(session.skillName)}`] : [],
-    ...session.boundNotePath ? [`boundNotePath: ${yamlScalar(session.boundNotePath)}`] : [],
-    ...session.mentionedPaths && session.mentionedPaths.length > 0 ? [`mentionedPaths: ${yamlScalar(JSON.stringify(session.mentionedPaths))}`] : [],
-    ...session.title ? [`title: ${yamlScalar(session.title)}`] : [],
-    ...session.pinned ? ["pinned: true"] : [],
-    ...session.followNote !== void 0 ? [`followNote: ${session.followNote ? "true" : "false"}`] : [],
-    ...session.orphaned ? ["orphaned: true"] : [],
-    "---",
-    ""
-  ];
-  const body = session.messages.map((m) => {
-    const header = `<!-- ogstack:msg role=${m.role} time=${m.timestamp} -->
-`;
-    const tools = m.toolCalls && m.toolCalls.length > 0 ? encodeTools(m.toolCalls) : "";
-    return `${header}${encodeMeta(m)}${tools}${escapeContent(m.content)}
-`;
-  }).join("\n");
-  return fmLines.join("\n") + body;
-}
-function parseChatFile(content) {
-  var _a, _b, _c;
-  const fmMatch = content.match(FM_RX);
-  if (!fmMatch)
-    return null;
-  const fmText = fmMatch[1];
-  const body = fmMatch[2];
-  if (!/^\s*ogstack:\s*chat\s*$/m.test(fmText))
-    return null;
-  const fm = parseYamlFrontmatter(fmText);
-  if (!fm || !fm.id)
-    return null;
-  const parts = body.split(MSG_DELIM_RX);
-  const messages = [];
-  for (let i = 1; i + 2 < parts.length || i + 1 < parts.length; i += 3) {
-    const isLast = i + 3 >= parts.length;
-    const role = parts[i];
-    const time = parseInt(parts[i + 1], 10);
-    let msgBody = ((_a = parts[i + 2]) != null ? _a : "").replace(isLast ? /(?:\r?\n)?$/ : /(?:\r?\n){0,2}$/, "");
-    if (role !== "user" && role !== "assistant")
-      continue;
-    let status;
-    let errorText;
-    const metaMatch = msgBody.match(META_BLOCK_RX);
-    if (metaMatch) {
-      try {
-        const parsed = JSON.parse(metaMatch[1]);
-        if (typeof parsed.status === "string" && MESSAGE_STATUSES.includes(parsed.status)) {
-          status = parsed.status;
-        }
-        if (typeof parsed.errorText === "string")
-          errorText = parsed.errorText;
-      } catch (e) {
-      }
-      msgBody = msgBody.slice(metaMatch[0].length);
-    }
-    let toolCalls;
-    const toolsMatch = msgBody.match(TOOLS_BLOCK_RX);
-    if (toolsMatch) {
-      try {
-        const parsed = JSON.parse(toolsMatch[1]);
-        if (Array.isArray(parsed))
-          toolCalls = parsed;
-      } catch (e) {
-      }
-      msgBody = msgBody.slice(toolsMatch[0].length);
-    }
-    messages.push({
-      role,
-      content: unescapeContent(msgBody),
-      timestamp: isNaN(time) ? Date.now() : time,
-      ...toolCalls ? { toolCalls } : {},
-      ...status ? { status } : {},
-      ...errorText ? { errorText } : {}
-    });
-    if (i + 2 >= parts.length)
-      break;
-  }
-  let mentionedPaths;
-  if (fm.mentionedPaths) {
-    try {
-      const parsed = JSON.parse(fm.mentionedPaths);
-      if (Array.isArray(parsed))
-        mentionedPaths = parsed.filter((x) => typeof x === "string");
-    } catch (e) {
-    }
-  }
-  return {
-    id: fm.id,
-    notePath: (_b = fm.notePath) != null ? _b : "",
-    noteTitle: (_c = fm.noteTitle) != null ? _c : "",
-    createdAt: parseInt(fm.createdAt, 10) || Date.now(),
-    updatedAt: parseInt(fm.updatedAt, 10) || Date.now(),
-    messages,
-    ...fm.agentSkillName ? { agentSkillName: fm.agentSkillName } : {},
-    ...fm.skillName ? { skillName: fm.skillName } : {},
-    ...fm.boundNotePath ? { boundNotePath: fm.boundNotePath } : {},
-    ...mentionedPaths ? { mentionedPaths } : {},
-    ...fm.title ? { title: fm.title } : {},
-    ...fm.pinned === "true" ? { pinned: true } : {},
-    ...fm.followNote === "true" || fm.followNote === "false" ? { followNote: fm.followNote === "true" } : {},
-    ...fm.orphaned === "true" ? { orphaned: true } : {}
-  };
-}
-function yamlScalar(s) {
-  if (s === "")
-    return '""';
-  if (/[:#"'\n\r]|^[\s\-?!&*|>%@`]|\s$/.test(s)) {
-    return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t")}"`;
-  }
-  return s;
-}
-function slugify(name) {
-  const s = name.toLowerCase().replace(/\.md$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
-  return s || "untitled";
-}
-function basename(path) {
-  var _a;
-  const last = (_a = path.split("/").pop()) != null ? _a : path;
-  return last.replace(/\.md$/, "");
-}
 
 // src/settings.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian13 = require("obsidian");
 
 // src/skill-runner.ts
-var import_obsidian9 = require("obsidian");
+var import_obsidian12 = require("obsidian");
 
 // src/floating-input.ts
 var FloatingInput = class {
@@ -6869,7 +8006,7 @@ var FloatingInput = class {
 };
 
 // src/output-router.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian11 = require("obsidian");
 function advance(cursor, token) {
   const lines = token.split("\n");
   if (lines.length === 1)
@@ -6886,7 +8023,7 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
   var _a, _b, _c;
   const editor = getEditor();
   if (!editor) {
-    new import_obsidian7.Notice("ogstack: open a note first");
+    new import_obsidian11.Notice("ogstack: open a note first");
     await ((_a = tokens.return) == null ? void 0 : _a.call(tokens, void 0));
     return "stopped";
   }
@@ -6898,13 +8035,13 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
     received++;
     const current = app.workspace.getActiveFile();
     if ((current == null ? void 0 : current.path) !== ctx.activeNotePath) {
-      new import_obsidian7.Notice("ogstack: reply stopped \u2014 you switched to another note");
+      new import_obsidian11.Notice("ogstack: reply stopped \u2014 you switched to another note");
       return "stopped";
     }
     try {
       editor.replaceRange(token, cursor);
     } catch (e) {
-      new import_obsidian7.Notice("ogstack: reply stopped \u2014 the note was closed");
+      new import_obsidian11.Notice("ogstack: reply stopped \u2014 the note was closed");
       return "stopped";
     }
     cursor = advance(cursor, token);
@@ -6912,7 +8049,7 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
   if ((_c = options.signal) == null ? void 0 : _c.aborted)
     return "stopped";
   if (received === 0)
-    new import_obsidian7.Notice("ogstack: the model returned no text");
+    new import_obsidian11.Notice("ogstack: the model returned no text");
   return "completed";
 }
 async function routeNewNote(tokens, ctx, app, options) {
@@ -6934,7 +8071,7 @@ async function routeNewNote(tokens, ctx, app, options) {
     try {
       editor.replaceRange(token, cursor);
     } catch (e) {
-      new import_obsidian7.Notice("ogstack: reply stopped \u2014 the output note was closed");
+      new import_obsidian11.Notice("ogstack: reply stopped \u2014 the output note was closed");
       return "stopped";
     }
     cursor = advance(cursor, token);
@@ -6942,7 +8079,7 @@ async function routeNewNote(tokens, ctx, app, options) {
   if ((_b = options.signal) == null ? void 0 : _b.aborted)
     return "stopped";
   if (received === 0)
-    new import_obsidian7.Notice("ogstack: the model returned no text");
+    new import_obsidian11.Notice("ogstack: the model returned no text");
   return "completed";
 }
 async function createOutputNote(ctx, app) {
@@ -6958,15 +8095,15 @@ async function createOutputNote(ctx, app) {
     file = await app.vault.create(finalPath, "");
   } catch (err2) {
     const msg = err2 instanceof Error ? err2.message : String(err2);
-    new import_obsidian7.Notice(`ogstack: could not create output note \u2014 ${msg}`);
+    new import_obsidian11.Notice(`ogstack: could not create output note \u2014 ${msg}`);
     return null;
   }
   const leaf = app.workspace.getLeaf("split");
   const typedLeaf = leaf;
   await typedLeaf.openFile(file);
-  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian7.MarkdownView)) == null ? void 0 : _b.editor;
+  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian11.MarkdownView)) == null ? void 0 : _b.editor;
   if (!editor) {
-    new import_obsidian7.Notice("ogstack: could not open the output note editor");
+    new import_obsidian11.Notice("ogstack: could not open the output note editor");
     return null;
   }
   return editor;
@@ -6976,234 +8113,6 @@ function pad(n) {
 }
 function capitalize(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-// src/welcome-modal.ts
-var import_obsidian8 = require("obsidian");
-var DEFAULT_HOTKEY_LABEL = "Ctrl/Cmd+Shift+Space";
-var SHOW_BAR_COMMAND = "show-ai-bar";
-function isMac() {
-  var _a;
-  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test((_a = navigator.platform) != null ? _a : "");
-}
-function formatHotkey(h) {
-  var _a, _b;
-  const mac = isMac();
-  const names = mac ? { Mod: "Cmd", Ctrl: "Ctrl", Meta: "Cmd", Shift: "Shift", Alt: "Option" } : { Mod: "Ctrl", Ctrl: "Ctrl", Meta: "Win", Shift: "Shift", Alt: "Alt" };
-  const mods = ((_a = h.modifiers) != null ? _a : []).map((m) => {
-    var _a2;
-    return (_a2 = names[m]) != null ? _a2 : m;
-  });
-  const key = h.key === " " ? "Space" : (_b = h.key) != null ? _b : "";
-  return [...mods, key].filter(Boolean).join("+");
-}
-function getBarHotkeyLabel(app, pluginId) {
-  var _a, _b, _c;
-  try {
-    const mgr = app.hotkeyManager;
-    const id = `${pluginId}:${SHOW_BAR_COMMAND}`;
-    const list = (_c = (_a = mgr == null ? void 0 : mgr.getHotkeys) == null ? void 0 : _a.call(mgr, id)) != null ? _c : (_b = mgr == null ? void 0 : mgr.getDefaultHotkeys) == null ? void 0 : _b.call(mgr, id);
-    if (list && list.length > 0)
-      return list.map(formatHotkey).join(" or ");
-    if (list && list.length === 0)
-      return "not set \u2014 assign one in Settings \u2192 Hotkeys";
-  } catch (e) {
-  }
-  return DEFAULT_HOTKEY_LABEL;
-}
-function openPluginSettings(app, pluginId) {
-  const setting = app.setting;
-  if (!(setting == null ? void 0 : setting.open) || !setting.openTabById)
-    return false;
-  setting.open();
-  setting.openTabById(pluginId);
-  return true;
-}
-var WelcomeModal = class extends import_obsidian8.Modal {
-  constructor(app, plugin) {
-    super(app);
-    this.plugin = plugin;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.addClass("gstack-welcome");
-    const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
-    contentEl.createEl("div", { text: "\u2726", cls: "gstack-welcome-icon" });
-    contentEl.createEl("h2", { text: "Welcome to ogstack" });
-    contentEl.createEl("p", {
-      text: "Vault-aware AI skills for Obsidian. Your linked notes become the context automatically.",
-      cls: "gstack-welcome-sub"
-    });
-    const sections = [
-      {
-        heading: "Getting started",
-        items: [
-          "Open Settings \u2192 ogstack, pick a provider and paste its API key. Ollama and the CLI providers need no key.",
-          `Open any note, then run the command \u201Cogstack: Show AI bar\u201D (hotkey: ${hotkey}; change it in Settings \u2192 Hotkeys).`,
-          "Type / to pick a skill, or ask anything in free text."
-        ]
-      },
-      {
-        heading: "Skills",
-        items: [
-          "Built-in skills: /research, /plan, /campaign, /outline and /review.",
-          "In the command palette, skills appear as \u201Cogstack: gs: <name>\u201D. Type gs: to list them.",
-          "Optional: install a pinned set of community gstack skills with the button below."
-        ]
-      },
-      {
-        heading: "Chat sidebar",
-        items: [
-          "Click the wand icon in the left ribbon to open the chat panel.",
-          "Type @ to reference a specific note and pull its content into context.",
-          "Chat history is saved per note \u2014 come back anytime."
-        ]
-      },
-      {
-        heading: "Custom skills",
-        items: [
-          "Drop a SKILL.md file into _agent/your-skill/ inside your vault (or use the flat form _agent/your-skill.md).",
-          "It registers as a live command within 2 seconds \u2014 no restart needed.",
-          "Or import skills from a GitHub repo via the command \u201Cogstack: Import skill from GitHub\u201D."
-        ]
-      }
-    ];
-    for (const { heading, items } of sections) {
-      contentEl.createEl("h4", { text: heading, cls: "gstack-welcome-heading" });
-      const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
-      for (const item of items) {
-        ul.createEl("li", { text: item });
-      }
-    }
-    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const settingsBtn = footer.createEl("button", { text: "Open settings", cls: "gstack-welcome-btn" });
-    settingsBtn.addEventListener("click", () => {
-      openPluginSettings(this.app, this.plugin.manifest.id);
-    });
-    const installBtn = footer.createEl("button", {
-      text: "Install gstack skills (optional)",
-      cls: "gstack-welcome-btn"
-    });
-    installBtn.addEventListener("click", () => {
-      void this.plugin.installGstackSkills();
-    });
-    const btn = footer.createEl("button", { text: "Get started", cls: "gstack-welcome-btn mod-cta" });
-    btn.addEventListener("click", () => this.close());
-  }
-  // Every way of leaving the modal (button, Esc, X, click outside) counts as "seen" (audit A33).
-  onClose() {
-    this.contentEl.empty();
-    this.plugin.settings.hasSeenWelcome = true;
-    void this.plugin.saveSettings();
-  }
-};
-var InstallSkillsModal = class extends import_obsidian8.Modal {
-  constructor(app, preview, onDecision) {
-    super(app);
-    this.preview = preview;
-    this.onDecision = onDecision;
-    this.decided = false;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.addClass("gstack-welcome");
-    contentEl.createEl("h2", { text: "Install gstack skills?" });
-    contentEl.createEl("p", {
-      text: `This downloads ${this.preview.names.length} skill file(s) from ${this.preview.source} into ${this.preview.folder}/. Skills are prompts written by a third party: read them before you run them, and note that skills which opt in to agent tools can act on your vault.`
-    });
-    if (this.preview.skippedCount > 0) {
-      contentEl.createEl("p", {
-        text: `${this.preview.skippedCount} entr${this.preview.skippedCount === 1 ? "y was" : "ies were"} left out (too large or over the limit).`
-      });
-    }
-    const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
-    for (const n of this.preview.names)
-      ul.createEl("li", { text: n });
-    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
-    cancel.addEventListener("click", () => this.decide(false));
-    const ok = footer.createEl("button", { text: "Install", cls: "gstack-welcome-btn mod-cta" });
-    ok.addEventListener("click", () => this.decide(true));
-  }
-  decide(confirmed) {
-    if (this.decided)
-      return;
-    this.decided = true;
-    this.onDecision(confirmed);
-    this.close();
-  }
-  onClose() {
-    this.contentEl.empty();
-    if (!this.decided) {
-      this.decided = true;
-      this.onDecision(false);
-    }
-  }
-};
-var CloudDisclosureModal = class extends import_obsidian8.Modal {
-  constructor(app, providerName, onDecision) {
-    super(app);
-    this.providerName = providerName;
-    this.onDecision = onDecision;
-    this.decided = false;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.addClass("gstack-welcome");
-    contentEl.createEl("h2", { text: "Your notes are sent to a cloud provider" });
-    contentEl.createEl("p", {
-      text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${this.providerName}, using your own API key. This leaves your computer.`
-    });
-    contentEl.createEl("p", {
-      text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings \u2192 ogstack \u2192 Privacy. Ollama and the CLI providers do not use these cloud APIs."
-    });
-    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
-    cancel.addEventListener("click", () => this.decide(false));
-    const ok = footer.createEl("button", { text: "I understand, continue", cls: "gstack-welcome-btn mod-cta" });
-    ok.addEventListener("click", () => this.decide(true));
-  }
-  decide(accepted) {
-    if (this.decided)
-      return;
-    this.decided = true;
-    this.onDecision(accepted);
-    this.close();
-  }
-  onClose() {
-    this.contentEl.empty();
-    if (!this.decided) {
-      this.decided = true;
-      this.onDecision(false);
-    }
-  }
-};
-function sendsToCloud(settings) {
-  if (isCloudProvider(settings.provider))
-    return settings.provider;
-  if (settings.scoutEnabled && settings.scoutProvider !== "inherit" && isCloudProvider(settings.scoutProvider)) {
-    return settings.scoutProvider;
-  }
-  return null;
-}
-var pendingDisclosure = null;
-function ensureCloudDisclosure(plugin) {
-  const provider = sendsToCloud(plugin.settings);
-  if (!provider || plugin.settings.cloudDisclosureAccepted)
-    return Promise.resolve(true);
-  if (pendingDisclosure)
-    return pendingDisclosure;
-  pendingDisclosure = new Promise((resolve) => {
-    new CloudDisclosureModal(plugin.app, provider, (accepted) => {
-      if (accepted) {
-        plugin.settings.cloudDisclosureAccepted = true;
-        void plugin.saveSettings();
-      }
-      pendingDisclosure = null;
-      resolve(accepted);
-    }).open();
-  });
-  return pendingDisclosure;
 }
 
 // src/skill-runner.ts
@@ -7232,14 +8141,14 @@ function extractErrorDetail(body) {
         return "";
       };
       const found = pick(Array.isArray(j) ? j[0] : j);
-      return found ? clip2(found) : "";
+      return found ? clip3(found) : "";
     } catch (e) {
       return "";
     }
   }
-  return clip2(text.split("\n")[0]);
+  return clip3(text.split("\n")[0]);
 }
-function clip2(s) {
+function clip3(s) {
   const one = s.replace(/\s+/g, " ").trim();
   return one.length > MAX_DETAIL ? `${one.slice(0, MAX_DETAIL - 1)}\u2026` : one;
 }
@@ -7285,12 +8194,12 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
   var _a, _b, _c, _d;
   const activeFile = app.workspace.getActiveFile();
   if (!activeFile) {
-    new import_obsidian9.Notice("ogstack: open a note first");
+    new import_obsidian12.Notice("ogstack: open a note first");
     return;
   }
   const outputMode = (_a = skill.output) != null ? _a : settings.outputMode;
   if (!hasCredentials(settings)) {
-    new import_obsidian9.Notice(`ogstack: add your ${settings.provider} API key in Settings \u2192 ogstack to run skills`);
+    new import_obsidian12.Notice(`ogstack: add your ${settings.provider} API key in Settings \u2192 ogstack to run skills`);
     return;
   }
   const disclosurePlugin = (_b = options.plugin) != null ? _b : {
@@ -7300,12 +8209,12 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
     }
   };
   if (!await ensureCloudDisclosure(disclosurePlugin)) {
-    new import_obsidian9.Notice("ogstack: skill not run \u2014 notes were not sent to the cloud provider");
+    new import_obsidian12.Notice("ogstack: skill not run \u2014 notes were not sent to the cloud provider");
     return;
   }
   if (outputMode === "inline") {
     if (inlineMutex.get(activeFile.path)) {
-      new import_obsidian9.Notice(`ogstack: ${skill.name} is already running on this note`);
+      new import_obsidian12.Notice(`ogstack: ${skill.name} is already running on this note`);
       return;
     }
     inlineMutex.set(activeFile.path, true);
@@ -7326,7 +8235,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
   try {
     let getEditor = function() {
       var _a2;
-      const view = app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView);
+      const view = app.workspace.getActiveViewOfType(import_obsidian12.MarkdownView);
       return (_a2 = view == null ? void 0 : view.editor) != null ? _a2 : null;
     };
     setActivity == null ? void 0 : setActivity("streaming");
@@ -7352,8 +8261,8 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
           if (scoutFailureNotified)
             return;
           scoutFailureNotified = true;
-          new import_obsidian9.Notice(
-            `ogstack: smart note ranking is unavailable (${clip2(String(reason))}) \u2014 using plain link order. Check \u201CRanking model\u201D in Settings \u2192 ogstack.`
+          new import_obsidian12.Notice(
+            `ogstack: smart note ranking is unavailable (${clip3(String(reason))}) \u2014 using plain link order. Check \u201CRanking model\u201D in Settings \u2192 ogstack.`
           );
         }
       });
@@ -7385,7 +8294,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
       { signal }
     );
     if (stopNote)
-      new import_obsidian9.Notice(stopNote);
+      new import_obsidian12.Notice(stopNote);
     if (result === "stopped") {
       bar.setError("ogstack: stopped before the reply finished");
       setActivity == null ? void 0 : setActivity("error");
@@ -7670,7 +8579,7 @@ async function testConnection(settings, cwd, timeoutMs = TEST_TIMEOUT_MS) {
   }
   return results;
 }
-var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
+var GStackSettingTab = class extends import_obsidian13.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -7696,8 +8605,8 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
     const settings = this.plugin.settings;
     containerEl.empty();
     const provider = settings.provider;
-    new import_obsidian10.Setting(containerEl).setName("Provider").setHeading();
-    new import_obsidian10.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills. Each provider keeps its own key and model.").addDropdown((dd) => {
+    new import_obsidian13.Setting(containerEl).setName("Provider").setHeading();
+    new import_obsidian13.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills. Each provider keeps its own key and model.").addDropdown((dd) => {
       for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
         dd.addOption(value, label);
       }
@@ -7708,7 +8617,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
         this.display();
       });
     });
-    const keySetting = new import_obsidian10.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[provider]);
+    const keySetting = new import_obsidian13.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[provider]);
     keySetting.addText((text) => {
       text.setPlaceholder("Paste your API key here").setValue(getApiKey(settings, provider));
       text.inputEl.type = "password";
@@ -7725,7 +8634,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
     const modelHelp = `Leave blank for the provider default (${MODEL_PLACEHOLDERS[provider]}).`;
-    const modelSetting = new import_obsidian10.Setting(containerEl).setName("Model").setDesc(modelHelp);
+    const modelSetting = new import_obsidian13.Setting(containerEl).setName("Model").setDesc(modelHelp);
     modelSetting.addText((text) => {
       text.setPlaceholder(`Default (${MODEL_PLACEHOLDERS[provider]})`).setValue(getModel(settings, provider));
       text.onChange((value) => {
@@ -7748,7 +8657,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
       modelSetting.settingEl.classList.add("mod-warning");
     }
     const ollamaHelp = "URL of your Ollama server. Streams tokens as the model generates.";
-    const ollamaHostSetting = new import_obsidian10.Setting(containerEl).setName("Ollama host").setDesc(ollamaHelp);
+    const ollamaHostSetting = new import_obsidian13.Setting(containerEl).setName("Ollama host").setDesc(ollamaHelp);
     ollamaHostSetting.addText((text) => {
       text.setPlaceholder(DEFAULT_OLLAMA_HOST).setValue(settings.ollamaHost);
       text.onChange((value) => {
@@ -7766,7 +8675,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
       });
     });
     ollamaHostSetting.settingEl.classList.toggle("gstack-hidden", provider !== "ollama");
-    const testSetting = new import_obsidian10.Setting(containerEl).setName("Test connection").setDesc("Send a short ping to verify your key, model and network (gives up after 15 seconds). Also checks the note-ranking model when it is on.");
+    const testSetting = new import_obsidian13.Setting(containerEl).setName("Test connection").setDesc("Send a short ping to verify your key, model and network (gives up after 15 seconds). Also checks the note-ranking model when it is on.");
     const testResult = containerEl.createEl("p", { cls: "gstack-test-connection-result" });
     testSetting.addButton((btn) => {
       btn.setButtonText("Test").onClick(async () => {
@@ -7786,7 +8695,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
       });
     });
     const cliHelp = "Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. The path must be a single line (max 1024 characters).";
-    const cliPathSetting = new import_obsidian10.Setting(containerEl).setName("CLI binary path").setDesc(cliHelp);
+    const cliPathSetting = new import_obsidian13.Setting(containerEl).setName("CLI binary path").setDesc(cliHelp);
     cliPathSetting.addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(settings.cliPath).onChange((value) => {
         const trimmed = value.trim();
@@ -7802,8 +8711,8 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
       });
     });
     cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider));
-    new import_obsidian10.Setting(containerEl).setName("Context").setHeading();
-    const maxTokensSetting = new import_obsidian10.Setting(containerEl).setName("Token budget").setDesc(
+    new import_obsidian13.Setting(containerEl).setName("Context").setHeading();
+    const maxTokensSetting = new import_obsidian13.Setting(containerEl).setName("Token budget").setDesc(
       "How much linked-note text (in tokens) is added to each request. When the budget is used up, the lowest-ranked notes are left out. Your active note is always included in full, so a request can be larger than this."
     );
     maxTokensSetting.addSlider((slider) => {
@@ -7815,7 +8724,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
         this.saveSoon();
       });
     });
-    const outTokensSetting = new import_obsidian10.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply. If a reply hits this limit you get a notice that it was cut off.");
+    const outTokensSetting = new import_obsidian13.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply. If a reply hits this limit you get a notice that it was cut off.");
     outTokensSetting.addSlider((slider) => {
       const valueEl = outTokensSetting.settingEl.createEl("span", { text: String(settings.maxOutputTokens) });
       valueEl.style.marginLeft = "8px";
@@ -7825,7 +8734,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
         this.saveSoon();
       });
     });
-    const decaySetting = new import_obsidian10.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are ranked lower when assembling context.");
+    const decaySetting = new import_obsidian13.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are ranked lower when assembling context.");
     decaySetting.addSlider((slider) => {
       const valueEl = decaySetting.settingEl.createEl("span", { text: `${settings.contextDecayDays} days` });
       valueEl.style.marginLeft = "8px";
@@ -7835,8 +8744,8 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
         this.saveSoon();
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Smart note ranking").setHeading();
-    new import_obsidian10.Setting(containerEl).setName("Rank linked notes with a small model").setDesc(
+    new import_obsidian13.Setting(containerEl).setName("Smart note ranking").setHeading();
+    new import_obsidian13.Setting(containerEl).setName("Rank linked notes with a small model").setDesc(
       "Before your question is sent, a small, fast model scores how relevant each linked note is (using a short preview of each), so off-topic notes are left out. This costs one extra small request per run; turn it off to rely on the built-in link and recency scoring only. Internally called the Context Scout."
     ).addToggle((toggle) => {
       toggle.setValue(settings.scoutEnabled).onChange((value) => {
@@ -7847,7 +8756,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
     const effectiveScout = settings.scoutProvider === "inherit" || !settings.scoutProvider ? provider : settings.scoutProvider;
     const scoutHint = SCOUT_MODEL_HINTS[effectiveScout];
     const scoutModelHelp = `Leave blank to use a small, cheap default for the ranking provider${scoutHint ? ` (for example ${scoutHint})` : ""}. Must be a model that provider offers.`;
-    const scoutModelSetting = new import_obsidian10.Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);
+    const scoutModelSetting = new import_obsidian13.Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);
     scoutModelSetting.addText((text) => {
       text.setPlaceholder("Default for the ranking provider").setValue(settings.scoutModel).onChange((value) => {
         const trimmed = value.trim();
@@ -7863,7 +8772,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
         this.saveSoon();
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Ranking provider").setDesc("Which provider runs the ranking. \u201CInherit\u201D reuses your main provider and its key; pick another (for example a cheap Gemini key) if your main provider is a CLI.").addDropdown((dd) => {
+    new import_obsidian13.Setting(containerEl).setName("Ranking provider").setDesc("Which provider runs the ranking. \u201CInherit\u201D reuses your main provider and its key; pick another (for example a cheap Gemini key) if your main provider is a CLI.").addDropdown((dd) => {
       dd.addOption("inherit", "Inherit from main provider");
       for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
         dd.addOption(value, label);
@@ -7876,7 +8785,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
       });
     });
     const sp = settings.scoutProvider;
-    const scoutKeySetting = new import_obsidian10.Setting(containerEl).setName("Ranking API key").setDesc("API key for the ranking provider (only needed when it differs from your main provider).").addText((text) => {
+    const scoutKeySetting = new import_obsidian13.Setting(containerEl).setName("Ranking API key").setDesc("API key for the ranking provider (only needed when it differs from your main provider).").addText((text) => {
       text.setPlaceholder("Paste ranking API key").setValue(settings.scoutApiKey);
       text.inputEl.type = "password";
       text.onChange((value) => {
@@ -7885,7 +8794,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
       });
     });
     scoutKeySetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCloudProvider(sp));
-    const scoutCliSetting = new import_obsidian10.Setting(containerEl).setName("Ranking CLI path").setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. The path must be a single line (max 1024 characters).");
+    const scoutCliSetting = new import_obsidian13.Setting(containerEl).setName("Ranking CLI path").setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. The path must be a single line (max 1024 characters).");
     scoutCliSetting.addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(settings.scoutCliPath).onChange((value) => {
         const trimmed = value.trim();
@@ -7900,7 +8809,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
     });
     scoutCliSetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCliProvider(sp));
     const scoutOllamaHelp = "Ollama URL for ranking, if ranking uses Ollama.";
-    const scoutOllamaSetting = new import_obsidian10.Setting(containerEl).setName("Ranking Ollama host").setDesc(scoutOllamaHelp);
+    const scoutOllamaSetting = new import_obsidian13.Setting(containerEl).setName("Ranking Ollama host").setDesc(scoutOllamaHelp);
     scoutOllamaSetting.addText((text) => {
       text.setPlaceholder(DEFAULT_OLLAMA_HOST).setValue(settings.scoutOllamaHost).onChange((value) => {
         var _a2;
@@ -7917,23 +8826,23 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
       });
     });
     scoutOllamaSetting.settingEl.classList.toggle("gstack-hidden", sp !== "ollama");
-    new import_obsidian10.Setting(containerEl).setName("Privacy").setHeading();
-    new import_obsidian10.Setting(containerEl).setName("Excluded folders").setDesc("Notes in these folders are never sent to an AI provider. Separate folders with commas, for example: Journal, Private/Diary.").addText((text) => {
+    new import_obsidian13.Setting(containerEl).setName("Privacy").setHeading();
+    new import_obsidian13.Setting(containerEl).setName("Excluded folders").setDesc("Notes in these folders are never sent to an AI provider. Separate folders with commas, for example: Journal, Private/Diary.").addText((text) => {
       text.setPlaceholder("Journal, Private").setValue(formatFolderList(settings.excludeFolders));
       text.onChange((value) => {
         settings.excludeFolders = parseFolderList(value);
         this.saveSoon();
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Private-note frontmatter key").setDesc("A note whose frontmatter has this key set to true (for example private: true) is never sent. Leave blank to turn this off.").addText((text) => {
+    new import_obsidian13.Setting(containerEl).setName("Private-note frontmatter key").setDesc("A note whose frontmatter has this key set to true (for example private: true) is never sent. Leave blank to turn this off.").addText((text) => {
       text.setPlaceholder("private").setValue(settings.excludeFrontmatterKey);
       text.onChange((value) => {
         settings.excludeFrontmatterKey = value.trim();
         this.saveSoon();
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Chat").setHeading();
-    new import_obsidian10.Setting(containerEl).setName("Send key").setDesc("Which key sends your message. The other combination inserts a new line.").addDropdown((dd) => {
+    new import_obsidian13.Setting(containerEl).setName("Chat").setHeading();
+    new import_obsidian13.Setting(containerEl).setName("Send key").setDesc("Which key sends your message. The other combination inserts a new line.").addDropdown((dd) => {
       dd.addOption("enter", "Enter (Shift+Enter for new line)");
       dd.addOption("mod-enter", "Ctrl/Cmd+Enter (Enter for new line)");
       dd.setValue(settings.sendKey);
@@ -7942,29 +8851,29 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
         this.saveNow();
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Open the AI bar").setDesc(
+    new import_obsidian13.Setting(containerEl).setName("Open the AI bar").setDesc(
       `Run the command \u201Cogstack: Show AI bar\u201D. Current hotkey: ${getBarHotkeyLabel(this.app, this.plugin.manifest.id)}. Change it in Settings \u2192 Hotkeys (search \u201CShow AI bar\u201D). This is a hint only; the shortcut is managed by Obsidian.`
     );
-    new import_obsidian10.Setting(containerEl).setName("Reset bar position").setDesc("Move the floating AI bar back to its default place and size.").addButton((btn) => {
+    new import_obsidian13.Setting(containerEl).setName("Reset bar position").setDesc("Move the floating AI bar back to its default place and size.").addButton((btn) => {
       btn.setButtonText("Reset").onClick(async () => {
         delete settings.barGeometry;
         await this.plugin.saveSettings();
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Where replies go").setHeading();
+    new import_obsidian13.Setting(containerEl).setName("Where replies go").setHeading();
     containerEl.createEl("p", {
       cls: "setting-item-description",
       text: "Replies appear in the chat window. Use Insert at cursor, Append or Copy on a reply to move it into a note. Only skills that set auto_insert: true in their SKILL.md write straight into the note, and those follow their own output: setting (inline at the cursor, or a new note)."
     });
-    new import_obsidian10.Setting(containerEl).setName("Skills").setHeading();
-    new import_obsidian10.Setting(containerEl).setName("Install gstack skills (optional)").setDesc("Downloads a pinned set of community skills from github.com/garrytan/gstack after showing you the list. Nothing is installed automatically.").addButton((btn) => {
+    new import_obsidian13.Setting(containerEl).setName("Skills").setHeading();
+    new import_obsidian13.Setting(containerEl).setName("Install gstack skills (optional)").setDesc("Downloads a pinned set of community skills from github.com/garrytan/gstack after showing you the list. Nothing is installed automatically.").addButton((btn) => {
       btn.setButtonText("Install\u2026").onClick(async () => {
         var _a2, _b2;
         await ((_b2 = (_a2 = this.plugin).installGstackSkills) == null ? void 0 : _b2.call(_a2));
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Agent safety").setHeading();
-    new import_obsidian10.Setting(containerEl).setName("Allow agent file writes").setDesc(
+    new import_obsidian13.Setting(containerEl).setName("Agent safety").setHeading();
+    new import_obsidian13.Setting(containerEl).setName("Allow agent file writes").setDesc(
       "When ON, agent skills (agent: true in SKILL.md) can call write_note and append_note to create or overwrite notes. When OFF (default), those tools return an error and the agent reports back without writing. Recommended OFF \u2014 a prompt-injected agent should not silently modify your vault."
     ).addToggle((toggle) => {
       toggle.setValue(settings.allowAgentWrites).onChange((value) => {
@@ -7972,7 +8881,7 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
         this.saveNow();
       });
     });
-    new import_obsidian10.Setting(containerEl).setName("Folders agents may write to").setDesc("Agent writes are limited to these folders (comma-separated). Leave blank and agents cannot write anywhere; use / to allow the whole vault.").addText((text) => {
+    new import_obsidian13.Setting(containerEl).setName("Folders agents may write to").setDesc("Agent writes are limited to these folders (comma-separated). Leave blank and agents cannot write anywhere; use / to allow the whole vault.").addText((text) => {
       text.setPlaceholder("Agent output, Drafts").setValue(formatFolderList(settings.allowedWriteFolders));
       text.onChange((value) => {
         settings.allowedWriteFolders = parseFolderList(value);
@@ -7983,14 +8892,15 @@ var GStackSettingTab = class extends import_obsidian10.PluginSettingTab {
 };
 
 // src/sidebar-view.ts
-var import_obsidian11 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 var SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
-var OgstackSidebarView = class extends import_obsidian11.ItemView {
+var OgstackSidebarView = class extends import_obsidian14.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
     this.screen = { name: "sessions" };
     this.storeUnsubscribe = null;
+    this.registryUnsubscribe = null;
     // Tick once per minute to refresh "5m ago"-style timestamps. Without this,
     // a long-open sidebar shows stale relative times.
     this.relativeTimeInterval = null;
@@ -8009,6 +8919,10 @@ var OgstackSidebarView = class extends import_obsidian11.ItemView {
     this.storeUnsubscribe = this.plugin.chatStore.onChange(() => {
       if (this.screen.name === "sessions")
         this.render();
+    });
+    this.registryUnsubscribe = turnRegistryFor(this.plugin.chatStore).onChange(() => {
+      if (this.screen.name === "sessions")
+        void this.render();
     });
     this.relativeTimeInterval = setInterval(() => {
       if (this.screen.name !== "sessions")
@@ -8036,9 +8950,11 @@ var OgstackSidebarView = class extends import_obsidian11.ItemView {
     if (this.screen.name === "sessions") {
       this.renderSessionsScreen(root);
     } else {
-      this.renderChatScreen(root, this.screen.sessionId);
+      this.renderChatScreen(root, this.screen);
     }
   }
+  // Leaving the chat screen only detaches the window: a reply that is still
+  // being written keeps running and is saved to its chat (A17).
   teardownEmbeddedBar() {
     if (this.embeddedBar) {
       this.embeddedBar.destroy();
@@ -8090,18 +9006,21 @@ var OgstackSidebarView = class extends import_obsidian11.ItemView {
     const info = item.createDiv({ cls: "gstack-session-info" });
     info.createEl("div", { text: session.noteTitle || "Untitled", cls: "gstack-session-title" });
     const last = session.messages[session.messages.length - 1];
-    const preview = last ? last.content.slice(0, 72) + (last.content.length > 72 ? "\u2026" : "") : "No messages yet";
+    const running = turnRegistryFor(this.plugin.chatStore).isBusy(session.id);
+    const preview = running ? "Writing a reply\u2026" : last ? last.status === "error" ? `\u2715 ${last.errorText || "The reply failed"}` : last.content.slice(0, 72) + (last.content.length > 72 ? "\u2026" : "") : "No messages yet";
     info.createEl("div", { text: preview, cls: "gstack-session-preview" });
     const meta = item.createDiv({ cls: "gstack-session-meta" });
     meta.createEl("span", { text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
     const del = meta.createEl("button", { cls: "gstack-session-del" });
-    (0, import_obsidian11.setIcon)(del, "trash-2");
+    (0, import_obsidian14.setIcon)(del, "trash-2");
     del.title = "Delete chat";
     del.setAttribute("aria-label", `Delete chat: ${session.noteTitle || "Untitled"}`);
     del.addEventListener("click", async (e) => {
+      var _a;
       e.stopPropagation();
       if (!confirm(`Delete chat "${session.noteTitle || "Untitled"}"? This cannot be undone.`))
         return;
+      (_a = turnRegistryFor(this.plugin.chatStore).get(session.id)) == null ? void 0 : _a.stop("user");
       await this.plugin.chatStore.deleteSession(session.id);
       this.render();
     });
@@ -8118,9 +9037,8 @@ var OgstackSidebarView = class extends import_obsidian11.ItemView {
     });
   }
   // ── Chat screen (BarChat host) ───────────────────────────────
-  renderChatScreen(root, sessionId) {
-    const session = this.plugin.chatStore.getSession(sessionId);
-    if (!session) {
+  renderChatScreen(root, screen) {
+    if (screen.name === "chat" && !this.plugin.chatStore.getSession(screen.sessionId)) {
       this.screen = { name: "sessions" };
       this.renderSessionsScreen(root);
       return;
@@ -8131,39 +9049,51 @@ var OgstackSidebarView = class extends import_obsidian11.ItemView {
       settings: this.plugin.settings,
       getSkills: () => this.plugin.getSkills(),
       chatStore: this.plugin.chatStore,
+      plugin: this.plugin,
       host: hostEl,
       followActiveLeaf: false,
+      onSessionBound: (id) => {
+        this.screen = { name: "chat", sessionId: id };
+      },
       onClose: () => {
         this.screen = { name: "sessions" };
-        this.render();
+        void this.render();
       }
     });
-    void this.embeddedBar.setSession(sessionId);
+    if (screen.name === "chat")
+      void this.embeddedBar.setSession(screen.sessionId);
+    else
+      void this.embeddedBar.startDraft(screen.notePath, screen.noteTitle);
   }
   // ── Public API ───────────────────────────────────────────────
+  // "+": an unsaved chat for the active note (or a new scratch chat). The
+  // session is created on the first message, with the same no-note constant
+  // the floating bar uses (A1/A57).
   async startNewChat() {
-    var _a, _b;
     const active = this.plugin.app.workspace.getActiveFile();
-    const session = await this.plugin.chatStore.createSession(
-      (_a = active == null ? void 0 : active.path) != null ? _a : "",
-      (_b = active == null ? void 0 : active.basename) != null ? _b : "New Chat"
-    );
-    this.screen = { name: "chat", sessionId: session.id };
+    this.screen = active ? { name: "draft", notePath: active.path, noteTitle: active.basename } : { name: "draft", notePath: SCRATCH_NOTE_PATH, noteTitle: "Scratch" };
     await this.render();
   }
+  // Latest chat for the note, or a draft for it.
   async openForNote(notePath, noteTitle2) {
-    let session = this.plugin.chatStore.getSessionsForNote(notePath)[0];
-    if (!session) {
-      session = await this.plugin.chatStore.createSession(notePath, noteTitle2);
-    }
-    this.screen = { name: "chat", sessionId: session.id };
+    const path = notePath || SCRATCH_NOTE_PATH;
+    const session = this.plugin.chatStore.getSessionsForNote(path)[0];
+    this.screen = session ? { name: "chat", sessionId: session.id } : { name: "draft", notePath: path, noteTitle: notePath ? noteTitle2 : "Scratch" };
     await this.render();
+  }
+  getScreen() {
+    return this.screen;
+  }
+  getEmbeddedBar() {
+    return this.embeddedBar;
   }
   async onClose() {
-    var _a;
+    var _a, _b;
     this.teardownEmbeddedBar();
     (_a = this.storeUnsubscribe) == null ? void 0 : _a.call(this);
     this.storeUnsubscribe = null;
+    (_b = this.registryUnsubscribe) == null ? void 0 : _b.call(this);
+    this.registryUnsubscribe = null;
     if (this.relativeTimeInterval) {
       clearInterval(this.relativeTimeInterval);
       this.relativeTimeInterval = null;
@@ -8187,7 +9117,7 @@ function relativeTime(ts) {
 }
 
 // src/skill-loader.ts
-var import_obsidian12 = require("obsidian");
+var import_obsidian15 = require("obsidian");
 
 // src/builtin-skills.ts
 var BUILTIN_SKILL_FILES = [
@@ -8546,7 +9476,7 @@ function createSkillLoader(app, pluginDir, registrar, host) {
     for (const m of fresh)
       notified.add(m);
     if (fresh.length > 0)
-      new import_obsidian12.Notice(`ogstack: ${fresh.join("\n")}`);
+      new import_obsidian15.Notice(`ogstack: ${fresh.join("\n")}`);
   }
   function enqueue() {
     const run = queue.then(() => reconcile());
@@ -8633,7 +9563,7 @@ async function discoverSkillFiles(app, folder, depth) {
 }
 
 // src/import-skill-modal.ts
-var import_obsidian13 = require("obsidian");
+var import_obsidian16 = require("obsidian");
 var AGENT_FOLDER2 = "_agent";
 var SKIP_BASENAMES = /* @__PURE__ */ new Set([
   "readme",
@@ -8687,7 +9617,7 @@ function encodePath(path) {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 var WRITE_TOOLS = /* @__PURE__ */ new Set(["write_note", "append_note"]);
-var ImportSkillModal = class extends import_obsidian13.Modal {
+var ImportSkillModal = class extends import_obsidian16.Modal {
   constructor(app, onImported) {
     super(app);
     this.scanCancelled = false;
@@ -9071,7 +10001,7 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
     const rawUrl = githubUrlToRaw(url);
     if (!rawUrl)
       throw new Error("Not a recognized GitHub URL");
-    const res = await (0, import_obsidian13.requestUrl)({ url: rawUrl });
+    const res = await (0, import_obsidian16.requestUrl)({ url: rawUrl });
     if (res.status !== 200)
       throw new Error(`HTTP ${res.status}`);
     const content = res.text;
@@ -9094,7 +10024,7 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
     this.lastScanNote = "";
     let repoRes;
     try {
-      repoRes = await (0, import_obsidian13.requestUrl)({ url: `https://api.github.com/repos/${encRepo}` });
+      repoRes = await (0, import_obsidian16.requestUrl)({ url: `https://api.github.com/repos/${encRepo}` });
     } catch (e) {
       throw new Error(`Network error reaching GitHub \u2014 check your connection. (${e.message})`);
     }
@@ -9113,7 +10043,7 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
     }
     const defaultBranch = (_b = repoRes.json.default_branch) != null ? _b : "main";
     const encBranch = encodeURIComponent(defaultBranch);
-    const treeRes = await (0, import_obsidian13.requestUrl)({
+    const treeRes = await (0, import_obsidian16.requestUrl)({
       url: `https://api.github.com/repos/${encRepo}/git/trees/${encBranch}?recursive=1`
     });
     if (treeRes.status !== 200) {
@@ -9135,7 +10065,7 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
       setStatus(`Scanning ${i + 1}/${candidates.length} \xB7 ${discovered.length} skill${discovered.length === 1 ? "" : "s"} found: ${filePath}`);
       try {
         const rawUrl = `https://raw.githubusercontent.com/${encRepo}/${encBranch}/${encodePath(filePath)}`;
-        const res = await (0, import_obsidian13.requestUrl)({ url: rawUrl });
+        const res = await (0, import_obsidian16.requestUrl)({ url: rawUrl });
         if (res.status !== 200)
           continue;
         const skill = parseSKILL(res.text, filePath);
@@ -9165,7 +10095,7 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
 };
 
 // src/manage-skills-modal.ts
-var import_obsidian14 = require("obsidian");
+var import_obsidian17 = require("obsidian");
 var AGENT_FOLDER3 = CUSTOM_SKILLS_FOLDER;
 function dirname(path) {
   const i = path.lastIndexOf("/");
@@ -9174,7 +10104,7 @@ function dirname(path) {
 function basename2(path) {
   return path.slice(path.lastIndexOf("/") + 1);
 }
-var ManageSkillsModal = class extends import_obsidian14.Modal {
+var ManageSkillsModal = class extends import_obsidian17.Modal {
   constructor(app, onChanged, host) {
     super(app);
     this.confirmingPath = null;
@@ -9330,7 +10260,7 @@ var ManageSkillsModal = class extends import_obsidian14.Modal {
     try {
       await ((_b = (_a = this.host).saveSettings) == null ? void 0 : _b.call(_a));
     } catch (err2) {
-      new import_obsidian14.Notice(`ogstack: could not save the skill setting \u2014 ${err2.message}`);
+      new import_obsidian17.Notice(`ogstack: could not save the skill setting \u2014 ${err2.message}`);
     }
     this.onChanged();
   }
@@ -9406,10 +10336,10 @@ var ManageSkillsModal = class extends import_obsidian14.Modal {
       } else {
         await adapter.remove(skill.filePath);
       }
-      new import_obsidian14.Notice(`ogstack: deleted ${skill.name}`);
+      new import_obsidian17.Notice(`ogstack: deleted ${skill.name}`);
       this.onChanged();
     } catch (err2) {
-      new import_obsidian14.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
+      new import_obsidian17.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
     }
   }
   onClose() {
@@ -9419,7 +10349,7 @@ var ManageSkillsModal = class extends import_obsidian14.Modal {
 };
 
 // src/skill-lint.ts
-var import_obsidian15 = require("obsidian");
+var import_obsidian18 = require("obsidian");
 var PROBLEM_MESSAGES = {
   "no-frontmatter": {
     code: "no-frontmatter",
@@ -9540,7 +10470,7 @@ function formatLintReport(issues) {
   const head = `ogstack skill lint: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}, ${issues.length - errors - warnings} note${issues.length - errors - warnings === 1 ? "" : "s"}`;
   return [head, ...issues.map((i) => `${i.severity.toUpperCase()} ${i.path}: ${i.message}`)].join("\n");
 }
-var SkillLintModal = class extends import_obsidian15.Modal {
+var SkillLintModal = class extends import_obsidian18.Modal {
   constructor(app, issues) {
     super(app);
     this.issues = issues;
@@ -9579,7 +10509,7 @@ async function runSkillLint(target) {
   try {
     new SkillLintModal(app, issues).open();
   } catch (e) {
-    new import_obsidian15.Notice(formatLintReport(issues), 15e3);
+    new import_obsidian18.Notice(formatLintReport(issues), 15e3);
   }
   return issues;
 }
@@ -9629,7 +10559,7 @@ function parseSkillName(content) {
   return name;
 }
 async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian16.requestUrl)({
+  const res = await (0, import_obsidian19.requestUrl)({
     url: `https://api.github.com/repos/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/git/trees/${sha}?recursive=1`,
     headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
   });
@@ -9639,7 +10569,7 @@ async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
   return planGstackInstall(body.tree);
 }
 async function fetchGstackFile(path, sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian16.requestUrl)({
+  const res = await (0, import_obsidian19.requestUrl)({
     url: `https://raw.githubusercontent.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/${sha}/${path}`
   });
   return res.text;
@@ -9689,7 +10619,7 @@ async function writeGstackSkills(app, entries, fetchText = fetchGstackFile) {
 var SECRET_PREFIX = "ogstack-key-";
 var SAVE_DEBOUNCE_MS = 500;
 var STATUS_FLASH_MS = { done: 2500, error: 4e3 };
-var GStackPlugin = class extends import_obsidian16.Plugin {
+var GStackPlugin = class extends import_obsidian19.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -9742,6 +10672,7 @@ var GStackPlugin = class extends import_obsidian16.Plugin {
     });
     this.bar = new BarChat({
       app: this.app,
+      plugin: this,
       settings: this.settings,
       getSkills: () => this.getSkills(),
       chatStore: this.chatStore,
@@ -9848,11 +10779,11 @@ var GStackPlugin = class extends import_obsidian16.Plugin {
     try {
       plan = await fetchGstackPlan();
     } catch (e) {
-      new import_obsidian16.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
+      new import_obsidian19.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
       return;
     }
     if (plan.entries.length === 0) {
-      new import_obsidian16.Notice("ogstack: no installable gstack skills were found.");
+      new import_obsidian19.Notice("ogstack: no installable gstack skills were found.");
       return;
     }
     const preview = {
@@ -9868,12 +10799,12 @@ var GStackPlugin = class extends import_obsidian16.Plugin {
   }
   async runGstackInstall(plan) {
     var _a;
-    new import_obsidian16.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
+    new import_obsidian19.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
     const { written, skipped } = await writeGstackSkills(this.app, plan.entries);
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
     await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
-    new import_obsidian16.Notice(
+    new import_obsidian19.Notice(
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` + (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
     );
   }

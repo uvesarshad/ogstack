@@ -658,6 +658,8 @@ export async function fillLinkedNotes(
 // buildVaultContext
 // ---------------------------------------------------------------------------
 
+const cappedNoticeShown = new Set<string>();
+
 export async function buildVaultContext(
   app: App,
   activeFile: TFile,
@@ -709,8 +711,10 @@ export async function buildVaultContext(
       : { candidates: [], excludedCount: 0, capped: false };
   const { candidates } = discovery;
 
-  if (discovery.capped) {
-    new Notice(`gstack: large vault — context capped at ${BFS_NODE_CAP} notes`);
+  if (discovery.capped && !cappedNoticeShown.has(activeFile.path)) {
+    // Context is rebuilt every chat turn; tell the user once per note, not per message.
+    cappedNoticeShown.add(activeFile.path);
+    new Notice(`ogstack: large vault — context capped at ${BFS_NODE_CAP} notes`);
   }
 
   // Selection block

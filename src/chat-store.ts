@@ -171,7 +171,8 @@ export class ChatStore {
     sessionId: string,
     role: "user" | "assistant",
     content: string,
-    toolCalls?: ToolCall[]
+    toolCalls?: ToolCall[],
+    extra?: { status?: MessageStatus; errorText?: string }
   ): Promise<ChatMessage> {
     const session = this.sessions.find((s) => s.id === sessionId);
     if (!session) throw new Error(`Session ${sessionId} not found`);
@@ -180,6 +181,8 @@ export class ChatStore {
       content,
       timestamp: Date.now(),
       ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+      ...(extra?.status && extra.status !== "ok" ? { status: extra.status } : {}),
+      ...(extra?.errorText ? { errorText: extra.errorText } : {}),
     };
     session.messages.push(msg);
     session.updatedAt = Date.now();

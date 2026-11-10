@@ -80,18 +80,12 @@ export interface AssistantRecord {
 // Append an assistant message with its outcome (A6/A14). An "ok" status is not
 // written (absent means ok in the file format).
 export async function appendAssistantMessage(store: ChatStore, sessionId: string, rec: AssistantRecord): Promise<ChatMessage> {
-  const session = store.getSession(sessionId);
-  if (!session) throw new Error(`Chat ${sessionId} not found`);
-  const msg: ChatMessage = {
-    role: "assistant",
-    content: rec.content,
-    timestamp: Date.now(),
-    ...(rec.toolCalls && rec.toolCalls.length > 0 ? { toolCalls: rec.toolCalls } : {}),
-    ...(rec.status && rec.status !== "ok" ? { status: rec.status } : {}),
-    ...(rec.errorText ? { errorText: rec.errorText } : {}),
-  };
-  await store.replaceSessionMessages(sessionId, [...session.messages, msg]);
-  return msg;
+  if (!store.getSession(sessionId)) throw new Error(`Chat ${sessionId} not found`);
+  // Normal append path: merges with outside (sync) changes instead of replacing them.
+  return store.addMessage(sessionId, "assistant", rec.content, rec.toolCalls, {
+    status: rec.status,
+    errorText: rec.errorText,
+  });
 }
 
 // Retry / Regenerate: remove the trailing assistant message(s) so the last

@@ -204,6 +204,7 @@ export default class GStackPlugin extends Plugin {
     // New conversation bar
     this.bar = new BarChat({
       app: this.app,
+      plugin: this,
       settings: this.settings,
       getSkills: () => this.getSkills(),
       chatStore: this.chatStore,
