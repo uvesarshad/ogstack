@@ -31,10 +31,18 @@ export interface ClaudeCompletion {
 export type ClaudeStreamEvent =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
-  | { type: "stop"; stopReason: string };
+  | { type: "stop"; stopReason: string }
+  // Wave-1 contract: providers emit usage (token counts) and in-stream errors
+  // (e.g. overloaded_error) so the agent loop can surface them (audit A30/A65).
+  | { type: "usage"; usage: UsageInfo }
+  | { type: "error"; message: string };
 
 export class ClaudeProvider implements LLMProvider {
-  constructor(private apiKey: string, private model: string) {}
+  constructor(
+    private apiKey: string,
+    private model: string,
+    private opts: { maxOutputTokens?: number } = {}
+  ) {}
 
   // Streaming completion with optional tools. Yields structured events so the
   // agent loop can render text deltas live AND collect full tool_use blocks
