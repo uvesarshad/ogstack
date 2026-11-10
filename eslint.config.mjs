@@ -11,7 +11,7 @@ export default defineConfig([
     ".claude",
     "scripts",
     "esbuild.config.mjs",
-    "vitest.config.ts",
+    "vitest.config.mts",
     "src/__tests__",
     "src/__mocks__",
   ]),

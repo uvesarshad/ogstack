@@ -1,7 +1,10 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { App, TFile } from "obsidian";
 import { runClaudeAgent, AgentEvent, buildPriorMessages, PRIOR_TOOL_OUTPUT_CAP } from "../agent-loop";
 import { ClaudeProvider, ClaudeStreamEvent } from "../providers/claude";
+
+// vitest 4 reuses an existing spy on the same method, so restore between tests.
+afterEach(() => { vi.restoreAllMocks(); });
 
 // Build an async generator that emits a scripted sequence of stream events,
 // then add a return value to satisfy AsyncGenerator typing.
