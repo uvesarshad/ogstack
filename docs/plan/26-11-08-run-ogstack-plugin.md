@@ -51,3 +51,11 @@ Docs to index in overview.md: docs/api/cli-providers.md, docs/modules/agent-tool
 | W2d build/release: A55, A84, A89, A83 data file | S | package.json(scripts), esbuild config, manifest minApp, .github, scripts, RELEASING/CHANGELOG/SECURITY (grants) | running |
 
 Next: W3 chat UI (bar-chat.ts, styles.css, floating-input follow-ups), native tool-calling adapters, README/AGENTS/docs (A88), test backfill (A90), A8 verification handoff.
+
+### Wave 2 progress
+- W2d build/release · merged (A55, A84 ticked; A89 partial: lint/strict/upgrades are owner decisions).
+- W2b chat store · merged (A19, A56, A58 ticked; A18/A45/A57 need UI/chat wiring).
+- W2c skills · merged (A46, A47, A54, A73, A75 + lint ticked; main.ts wired).
+- W2a chat core · running (O).
+- W2e provider platform (native tool-calling adapters, per-skill overrides, model pickers/health panel, spend cap, mobile gating) · running (S) — owns providers/**, agent-loop, tools, settings, skill-runner, src/agent/**.
+Tick count at this point: 45/125.
