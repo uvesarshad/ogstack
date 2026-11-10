@@ -71,3 +71,4 @@ Known gaps carried on: skill-runner still on old Scout re-rank (W2e told to swit
 | W3s sidebar: A45ui, A18ui, A44s, A17s, A42js, first-run checklist | S | sidebar-view.ts, src/sidebar/**, tests (CSS returned to Main) | running |
 | W2e provider platform (still running) | S | providers/**, agent-loop, tools, settings, skill-runner, src/agent/** | running |
 Then W4: switch bar-chat to runAgent + resolveSkillRuntime, README/AGENTS/docs (A88), test backfill (A90), final verification, A8 handoff.
+- Flaky test noted: sidebar-view 'openSession ... focuses the input (A44)' failed once in a full run, passes alone and on re-run (timing). Revisit in final verification.

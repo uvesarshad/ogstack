@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 72/125 done
+> Updated: 26-11-11 · 75/125 done
 
 # Tasks: ogstack plugin
 
@@ -27,7 +27,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A15, P1)** No history budgeting; compaction is manual and miscounts. Fix: budget history to the model window (drop or summarize the oldest turns automatically), and count the system prompt.
 - [x] **(A16, P1)** ASK questions hidden in agent chats and after reload. Fix: derive the "waiting for answer" state from the last stored message. Route ASK answers through the same dispatcher as send. Hide partial tags while streaming.
 - [x] **(A17, P1)** Leaving the sidebar chat mid-reply kills and truncates it. Fix: let the turn finish in the background, or mark truncated messages.
-- [ ] **(A18, P1)** Renaming or deleting a note strands its chats. Fix: update `notePath`/`noteTitle` on vault rename, and offer cleanup on delete.
+- [x] **(A18, P1)** Renaming or deleting a note strands its chats. Fix: update `notePath`/`noteTitle` on vault rename, and offer cleanup on delete.
 - [x] **(A19, P1)** Chat store never reloads; synced/edited chats get overwritten. Fix: watch `_agent/chats`, compare mtime before writing, and queue writes per session.
 - [x] **(A20, P1)** Default Scout config fails silently on every skill run. Fix: pick a scout model per provider (or keep Scout off unless configured), cancel on timeout, show a one-time notice on failure.
 - [ ] **(A21, P1)** Scout can't rescue dropped notes and hides content it scores low. Fix: score candidates before the budget fill, then fill by final score. Hide content only when the budget requires it.
@@ -109,7 +109,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Per-conversation "context chip": open note, N linked notes included / M dropped, mentions (with unresolved warnings), with a refresh button and a click-to-expand list.
 - [ ] Provider/model chip in the chat header, plus a per-run token/cost readout.
 - [ ] Retry, Regenerate and Edit-last-message, with partial and failed turns kept.
-- [ ] Chat history tools: auto-titles from the first message (editable), rename, search, pin, group by note, undo-delete toast, export all.
+- [x] Chat history tools: auto-titles from the first message (editable), rename, search, pin, group by note, undo-delete toast, export all.
 - [ ] Session picker in the floating bar, plus "promote to sidebar" that opens the same session.
 - [ ] Selection-aware context ("rewrite this" uses the selected text), and heading/block-scoped extraction for `[[note#heading]]`.
 - [ ] Backlink-, tag- and folder-aware candidate notes. New agent tools: `get_backlinks`, `get_outgoing_links`, `get_tags`.
@@ -117,7 +117,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Approval UX for agent writes: diff preview, per-folder allow list, automatic snapshot/undo, full tool-call inspector.
 - [x] "Lint my skills" command: YAML issues, missing `{{VAULT_CONTEXT}}`, unknown tools, name collisions.
 - [ ] Provider health panel: list available models per provider (`/api/tags` for Ollama), show which model Scout will use, estimate tokens vs context window.
-- [ ] First-run checklist (add key → test → open chat) in the sidebar empty state, instead of a one-shot modal.
+- [x] First-run checklist (add key → test → open chat) in the sidebar empty state, instead of a one-shot modal.
 - [x] Rebuild note context per turn (or on note modify), cached by note mtime.
 - [ ] Truncate long notes with markers instead of dropping them whole; show remaining budget.
 - [x] Re-inject mentioned notes every turn within budget.
