@@ -6,11 +6,15 @@ function makeApp(): App {
   return new App();
 }
 
+// Writes need an explicit allowed-folder list now (A50 fails closed); "/" = whole vault.
+const W = { allowWrites: true, allowedWriteFolders: ["/"] };
+
 describe("VAULT_TOOLS — schema", () => {
-  it("exposes the six built-in tools", () => {
-    expect(Object.keys(VAULT_TOOLS).sort()).toEqual(
-      ["append_note", "get_active_note", "list_notes", "read_note", "search_vault", "write_note"]
-    );
+  it("exposes the built-in tools", () => {
+    expect(Object.keys(VAULT_TOOLS).sort()).toEqual([
+      "append_note", "get_active_note", "get_backlinks", "get_outgoing_links", "get_tags",
+      "list_notes", "read_note", "search_vault", "write_note",
+    ]);
   });
 
   it("each tool has a name, description, and JSON schema with required[]", () => {
@@ -25,11 +29,11 @@ describe("VAULT_TOOLS — schema", () => {
 
 describe("resolveTools", () => {
   it("returns all tools when allow-list is null", () => {
-    expect(resolveTools(null).length).toBe(6);
+    expect(resolveTools(null).length).toBe(Object.keys(VAULT_TOOLS).length);
   });
 
   it("returns all tools when allow-list is empty", () => {
-    expect(resolveTools([]).length).toBe(6);
+    expect(resolveTools([]).length).toBe(Object.keys(VAULT_TOOLS).length);
   });
 
   it("filters by name", () => {
@@ -108,7 +112,7 @@ describe("executeVaultTool — write_note (writes enabled)", () => {
 
   it("creates a new note when the file doesn't exist", async () => {
     app.vault.getAbstractFileByPath = vi.fn().mockReturnValue(null);
-    const result = await executeVaultTool(app, "write_note", { path: "draft.md", content: "hi" }, { allowWrites: true });
+    const result = await executeVaultTool(app, "write_note", { path: "draft.md", content: "hi" }, W);
     expect(app.vault.create).toHaveBeenCalledWith("draft.md", "hi");
     expect(result).toMatch(/^created /);
   });
@@ -116,7 +120,7 @@ describe("executeVaultTool — write_note (writes enabled)", () => {
   it("overwrites an existing note", async () => {
     const file = new TFile("draft.md");
     app.vault.getAbstractFileByPath = vi.fn().mockReturnValue(file);
-    const result = await executeVaultTool(app, "write_note", { path: "draft.md", content: "new" }, { allowWrites: true });
+    const result = await executeVaultTool(app, "write_note", { path: "draft.md", content: "new" }, W);
     expect(app.vault.modify).toHaveBeenCalledWith(file, "new");
     expect(result).toMatch(/^wrote /);
   });
@@ -127,7 +131,7 @@ describe("executeVaultTool — write_note (writes enabled)", () => {
       if (p === "Inbox") return null;
       return null;
     });
-    await executeVaultTool(app, "write_note", { path: "Inbox/x.md", content: "y" }, { allowWrites: true });
+    await executeVaultTool(app, "write_note", { path: "Inbox/x.md", content: "y" }, W);
     expect(app.vault.adapter.mkdir).toHaveBeenCalledWith("Inbox");
   });
 });
@@ -172,7 +176,7 @@ describe("executeVaultTool — append_note (writes enabled)", () => {
     const file = new TFile("log.md");
     app.vault.getAbstractFileByPath = vi.fn().mockReturnValue(file);
     app.vault.read = vi.fn().mockResolvedValue("first line");
-    await executeVaultTool(app, "append_note", { path: "log.md", content: "second" }, { allowWrites: true });
+    await executeVaultTool(app, "append_note", { path: "log.md", content: "second" }, W);
     expect(app.vault.modify).toHaveBeenCalledWith(file, "first line\nsecond");
   });
 
@@ -180,13 +184,13 @@ describe("executeVaultTool — append_note (writes enabled)", () => {
     const file = new TFile("log.md");
     app.vault.getAbstractFileByPath = vi.fn().mockReturnValue(file);
     app.vault.read = vi.fn().mockResolvedValue("first line\n");
-    await executeVaultTool(app, "append_note", { path: "log.md", content: "second" }, { allowWrites: true });
+    await executeVaultTool(app, "append_note", { path: "log.md", content: "second" }, W);
     expect(app.vault.modify).toHaveBeenCalledWith(file, "first line\nsecond");
   });
 
   it("creates the note if it doesn't exist", async () => {
     app.vault.getAbstractFileByPath = vi.fn().mockReturnValue(null);
-    await executeVaultTool(app, "append_note", { path: "new.md", content: "x" }, { allowWrites: true });
+    await executeVaultTool(app, "append_note", { path: "new.md", content: "x" }, W);
     expect(app.vault.create).toHaveBeenCalledWith("new.md", "x");
   });
 });
@@ -234,9 +238,9 @@ describe("executeVaultTool — search_vault", () => {
       new TFile("a.md"),
       new TFile("b.md"),
     ]);
-    app.vault.cachedRead = vi.fn()
-      .mockResolvedValueOnce("nothing here")
-      .mockResolvedValueOnce("here is the needle in a haystack");
+    app.vault.cachedRead = vi.fn().mockImplementation(async (f: TFile) =>
+      f.path === "a.md" ? "nothing here" : "here is the needle in a haystack"
+    );
     const result = await executeVaultTool(app, "search_vault", { query: "needle" });
     expect(result).toContain("b.md");
     expect(result).toContain("needle");
