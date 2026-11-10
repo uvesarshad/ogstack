@@ -20,3 +20,18 @@ Baseline (before wave 0): 240 tests, typecheck clean, build OK.
 
 ## Entries
 Filled per wave as it starts. Format: id · tier · wave · owns · status · strikes.
+
+### Wave 0 — done (commits cdbf377 + 4 small Main contract commits)
+- C1 settings/credentials/LLMRequest/chat-schema contracts (S) · done · 272 tests green.
+- C2 `src/privacy.ts`, `injectVaultContext`, `ScoutOptions`, Claude `usage`/`error` events (Main) · done.
+
+### Wave 1 — running (worktrees)
+| id | tier | owns | status |
+|---|---|---|---|
+| W1a HTTP providers + stream core: A8(def.), A9p, A12, A13, A30p, A34p, A65p, A67, A68, A69, A71, A76 | S | src/providers/* except cli.ts, tests/providers except cli.test.ts, docs/api/llm-providers.md, external-services.md | running |
+| W1b CLI providers: A51, A52, A53, A59 | O (security) | src/providers/cli.ts, cli.test.ts, docs/api/cli-providers.md | running |
+| W1c context: A3b, A4b, A5b, A11/A22 tests, A20b, A21, A23, A24, A25, A32c, A60-A64 | S | context-builder/scout/mention-resolver + tests + docs/modules/context-engine.md | running |
+| W1d tools+agent loop: A10a, A30a, A32t, A49t, A50, A65a, A66, A72 | O (security) | src/tools/**, agent-loop.ts + tests, docs/modules/agent-tools.md | running |
+| W1e settings/startup: A32s, A33, A34s, A35, A36, A37, A43, A48, A70, A74, A80-A82, A86, A87 | S | main.ts (grant), settings, welcome, getting-started, skill-runner, output-router, builtin-skills + tests, docs infra/state/ui | running |
+
+Deferred to wave 2: skills (A46, A47, A54, A73, A75), chat core, chat-store, UI.
