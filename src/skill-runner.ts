@@ -1,20 +1,119 @@
-import { App, Editor, MarkdownView, Notice, TFile } from "obsidian";
-import { buildVaultContext, formatVaultContext } from "./context-builder";
+import { App, Editor, MarkdownView, Notice } from "obsidian";
+import { buildVaultContext, formatVaultContext, injectVaultContext } from "./context-builder";
 import { applyScoutResults, scoutContext } from "./context-scout";
+import { hasCredentials } from "./credentials";
 import { FloatingInput, ProgressReporter } from "./floating-input";
 import { routeOutput } from "./output-router";
-import { getProvider } from "./providers/provider-interface";
-import { GStackSettings } from "./settings";
+import { getProvider, StopInfo } from "./providers/provider-interface";
+import type { GStackSettings } from "./settings";
 import { Skill } from "./skill-loader";
+import { CloudDisclosurePlugin, ensureCloudDisclosure } from "./welcome-modal";
 
 // Per-note mutex — prevents concurrent inline writes to the same note
 const inlineMutex = new Map<string, boolean>();
+
+// One Scout-failure notice per plugin session (audit A20).
+let scoutFailureNotified = false;
+
+export function resetScoutFailureNotice(): void {
+  scoutFailureNotified = false;
+}
+
+export interface RunSkillOptions {
+  // The plugin, so the cloud disclosure can be remembered (A32) and activity shown (A86).
+  plugin?: CloudDisclosurePlugin & { setActivity?: (s: "idle" | "streaming" | "done" | "error") => void };
+  // External cancel signal. runSkill also owns an internal controller (see stop()).
+  signal?: AbortSignal;
+}
+
+// ── Error text (audit A87) ────────────────────────────────────────
+
+const MAX_DETAIL = 160;
+
+// Pull a short human sentence out of a provider error body. Never returns raw JSON.
+export function extractErrorDetail(body: unknown): string {
+  if (typeof body !== "string" || !body.trim()) return "";
+  const text = body.trim();
+  if (text.startsWith("{") || text.startsWith("[")) {
+    try {
+      const j = JSON.parse(text) as unknown;
+      const pick = (o: unknown): string => {
+        if (typeof o === "string") return o;
+        if (o && typeof o === "object") {
+          const r = o as Record<string, unknown>;
+          if (typeof r.message === "string") return r.message;
+          if (r.error !== undefined) return pick(r.error);
+          if (typeof r.detail === "string") return r.detail;
+        }
+        return "";
+      };
+      const found = pick(Array.isArray(j) ? j[0] : j);
+      return found ? clip(found) : "";
+    } catch {
+      return ""; // looks like JSON but is not parseable: do not dump it
+    }
+  }
+  return clip(text.split("\n")[0]);
+}
+
+function clip(s: string): string {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > MAX_DETAIL ? `${one.slice(0, MAX_DETAIL - 1)}…` : one;
+}
+
+// The single place that turns a thrown provider/stream error into one plain sentence.
+// `timedOut` is true only when our own timeout fired, so a plain AbortError is never
+// reported as a timeout.
+export function describeProviderError(
+  err: unknown,
+  settings: Pick<GStackSettings, "provider" | "ollamaHost">,
+  opts: { timedOut?: boolean } = {}
+): string {
+  const e = (err ?? {}) as { status?: number; body?: unknown; message?: unknown; name?: string };
+  const provider = settings.provider;
+
+  if (opts.timedOut || e.name === "TimeoutError") {
+    return "the provider took too long to respond — try again, or lower the token budget";
+  }
+  if (e.name === "AbortError") return "the request was cancelled";
+
+  const status = typeof e.status === "number" ? e.status : undefined;
+  const detail = extractErrorDetail(e.body) || extractErrorDetail(e.message);
+
+  if (status === 401 || status === 403) {
+    return `the API key for ${provider} was rejected — check it in Settings → ogstack`;
+  }
+  if (status === 429) return "the provider is rate limiting requests — wait a moment and try again";
+  if (status !== undefined && status >= 500) {
+    return `the provider is having trouble right now (HTTP ${status}) — try again shortly`;
+  }
+  if (status !== undefined && status >= 400) {
+    return detail ? `the provider rejected the request (HTTP ${status}): ${detail}` : `the provider rejected the request (HTTP ${status})`;
+  }
+  if (provider === "ollama" && (status === 0 || status === undefined)) {
+    return `Ollama is not reachable at ${settings.ollamaHost}`;
+  }
+  if (detail) return detail;
+  return `could not reach ${provider}`;
+}
+
+function stopNotice(info: StopInfo): string | null {
+  if (info.reason === "max_tokens") {
+    return "ogstack: the reply was cut off at the output limit — raise “Max output tokens” in Settings → ogstack";
+  }
+  if (info.reason === "error") {
+    const detail = extractErrorDetail(info.message);
+    return `ogstack: the provider stopped with an error${detail ? `: ${detail}` : ""}`;
+  }
+  return null;
+}
 
 export async function runSkill(
   skill: Skill,
   app: App,
   settings: GStackSettings,
-  reporter?: ProgressReporter
+  reporter?: ProgressReporter,
+  options: RunSkillOptions = {}
 ): Promise<void> {
   const activeFile = app.workspace.getActiveFile();
   if (!activeFile) {
@@ -24,6 +123,22 @@ export async function runSkill(
 
   const outputMode = skill.output ?? settings.outputMode;
 
+  if (!hasCredentials(settings)) {
+    new Notice(`ogstack: add your ${settings.provider} API key in Settings → ogstack to run skills`);
+    return;
+  }
+
+  // First use with a cloud provider: tell the user their notes leave the machine (A32).
+  const disclosurePlugin: CloudDisclosurePlugin = options.plugin ?? {
+    app,
+    settings,
+    saveSettings: async () => {},
+  };
+  if (!(await ensureCloudDisclosure(disclosurePlugin))) {
+    new Notice("ogstack: skill not run — notes were not sent to the cloud provider");
+    return;
+  }
+
   if (outputMode === "inline") {
     if (inlineMutex.get(activeFile.path)) {
       new Notice(`ogstack: ${skill.name} is already running on this note`);
@@ -32,16 +147,22 @@ export async function runSkill(
     inlineMutex.set(activeFile.path, true);
   }
 
-  if (!settings.apiKey && settings.provider !== "ollama") {
-    if (outputMode === "inline") inlineMutex.delete(activeFile.path);
-    new Notice("ogstack: add your API key in Settings → ogstack");
-    return;
-  }
-
   // Use provided reporter, or create a centered progress overlay
   const bar: ProgressReporter = reporter ?? new FloatingInput({ mode: "progress" });
 
+  const controller = new AbortController();
+  const external = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted) controller.abort();
+    else external.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const signal = controller.signal;
+  const setActivity = options.plugin?.setActivity;
+  let stopNote: string | null = null;
+
   try {
+    setActivity?.("streaming");
     bar.setRunning("ogstack: building context…");
 
     const ctx = await buildVaultContext(
@@ -53,14 +174,24 @@ export async function runSkill(
     );
     if (!ctx) {
       bar.destroy();
+      setActivity?.("idle");
       return;
     }
 
     let finalCtx = ctx;
 
-    if (settings.scoutEnabled && ctx.candidates.length > 0) {
-      bar.setRunning("ogstack: scoring relevance…");
-      const scoutResults = await scoutContext(ctx.candidates, ctx, app, settings);
+    if (settings.scoutEnabled && ctx.candidates.length > 0 && !signal.aborted) {
+      bar.setRunning("ogstack: ranking linked notes…");
+      const scoutResults = await scoutContext(ctx.candidates, ctx, app, settings, {
+        signal,
+        onFailure: (reason) => {
+          if (scoutFailureNotified) return;
+          scoutFailureNotified = true;
+          new Notice(
+            `ogstack: smart note ranking is unavailable (${clip(String(reason))}) — using plain link order. Check “Ranking model” in Settings → ogstack.`
+          );
+        },
+      });
       if (scoutResults && scoutResults.length > 0) {
         finalCtx = applyScoutResults(ctx, scoutResults);
       }
@@ -68,13 +199,7 @@ export async function runSkill(
 
     bar.setRunning(`ogstack: running ${skill.name}…`);
 
-    const vaultContextStr = formatVaultContext(finalCtx);
-
-    if (!skill.systemPrompt.includes("{{VAULT_CONTEXT}}")) {
-      console.warn(`ogstack: SKILL.md for ${skill.name} has no {{VAULT_CONTEXT}} placeholder`);
-    }
-
-    const systemPrompt = skill.systemPrompt.replace("{{VAULT_CONTEXT}}", vaultContextStr);
+    const systemPrompt = injectVaultContext(skill.systemPrompt, formatVaultContext(finalCtx));
 
     const adapter = app.vault.adapter as { getBasePath?: () => string; basePath?: string };
     const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
@@ -82,6 +207,11 @@ export async function runSkill(
     const tokenStream = provider.stream({
       systemPrompt,
       userMessage: "Execute this skill now.",
+      signal,
+      maxOutputTokens: settings.maxOutputTokens,
+      onStop: (info) => {
+        stopNote = stopNotice(info);
+      },
     });
 
     const activeNotePath = activeFile.path;
@@ -92,34 +222,33 @@ export async function runSkill(
       return view?.editor ?? null;
     }
 
-    await routeOutput(
+    const result = await routeOutput(
       tokenStream,
       { activeNotePath, activeNoteBasename, skill, outputMode },
       app,
-      getEditor
+      getEditor,
+      { signal }
     );
 
-    bar.setDone("ogstack: done ✓");
-  } catch (err: unknown) {
-    const e = err as { status?: number; body?: string; message?: string; name?: string };
+    if (stopNote) new Notice(stopNote);
 
-    let msg: string;
-    if (e.name === "AbortError" || e.message === "timeout") {
-      msg = "timed out after 120s — try a smaller token budget";
-    } else if (e.status === 401) {
-      msg = "invalid API key — check Settings → ogstack";
-    } else if (e.status === 0) {
-      msg = settings.provider === "ollama"
-        ? `Ollama not reachable at ${settings.ollamaHost}`
-        : `could not reach ${settings.provider}`;
-    } else if (e.status && e.status >= 400) {
-      msg = `provider error ${e.status}`;
+    if (result === "stopped") {
+      bar.setError("ogstack: stopped before the reply finished");
+      setActivity?.("error");
     } else {
-      msg = `could not reach ${settings.provider}`;
+      bar.setDone("ogstack: done ✓");
+      setActivity?.("done");
     }
-
-    bar.setError(`ogstack: ${msg}`);
+  } catch (err: unknown) {
+    if (signal.aborted) {
+      bar.setError("ogstack: stopped");
+      setActivity?.("idle");
+    } else {
+      bar.setError(`ogstack: ${describeProviderError(err, settings)}`);
+      setActivity?.("error");
+    }
   } finally {
+    external?.removeEventListener("abort", onExternalAbort);
     if (outputMode === "inline") {
       inlineMutex.delete(activeFile.path);
     }

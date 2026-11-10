@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DEFAULT_SETTINGS, migrateSettings } from "../settings";
+import { DEFAULT_SETTINGS, LEGACY_SCOUT_MODEL, migrateSettings, normalizeLegacyScout } from "../settings";
 
 describe("migrateSettings", () => {
   it("returns defaults for null / undefined / empty", () => {
@@ -82,5 +82,43 @@ describe("migrateSettings", () => {
     expect(m.sendKey).toBe("mod-enter");
     expect(m.apiKeys).toEqual({});
     expect(m.excludeFolders).toEqual([]);
+  });
+});
+
+describe("scout model default (A20)", () => {
+  it("defaults to an empty model so each provider picks its own", () => {
+    expect(DEFAULT_SETTINGS.scoutModel).toBe("");
+    expect(migrateSettings(undefined).scoutModel).toBe("");
+  });
+
+  it("clears the old Gemini default when the effective provider is not Gemini", () => {
+    for (const provider of ["claude", "openai", "grok", "ollama", "claude-cli"] as const) {
+      const s = normalizeLegacyScout(migrateSettings({ provider, scoutModel: LEGACY_SCOUT_MODEL }));
+      expect(s.scoutModel).toBe("");
+    }
+  });
+
+  it("keeps the Gemini model when Gemini is the main or the ranking provider", () => {
+    expect(normalizeLegacyScout(migrateSettings({ provider: "gemini", scoutModel: LEGACY_SCOUT_MODEL })).scoutModel).toBe(
+      LEGACY_SCOUT_MODEL
+    );
+    expect(
+      normalizeLegacyScout(
+        migrateSettings({ provider: "claude-cli", scoutProvider: "gemini", scoutModel: LEGACY_SCOUT_MODEL })
+      ).scoutModel
+    ).toBe(LEGACY_SCOUT_MODEL);
+  });
+
+  it("clears it for a non-Gemini explicit ranking provider even if main is Gemini", () => {
+    const s = normalizeLegacyScout(
+      migrateSettings({ provider: "gemini", scoutProvider: "claude", scoutModel: LEGACY_SCOUT_MODEL })
+    );
+    expect(s.scoutModel).toBe("");
+  });
+
+  it("leaves user-chosen models alone", () => {
+    expect(normalizeLegacyScout(migrateSettings({ provider: "claude", scoutModel: "claude-haiku-4-5" })).scoutModel).toBe(
+      "claude-haiku-4-5"
+    );
   });
 });
