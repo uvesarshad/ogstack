@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 112/125 done
+> Updated: 26-11-11 · 118/125 done
 
 # Tasks: ogstack plugin
 
@@ -107,12 +107,12 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 ## Suggested enhancements
 
 - [x] Per-conversation "context chip": open note, N linked notes included / M dropped, mentions (with unresolved warnings), with a refresh button and a click-to-expand list.
-- [ ] Provider/model chip in the chat header, plus a per-run token/cost readout.
+- [x] Provider/model chip in the chat header, plus a per-run token/cost readout.
 - [x] Retry, Regenerate and Edit-last-message, with partial and failed turns kept.
 - [x] Chat history tools: auto-titles from the first message (editable), rename, search, pin, group by note, undo-delete toast, export all.
 - [x] Session picker in the floating bar, plus "promote to sidebar" that opens the same session.
 - [x] Selection-aware context ("rewrite this" uses the selected text), and heading/block-scoped extraction for `[[note#heading]]`.
-- [ ] Backlink-, tag- and folder-aware candidate notes. New agent tools: `get_backlinks`, `get_outgoing_links`, `get_tags`.
+- [x] Backlink-, tag- and folder-aware candidate notes. New agent tools: `get_backlinks`, `get_outgoing_links`, `get_tags`.
 - [x] Exclude-folders / `private: true` frontmatter honoured by context, mentions and agent tools, plus a one-time disclosure for cloud providers.
 - [x] Approval UX for agent writes: diff preview, per-folder allow list, automatic snapshot/undo, full tool-call inspector.
 - [x] "Lint my skills" command: YAML issues, missing `{{VAULT_CONTEXT}}`, unknown tools, name collisions.
@@ -123,16 +123,16 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] Re-inject mentioned notes every turn within budget.
 - [x] Automatic history budgeting (summarize or drop the oldest turns), with a backup before any compaction.
 - [x] Scout: per-provider default model, scoring before the budget fill, visible failure state, real cancellation.
-- [ ] Stick-to-bottom scrolling with a "jump to latest" pill; finalize the streaming bubble in place; throttled incremental markdown.
+- [x] Stick-to-bottom scrolling with a "jump to latest" pill; finalize the streaming bubble in place; throttled incremental markdown.
 - [x] Per-provider API keys and model pickers.
-- [ ] Settings for send key (Enter vs Ctrl+Enter), hotkey display, bar position reset, and an "auto-insert replies" option.
+- [x] Settings for send key (Enter vs Ctrl+Enter), hotkey display, bar position reset, and an "auto-insert replies" option.
 - [x] Skill manager: recursive list, enable/disable, source/version, update-from-GitHub with a diff, collision prompts.
 - [x] Accessibility pass: focus-visible tokens, `inert` when hidden, combobox semantics, live regions, 32 px targets.
 - [x] Status-bar indicator that is clickable and signals done/error.
 - [x] Code-block copy buttons in replies.
 - [x] One shared streaming core (SSE/NDJSON reader with AbortSignal, idle timeout, error events, usage, final flush, one retry policy) so the five providers become thin request builders.
-- [ ] Native tool-calling adapters for OpenAI, Gemini, Grok and Ollama, so agent skills aren't Claude-only.
-- [ ] Per-skill `provider` / `model` / `max_output_tokens` frontmatter (already promised in CHANGELOG), plus a real output-token setting.
+- [x] Native tool-calling adapters for OpenAI, Gemini, Grok and Ollama, so agent skills aren't Claude-only.
+- [x] Per-skill `provider` / `model` / `max_output_tokens` frontmatter (already promised in CHANGELOG), plus a real output-token setting.
 - [x] Prompt caching for the system prompt and tool definitions; per-run spend cap.
 - [x] Use Obsidian's search/metadata index for `search_vault`.
 - [x] Pinned-commit, opt-in skill installs with a manifest and hash list; replace the silent first-run download.

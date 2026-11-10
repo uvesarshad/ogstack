@@ -85,3 +85,8 @@ Next (W4): bar-chat → runAgent + resolveSkillRuntime + supportsNativeTools; do
 | W4b context: tag- and folder-aware candidates | S | context-builder.ts + tests, docs context-engine | running |
 | W4c skills/settings: manifest + hash-verified pinned install, update-from-GitHub diff, auto-insert toggle, keep-keys-out-of-data.json mode | S | main.ts (grant), settings.ts, skill-loader, manage/import modals, src/skills/**, SECURITY.md | running |
 Then W5: docs (A88) + test-gap pass (A90) in parallel; final verification; owner handoff (A8, A89 tooling decisions, mobile CORS).
+
+### Wave 4 — merged (1265 tests, tsc + build green)
+Chat now runs agent skills on every provider with native adapters; cost estimate in run chip; throttled streaming markdown; auto-insert replies; tag/folder-aware candidates with chip toggles; hash-verified pinned installs with manifest; update-from-GitHub diff; opt-in secret-storage key mode (API assumed `app.secretStorage.getSecret/setSecret`, unverified).
+Known small gaps: compaction and Scout ignore a skill's provider override; context-report labels don't yet name tag/folder `via`; Opus not in the price table (tokens only).
+Next: W5 docs (A88) + test gaps (A90) in parallel, then final verification and owner handoff.

@@ -1430,3 +1430,12 @@ span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
 .gstack-toast{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:var(--background-modifier-message);box-shadow:var(--shadow-s)}
 .gstack-toast-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .gstack-toast-close{all:unset;cursor:pointer;min-width:32px;min-height:32px;text-align:center}
+
+/* ── Skill manager: update-from-GitHub diff panel ── */
+.gstack-manage-skills-update{margin-top:8px}
+.gstack-manage-skills-warning{color:var(--text-error);font-size:var(--font-ui-smaller);margin:4px 0}
+.gstack-manage-skills-diff{max-height:280px;overflow:auto;padding:6px;background:var(--background-secondary);border-radius:4px;font-family:var(--font-monospace);font-size:var(--font-smallest);white-space:pre}
+.gstack-diff-line{white-space:pre}
+.gstack-diff-add{color:var(--color-green)}
+.gstack-diff-del{color:var(--color-red)}
+.gstack-diff-hunk,.gstack-diff-meta{color:var(--text-muted)}

@@ -2296,8 +2296,12 @@ function isLocalOrCliProvider(p) {
 function isCloudProvider(p) {
   return p === "claude" || p === "openai" || p === "gemini" || p === "grok";
 }
+var NATIVE_TOOL_PROVIDERS = ["claude", "openai", "gemini", "grok", "ollama"];
+function hasNativeToolAdapter(p) {
+  return NATIVE_TOOL_PROVIDERS.includes(p);
+}
 function isAgentCapableProvider(p) {
-  return p === "claude" || p === "claude-cli" || p === "gemini-cli";
+  return hasNativeToolAdapter(p) || p === "claude-cli" || p === "gemini-cli";
 }
 function getApiKey(settings, provider = settings.provider) {
   var _a, _b;
@@ -2317,22 +2321,6 @@ function hasCredentials(settings, provider = settings.provider) {
   if (isLocalOrCliProvider(provider))
     return true;
   return getApiKey(settings, provider).trim() !== "";
-}
-
-// src/providers/platform.ts
-var obsidian = __toESM(require("obsidian"));
-function isDesktop() {
-  try {
-    const platform = obsidian.Platform;
-    return (platform == null ? void 0 : platform.isDesktop) !== false;
-  } catch (e) {
-    return true;
-  }
-}
-function cliUnavailableOnMobile(provider) {
-  return new Error(
-    `The ${provider} provider needs Obsidian Desktop (it runs a program on your computer) and cannot be used on mobile. Pick an API provider such as Claude, OpenAI, Gemini or Grok in Settings \u2192 ogstack.`
-  );
 }
 
 // src/providers/errors.ts
@@ -2442,6 +2430,720 @@ function describeProviderError(err2) {
   if (typeof err2 === "string" && err2)
     return err2;
   return "Something went wrong talking to the provider.";
+}
+
+// src/welcome-modal.ts
+var import_obsidian4 = require("obsidian");
+var DEFAULT_HOTKEY_LABEL = "Ctrl/Cmd+Shift+Space";
+var SHOW_BAR_COMMAND = "show-ai-bar";
+function isMac() {
+  var _a;
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test((_a = navigator.platform) != null ? _a : "");
+}
+function formatHotkey(h) {
+  var _a, _b;
+  const mac = isMac();
+  const names = mac ? { Mod: "Cmd", Ctrl: "Ctrl", Meta: "Cmd", Shift: "Shift", Alt: "Option" } : { Mod: "Ctrl", Ctrl: "Ctrl", Meta: "Win", Shift: "Shift", Alt: "Alt" };
+  const mods = ((_a = h.modifiers) != null ? _a : []).map((m) => {
+    var _a2;
+    return (_a2 = names[m]) != null ? _a2 : m;
+  });
+  const key = h.key === " " ? "Space" : (_b = h.key) != null ? _b : "";
+  return [...mods, key].filter(Boolean).join("+");
+}
+function getBarHotkeyLabel(app, pluginId) {
+  var _a, _b, _c;
+  try {
+    const mgr = app.hotkeyManager;
+    const id = `${pluginId}:${SHOW_BAR_COMMAND}`;
+    const list = (_c = (_a = mgr == null ? void 0 : mgr.getHotkeys) == null ? void 0 : _a.call(mgr, id)) != null ? _c : (_b = mgr == null ? void 0 : mgr.getDefaultHotkeys) == null ? void 0 : _b.call(mgr, id);
+    if (list && list.length > 0)
+      return list.map(formatHotkey).join(" or ");
+    if (list && list.length === 0)
+      return "not set \u2014 assign one in Settings \u2192 Hotkeys";
+  } catch (e) {
+  }
+  return DEFAULT_HOTKEY_LABEL;
+}
+function openPluginSettings(app, pluginId) {
+  const setting = app.setting;
+  if (!(setting == null ? void 0 : setting.open) || !setting.openTabById)
+    return false;
+  setting.open();
+  setting.openTabById(pluginId);
+  return true;
+}
+var WelcomeModal = class extends import_obsidian4.Modal {
+  constructor(app, plugin) {
+    super(app);
+    this.plugin = plugin;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
+    contentEl.createEl("div", { text: "\u2726", cls: "gstack-welcome-icon" });
+    contentEl.createEl("h2", { text: "Welcome to ogstack" });
+    contentEl.createEl("p", {
+      text: "Vault-aware AI skills for Obsidian. Your linked notes become the context automatically.",
+      cls: "gstack-welcome-sub"
+    });
+    const sections = [
+      {
+        heading: "Getting started",
+        items: [
+          "Open Settings \u2192 ogstack, pick a provider and paste its API key. Ollama and the CLI providers need no key.",
+          `Open any note, then run the command \u201Cogstack: Show AI bar\u201D (hotkey: ${hotkey}; change it in Settings \u2192 Hotkeys).`,
+          "Type / to pick a skill, or ask anything in free text."
+        ]
+      },
+      {
+        heading: "Skills",
+        items: [
+          "Built-in skills: /research, /plan, /campaign, /outline and /review.",
+          "In the command palette, skills appear as \u201Cogstack: gs: <name>\u201D. Type gs: to list them.",
+          "Optional: install a pinned set of community gstack skills with the button below."
+        ]
+      },
+      {
+        heading: "Chat sidebar",
+        items: [
+          "Click the wand icon in the left ribbon to open the chat panel.",
+          "Type @ to reference a specific note and pull its content into context.",
+          "Chat history is saved per note \u2014 come back anytime."
+        ]
+      },
+      {
+        heading: "Custom skills",
+        items: [
+          "Drop a SKILL.md file into _agent/your-skill/ inside your vault (or use the flat form _agent/your-skill.md).",
+          "It registers as a live command within 2 seconds \u2014 no restart needed.",
+          "Or import skills from a GitHub repo via the command \u201Cogstack: Import skill from GitHub\u201D."
+        ]
+      }
+    ];
+    for (const { heading, items } of sections) {
+      contentEl.createEl("h4", { text: heading, cls: "gstack-welcome-heading" });
+      const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
+      for (const item of items) {
+        ul.createEl("li", { text: item });
+      }
+    }
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const settingsBtn = footer.createEl("button", { text: "Open settings", cls: "gstack-welcome-btn" });
+    settingsBtn.addEventListener("click", () => {
+      openPluginSettings(this.app, this.plugin.manifest.id);
+    });
+    const installBtn = footer.createEl("button", {
+      text: "Install gstack skills (optional)",
+      cls: "gstack-welcome-btn"
+    });
+    installBtn.addEventListener("click", () => {
+      void this.plugin.installGstackSkills();
+    });
+    const btn = footer.createEl("button", { text: "Get started", cls: "gstack-welcome-btn mod-cta" });
+    btn.addEventListener("click", () => this.close());
+  }
+  // Every way of leaving the modal (button, Esc, X, click outside) counts as "seen" (audit A33).
+  onClose() {
+    this.contentEl.empty();
+    this.plugin.settings.hasSeenWelcome = true;
+    void this.plugin.saveSettings();
+  }
+};
+var InstallSkillsModal = class extends import_obsidian4.Modal {
+  constructor(app, preview, onDecision) {
+    super(app);
+    this.preview = preview;
+    this.onDecision = onDecision;
+    this.decided = false;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    contentEl.createEl("h2", { text: "Install gstack skills?" });
+    contentEl.createEl("p", {
+      text: `This downloads ${this.preview.names.length} skill file(s) from ${this.preview.source} into ${this.preview.folder}/. Skills are prompts written by a third party: read them before you run them, and note that skills which opt in to agent tools can act on your vault.`
+    });
+    if (this.preview.skippedCount > 0) {
+      contentEl.createEl("p", {
+        text: `${this.preview.skippedCount} entr${this.preview.skippedCount === 1 ? "y was" : "ies were"} left out (too large or over the limit).`
+      });
+    }
+    const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
+    for (const n of this.preview.names)
+      ul.createEl("li", { text: n });
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    cancel.addEventListener("click", () => this.decide(false));
+    const ok = footer.createEl("button", { text: "Install", cls: "gstack-welcome-btn mod-cta" });
+    ok.addEventListener("click", () => this.decide(true));
+  }
+  decide(confirmed) {
+    if (this.decided)
+      return;
+    this.decided = true;
+    this.onDecision(confirmed);
+    this.close();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(false);
+    }
+  }
+};
+var CloudDisclosureModal = class extends import_obsidian4.Modal {
+  constructor(app, providerName, onDecision) {
+    super(app);
+    this.providerName = providerName;
+    this.onDecision = onDecision;
+    this.decided = false;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    contentEl.createEl("h2", { text: "Your notes are sent to a cloud provider" });
+    contentEl.createEl("p", {
+      text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${this.providerName}, using your own API key. This leaves your computer.`
+    });
+    contentEl.createEl("p", {
+      text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings \u2192 ogstack \u2192 Privacy. Ollama and the CLI providers do not use these cloud APIs."
+    });
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    cancel.addEventListener("click", () => this.decide(false));
+    const ok = footer.createEl("button", { text: "I understand, continue", cls: "gstack-welcome-btn mod-cta" });
+    ok.addEventListener("click", () => this.decide(true));
+  }
+  decide(accepted) {
+    if (this.decided)
+      return;
+    this.decided = true;
+    this.onDecision(accepted);
+    this.close();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(false);
+    }
+  }
+};
+function sendsToCloud(settings) {
+  if (isCloudProvider(settings.provider))
+    return settings.provider;
+  if (settings.scoutEnabled && settings.scoutProvider !== "inherit" && isCloudProvider(settings.scoutProvider)) {
+    return settings.scoutProvider;
+  }
+  return null;
+}
+var pendingDisclosure = null;
+function ensureCloudDisclosure(plugin) {
+  const provider = sendsToCloud(plugin.settings);
+  if (!provider || plugin.settings.cloudDisclosureAccepted)
+    return Promise.resolve(true);
+  if (pendingDisclosure)
+    return pendingDisclosure;
+  pendingDisclosure = new Promise((resolve) => {
+    new CloudDisclosureModal(plugin.app, provider, (accepted) => {
+      if (accepted) {
+        plugin.settings.cloudDisclosureAccepted = true;
+        void plugin.saveSettings();
+      }
+      pendingDisclosure = null;
+      resolve(accepted);
+    }).open();
+  });
+  return pendingDisclosure;
+}
+
+// src/chat/asks.ts
+var ASK_PATTERN = /<ask>([\s\S]*?)<\/ask>/gi;
+function extractAsks(text) {
+  const out = [];
+  ASK_PATTERN.lastIndex = 0;
+  let m;
+  while ((m = ASK_PATTERN.exec(text)) !== null) {
+    const q = m[1].trim();
+    if (q)
+      out.push(q);
+  }
+  return out;
+}
+function stripAsks(text) {
+  return text.replace(ASK_PATTERN, "").trim();
+}
+function stripAsksForStreaming(text) {
+  let out = text.replace(ASK_PATTERN, "");
+  const open = out.search(/<ask\b/i);
+  if (open !== -1)
+    out = out.slice(0, open);
+  out = out.replace(/<(?:a(?:s(?:k)?)?)?$/i, "");
+  return out.trim();
+}
+function isOtherLikeOption(label) {
+  const s = label.trim().toLowerCase();
+  if (!s)
+    return false;
+  const head = s.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  return head === "other" || head === "something else" || head === "none of the above" || head === "n/a" || head === "na";
+}
+function parseAskBody(body) {
+  const trimmed = body.trim();
+  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+    try {
+      const obj = JSON.parse(trimmed);
+      const q = typeof obj.question === "string" ? obj.question.trim() : "";
+      if (q) {
+        const rawType = obj.type;
+        const type = rawType === "multi" || rawType === "multiple" || rawType === "checkbox" ? "multi" : rawType === "single" || rawType === "radio" || rawType === "choice" ? "single" : "text";
+        const options = Array.isArray(obj.options) ? obj.options.map((o) => String(o)).filter((s) => s.length > 0) : [];
+        const finalType = type === "text" && options.length > 0 ? "single" : type;
+        const allowOther = options.length > 0 && obj.allowOther !== false;
+        return { question: q, type: finalType, options, allowOther };
+      }
+    } catch (e) {
+    }
+  }
+  return { question: trimmed, type: "text", options: [], allowOther: false };
+}
+function pendingAsks(message) {
+  if (!message || message.role !== "assistant")
+    return [];
+  if (message.status === "error")
+    return [];
+  return extractAsks(message.content);
+}
+function isAwaitingAnswer(session) {
+  if (!session || session.messages.length === 0)
+    return false;
+  return pendingAsks(session.messages[session.messages.length - 1]).length > 0;
+}
+
+// src/chat/ask-ui.ts
+var import_obsidian5 = require("obsidian");
+
+// src/chat/render-safety.ts
+var SAFE_TAGS = /* @__PURE__ */ new Set([
+  "b",
+  "i",
+  "em",
+  "strong",
+  "u",
+  "s",
+  "del",
+  "ins",
+  "mark",
+  "small",
+  "sub",
+  "sup",
+  "kbd",
+  "br",
+  "hr",
+  "p",
+  "ul",
+  "ol",
+  "li",
+  "blockquote",
+  "details",
+  "summary",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+  "span",
+  "div",
+  "code",
+  "pre"
+]);
+var REMOTE_RX = /^\s*(?:(?:https?|ftp|wss?):)?\/\//i;
+var SCHEME_RX = /^\s*([a-z][a-z0-9+.-]*):/i;
+var LOCAL_MEDIA_SCHEMES = /* @__PURE__ */ new Set(["app", "capacitor", "blob"]);
+var SAFE_DATA_IMAGE = /^\s*data:image\/(?:png|jpe?g|gif|webp|avif);/i;
+var BLOCKED_IMAGE_LABEL = "Blocked remote image";
+function isExternalUrl(url) {
+  if (!url)
+    return false;
+  if (REMOTE_RX.test(url))
+    return true;
+  const m = url.match(SCHEME_RX);
+  if (!m)
+    return false;
+  const scheme = m[1].toLowerCase();
+  return !LOCAL_MEDIA_SCHEMES.has(scheme) && scheme !== "data";
+}
+function isSafeMediaSrc(src) {
+  if (!src)
+    return true;
+  if (REMOTE_RX.test(src))
+    return false;
+  const m = src.match(SCHEME_RX);
+  if (!m)
+    return true;
+  const scheme = m[1].toLowerCase();
+  if (LOCAL_MEDIA_SCHEMES.has(scheme))
+    return true;
+  return scheme === "data" && SAFE_DATA_IMAGE.test(src);
+}
+function mapOutsideCode(md, fn) {
+  const out = [];
+  const lines = md.split("\n");
+  let fence = null;
+  let buf = [];
+  const flushProse = () => {
+    if (buf.length === 0)
+      return;
+    out.push(mapOutsideInlineCode(buf.join("\n"), fn));
+    buf = [];
+  };
+  for (const line of lines) {
+    const m = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+    if (fence) {
+      out.push(line);
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1])
+        fence = null;
+      continue;
+    }
+    if (m) {
+      flushProse();
+      fence = m[1];
+      out.push(line);
+      continue;
+    }
+    buf.push(line);
+  }
+  flushProse();
+  return out.join("\n");
+}
+function mapOutsideInlineCode(text, fn) {
+  const parts = text.split(/(`+[^`]*?`+)/g);
+  return parts.map((p, i) => i % 2 === 1 ? p : fn(p)).join("");
+}
+function defangProse(text) {
+  let t = text.replace(
+    /!\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g,
+    (whole, alt, url) => isSafeMediaSrc(url) ? whole : `[${BLOCKED_IMAGE_LABEL}${alt.trim() ? `: ${alt.trim()}` : ""}](${url})`
+  );
+  t = t.replace(/!\[([^\]\n]*)\]\[([^\]\n]*)\]/g, (_w, alt, ref) => `[${BLOCKED_IMAGE_LABEL}: ${alt}][${ref || alt}]`);
+  t = t.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g, (whole, slash, name, rest) => {
+    if (rest.startsWith(":"))
+      return whole;
+    const tag = name.toLowerCase();
+    const bare = rest.trim() === "" || rest.trim() === "/";
+    if (SAFE_TAGS.has(tag) && bare)
+      return whole;
+    return `&lt;${slash}${name}${rest}&gt;`;
+  });
+  return t;
+}
+function defangMarkdown(md) {
+  if (!md)
+    return md;
+  return mapOutsideCode(md, defangProse);
+}
+var MEDIA_SELECTOR = "img, picture, video, audio, source, track, iframe, frame, object, embed, image, use, input[type=image]";
+var DROP_SELECTOR = "script, style, link, meta, base, form";
+var URL_ATTRS = ["src", "srcset", "poster", "background", "data", "formaction", "action", "xlink:href", "ping", "lowsrc", "dynsrc"];
+function defaultOpen(url) {
+  try {
+    window.open(url, "_blank", "noopener,noreferrer");
+  } catch (e) {
+  }
+}
+function mediaUrl(el) {
+  for (const a of ["src", "srcset", "data", "poster", "href", "xlink:href"]) {
+    const v = el.getAttribute(a);
+    if (v)
+      return v.trim().split(/\s+/)[0];
+  }
+  return "";
+}
+function makeOpenButton(doc, url, open, label) {
+  const btn = doc.createElement("button");
+  btn.className = "gstack-bar2-ext-open";
+  btn.type = "button";
+  btn.textContent = label;
+  btn.setAttribute("aria-label", `Open ${url} in your browser`);
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    open(url);
+  });
+  return btn;
+}
+function neutralizeRendered(root, opts = {}) {
+  var _a, _b;
+  const open = (_a = opts.openUrl) != null ? _a : defaultOpen;
+  const doc = (_b = root.ownerDocument) != null ? _b : document;
+  let count = 0;
+  root.querySelectorAll(DROP_SELECTOR).forEach((el) => el.remove());
+  root.querySelectorAll(MEDIA_SELECTOR).forEach((el) => {
+    var _a2, _b2;
+    const url = mediaUrl(el);
+    const srcsetRemote = ((_a2 = el.getAttribute("srcset")) != null ? _a2 : "").split(",").some((part) => !isSafeMediaSrc(part.trim().split(/\s+/)[0]));
+    const isFrame = /^(iframe|frame|object|embed)$/i.test(el.tagName);
+    if (!isFrame && isSafeMediaSrc(url) && !srcsetRemote && !(el.tagName.toLowerCase() === "use" && isExternalUrl(url)))
+      return;
+    count++;
+    const ph = doc.createElement("span");
+    ph.className = "gstack-bar2-blocked-media";
+    const alt = (_b2 = el.getAttribute("alt")) == null ? void 0 : _b2.trim();
+    const text = doc.createElement("span");
+    text.className = "gstack-bar2-blocked-media-text";
+    text.textContent = `${BLOCKED_IMAGE_LABEL}${alt ? ` (${alt})` : ""}: ${url || "(no address)"}`;
+    ph.appendChild(text);
+    if (url && isExternalUrl(url))
+      ph.appendChild(makeOpenButton(doc, url, open, "Open"));
+    el.replaceWith(ph);
+  });
+  root.querySelectorAll("a[href]").forEach((a) => {
+    var _a2, _b2;
+    const href = (_a2 = a.getAttribute("href")) != null ? _a2 : "";
+    if (a.classList.contains("internal-link") || !isExternalUrl(href))
+      return;
+    count++;
+    a.removeAttribute("href");
+    a.removeAttribute("target");
+    a.setAttribute("data-external-href", href);
+    a.setAttribute("title", href);
+    a.classList.add("gstack-bar2-ext-link");
+    a.classList.remove("external-link");
+    const label = ((_b2 = a.textContent) != null ? _b2 : "").trim();
+    if (label !== href) {
+      const shown = doc.createElement("span");
+      shown.className = "gstack-bar2-ext-url";
+      shown.textContent = ` (${href})`;
+      a.appendChild(shown);
+    }
+    a.after(makeOpenButton(doc, href, open, "\u2197"));
+  });
+  root.querySelectorAll("*").forEach((el) => {
+    for (const attr of URL_ATTRS) {
+      const v = el.getAttribute(attr);
+      if (v !== null && (attr !== "src" || !isSafeMediaSrc(v)))
+        el.removeAttribute(attr);
+    }
+    const style = el.getAttribute("style");
+    if (style && /url\s*\(|@import|expression\s*\(/i.test(style))
+      el.removeAttribute("style");
+    for (const a of [...el.attributes])
+      if (/^on/i.test(a.name))
+        el.removeAttribute(a.name);
+  });
+  return count;
+}
+
+// src/chat/ask-ui.ts
+function formatAnswers(specs, answers) {
+  return specs.map((s, i) => `**Q: ${s.question}**
+A: ${answers[i] || "(no answer)"}`).join("\n\n");
+}
+var formSeq = 0;
+function renderAskForm(parent, asks, opts) {
+  const formId = `gstack-ask-${++formSeq}`;
+  const askContainer = parent.createDiv({ cls: "gstack-bar2-ask" });
+  askContainer.setAttribute("role", "form");
+  askContainer.setAttribute("aria-label", asks.length > 1 ? "Questions from the assistant" : "Question from the assistant");
+  askContainer.createDiv({
+    cls: "gstack-bar2-ask-header",
+    text: asks.length > 1 ? `${asks.length} questions` : "1 question"
+  });
+  const specs = asks.map(parseAskBody);
+  const readers = [];
+  let firstFocusable = null;
+  const submit = async () => doSubmit();
+  for (let i = 0; i < specs.length; i++) {
+    const spec = specs[i];
+    const isText = spec.type === "text";
+    const row = askContainer.createEl(isText ? "div" : "fieldset", { cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
+    const qEl = row.createEl(isText ? "div" : "legend", { cls: "gstack-bar2-ask-question" });
+    qEl.id = `${formId}-q${i}`;
+    void Promise.resolve(import_obsidian5.MarkdownRenderer.render(opts.app, defangMarkdown(spec.question), qEl, opts.sourcePath, opts.component)).then(() => neutralizeRendered(qEl)).catch(() => void 0);
+    if (isText) {
+      const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" });
+      ta.setAttribute("aria-labelledby", qEl.id);
+      ta.rows = 1;
+      ta.placeholder = "Your answer\u2026 (Enter to send, Shift+Enter for newline)";
+      ta.addEventListener("input", () => {
+        ta.style.height = "auto";
+        ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
+      });
+      ta.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          void submit();
+        }
+      });
+      readers.push(() => ta.value.trim());
+      if (!firstFocusable)
+        firstFocusable = ta;
+      continue;
+    }
+    const groupName = `${formId}-${i}`;
+    const optionsList = row.createDiv({ cls: "gstack-bar2-ask-options" });
+    const aiOtherIdx = spec.options.findIndex((o) => isOtherLikeOption(o));
+    const aiHasOther = aiOtherIdx !== -1;
+    const showOtherRow = !aiHasOther && spec.allowOther;
+    const inputs = [];
+    let aiOtherInput = null;
+    for (let oi = 0; oi < spec.options.length; oi++) {
+      const opt = spec.options[oi];
+      const id = `${groupName}-${oi}`;
+      const isAiOther = oi === aiOtherIdx;
+      const optionRow = optionsList.createEl("label", {
+        cls: "gstack-bar2-ask-option" + (isAiOther ? " gstack-bar2-ask-option-other" : "")
+      });
+      optionRow.setAttribute("for", id);
+      const input = optionRow.createEl("input");
+      input.type = spec.type === "single" ? "radio" : "checkbox";
+      input.name = groupName;
+      input.value = opt;
+      input.id = id;
+      optionRow.createEl("span", { text: opt, cls: "gstack-bar2-ask-option-label" });
+      inputs.push(input);
+      if (isAiOther)
+        aiOtherInput = input;
+      if (!firstFocusable)
+        firstFocusable = input;
+    }
+    let otherInput = aiOtherInput;
+    let otherText = null;
+    if (aiHasOther || showOtherRow) {
+      if (showOtherRow) {
+        const id = `${groupName}-other`;
+        const otherRow = optionsList.createEl("label", { cls: "gstack-bar2-ask-option gstack-bar2-ask-option-other" });
+        otherRow.setAttribute("for", id);
+        otherInput = otherRow.createEl("input");
+        otherInput.type = spec.type === "single" ? "radio" : "checkbox";
+        otherInput.name = groupName;
+        otherInput.value = "__other__";
+        otherInput.id = id;
+        otherRow.createEl("span", { text: "Other", cls: "gstack-bar2-ask-option-label" });
+      }
+      const otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
+      const ot = otherTextWrap.createEl("textarea", { cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input" });
+      otherText = ot;
+      ot.rows = 1;
+      ot.placeholder = "Type your answer\u2026 (Enter to send)";
+      otherTextWrap.style.display = "none";
+      const syncOther = () => {
+        const show = !!(otherInput == null ? void 0 : otherInput.checked);
+        otherTextWrap.style.display = show ? "" : "none";
+        if (show)
+          ot.focus();
+      };
+      otherInput == null ? void 0 : otherInput.addEventListener("change", syncOther);
+      if (spec.type === "single") {
+        for (const inp of inputs)
+          if (inp !== otherInput)
+            inp.addEventListener("change", syncOther);
+      }
+      ot.addEventListener("input", () => {
+        ot.style.height = "auto";
+        ot.style.height = Math.min(ot.scrollHeight, 120) + "px";
+      });
+      ot.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+          e.preventDefault();
+          void submit();
+        }
+      });
+    }
+    for (const inp of [...inputs, ...otherInput && !inputs.includes(otherInput) ? [otherInput] : []]) {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter")
+          return;
+        e.preventDefault();
+        if (inp.type === "checkbox") {
+          inp.checked = !inp.checked;
+          inp.dispatchEvent(new Event("change", { bubbles: true }));
+          return;
+        }
+        void submit();
+      });
+    }
+    const finalOther = otherInput;
+    const finalOtherText = otherText;
+    readers.push(() => {
+      var _a, _b;
+      const picked = [];
+      for (const inp of inputs) {
+        if (!inp.checked)
+          continue;
+        if (inp === aiOtherInput) {
+          const txt = (_a = finalOtherText == null ? void 0 : finalOtherText.value.trim()) != null ? _a : "";
+          picked.push(txt ? `${inp.value}: ${txt}` : inp.value);
+        } else {
+          picked.push(inp.value);
+        }
+      }
+      if (!aiHasOther && showOtherRow && (finalOther == null ? void 0 : finalOther.checked)) {
+        const otherVal = (_b = finalOtherText == null ? void 0 : finalOtherText.value.trim()) != null ? _b : "";
+        picked.push(otherVal ? `Other: ${otherVal}` : "Other");
+      }
+      return picked.join("; ");
+    });
+  }
+  const errorEl = askContainer.createDiv({ cls: "gstack-bar2-ask-error" });
+  errorEl.setAttribute("role", "alert");
+  errorEl.style.display = "none";
+  const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" });
+  const setDisabled = (d) => {
+    submitBtn.disabled = d;
+    askContainer.querySelectorAll("input, textarea").forEach((el) => {
+      el.disabled = d;
+    });
+  };
+  const doSubmit = async () => {
+    if (submitBtn.disabled)
+      return;
+    const answers = readers.map((r) => r());
+    if (answers.every((a) => !a)) {
+      errorEl.textContent = specs.length > 1 ? "Answer at least one question before sending." : "Type or pick an answer before sending.";
+      errorEl.style.display = "";
+      firstFocusable == null ? void 0 : firstFocusable.focus();
+      return;
+    }
+    errorEl.style.display = "none";
+    const answerText = formatAnswers(specs, answers);
+    setDisabled(true);
+    let sent = false;
+    try {
+      sent = await opts.onSubmit(answerText);
+    } finally {
+      if (!sent)
+        setDisabled(false);
+    }
+  };
+  submitBtn.addEventListener("click", () => void doSubmit());
+  setTimeout(() => firstFocusable == null ? void 0 : firstFocusable.focus(), 50);
+}
+
+// src/providers/platform.ts
+var obsidian = __toESM(require("obsidian"));
+function isDesktop() {
+  try {
+    const platform = obsidian.Platform;
+    return (platform == null ? void 0 : platform.isDesktop) !== false;
+  } catch (e) {
+    return true;
+  }
+}
+function cliUnavailableOnMobile(provider) {
+  return new Error(
+    `The ${provider} provider needs Obsidian Desktop (it runs a program on your computer) and cannot be used on mobile. Pick an API provider such as Claude, OpenAI, Gemini or Grok in Settings \u2192 ogstack.`
+  );
 }
 
 // src/providers/retry.ts
@@ -4520,704 +5222,6 @@ function getScoutProvider(settings, cwd) {
   }
 }
 
-// src/welcome-modal.ts
-var import_obsidian4 = require("obsidian");
-var DEFAULT_HOTKEY_LABEL = "Ctrl/Cmd+Shift+Space";
-var SHOW_BAR_COMMAND = "show-ai-bar";
-function isMac() {
-  var _a;
-  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test((_a = navigator.platform) != null ? _a : "");
-}
-function formatHotkey(h) {
-  var _a, _b;
-  const mac = isMac();
-  const names = mac ? { Mod: "Cmd", Ctrl: "Ctrl", Meta: "Cmd", Shift: "Shift", Alt: "Option" } : { Mod: "Ctrl", Ctrl: "Ctrl", Meta: "Win", Shift: "Shift", Alt: "Alt" };
-  const mods = ((_a = h.modifiers) != null ? _a : []).map((m) => {
-    var _a2;
-    return (_a2 = names[m]) != null ? _a2 : m;
-  });
-  const key = h.key === " " ? "Space" : (_b = h.key) != null ? _b : "";
-  return [...mods, key].filter(Boolean).join("+");
-}
-function getBarHotkeyLabel(app, pluginId) {
-  var _a, _b, _c;
-  try {
-    const mgr = app.hotkeyManager;
-    const id = `${pluginId}:${SHOW_BAR_COMMAND}`;
-    const list = (_c = (_a = mgr == null ? void 0 : mgr.getHotkeys) == null ? void 0 : _a.call(mgr, id)) != null ? _c : (_b = mgr == null ? void 0 : mgr.getDefaultHotkeys) == null ? void 0 : _b.call(mgr, id);
-    if (list && list.length > 0)
-      return list.map(formatHotkey).join(" or ");
-    if (list && list.length === 0)
-      return "not set \u2014 assign one in Settings \u2192 Hotkeys";
-  } catch (e) {
-  }
-  return DEFAULT_HOTKEY_LABEL;
-}
-function openPluginSettings(app, pluginId) {
-  const setting = app.setting;
-  if (!(setting == null ? void 0 : setting.open) || !setting.openTabById)
-    return false;
-  setting.open();
-  setting.openTabById(pluginId);
-  return true;
-}
-var WelcomeModal = class extends import_obsidian4.Modal {
-  constructor(app, plugin) {
-    super(app);
-    this.plugin = plugin;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.addClass("gstack-welcome");
-    const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
-    contentEl.createEl("div", { text: "\u2726", cls: "gstack-welcome-icon" });
-    contentEl.createEl("h2", { text: "Welcome to ogstack" });
-    contentEl.createEl("p", {
-      text: "Vault-aware AI skills for Obsidian. Your linked notes become the context automatically.",
-      cls: "gstack-welcome-sub"
-    });
-    const sections = [
-      {
-        heading: "Getting started",
-        items: [
-          "Open Settings \u2192 ogstack, pick a provider and paste its API key. Ollama and the CLI providers need no key.",
-          `Open any note, then run the command \u201Cogstack: Show AI bar\u201D (hotkey: ${hotkey}; change it in Settings \u2192 Hotkeys).`,
-          "Type / to pick a skill, or ask anything in free text."
-        ]
-      },
-      {
-        heading: "Skills",
-        items: [
-          "Built-in skills: /research, /plan, /campaign, /outline and /review.",
-          "In the command palette, skills appear as \u201Cogstack: gs: <name>\u201D. Type gs: to list them.",
-          "Optional: install a pinned set of community gstack skills with the button below."
-        ]
-      },
-      {
-        heading: "Chat sidebar",
-        items: [
-          "Click the wand icon in the left ribbon to open the chat panel.",
-          "Type @ to reference a specific note and pull its content into context.",
-          "Chat history is saved per note \u2014 come back anytime."
-        ]
-      },
-      {
-        heading: "Custom skills",
-        items: [
-          "Drop a SKILL.md file into _agent/your-skill/ inside your vault (or use the flat form _agent/your-skill.md).",
-          "It registers as a live command within 2 seconds \u2014 no restart needed.",
-          "Or import skills from a GitHub repo via the command \u201Cogstack: Import skill from GitHub\u201D."
-        ]
-      }
-    ];
-    for (const { heading, items } of sections) {
-      contentEl.createEl("h4", { text: heading, cls: "gstack-welcome-heading" });
-      const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
-      for (const item of items) {
-        ul.createEl("li", { text: item });
-      }
-    }
-    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const settingsBtn = footer.createEl("button", { text: "Open settings", cls: "gstack-welcome-btn" });
-    settingsBtn.addEventListener("click", () => {
-      openPluginSettings(this.app, this.plugin.manifest.id);
-    });
-    const installBtn = footer.createEl("button", {
-      text: "Install gstack skills (optional)",
-      cls: "gstack-welcome-btn"
-    });
-    installBtn.addEventListener("click", () => {
-      void this.plugin.installGstackSkills();
-    });
-    const btn = footer.createEl("button", { text: "Get started", cls: "gstack-welcome-btn mod-cta" });
-    btn.addEventListener("click", () => this.close());
-  }
-  // Every way of leaving the modal (button, Esc, X, click outside) counts as "seen" (audit A33).
-  onClose() {
-    this.contentEl.empty();
-    this.plugin.settings.hasSeenWelcome = true;
-    void this.plugin.saveSettings();
-  }
-};
-var InstallSkillsModal = class extends import_obsidian4.Modal {
-  constructor(app, preview, onDecision) {
-    super(app);
-    this.preview = preview;
-    this.onDecision = onDecision;
-    this.decided = false;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.addClass("gstack-welcome");
-    contentEl.createEl("h2", { text: "Install gstack skills?" });
-    contentEl.createEl("p", {
-      text: `This downloads ${this.preview.names.length} skill file(s) from ${this.preview.source} into ${this.preview.folder}/. Skills are prompts written by a third party: read them before you run them, and note that skills which opt in to agent tools can act on your vault.`
-    });
-    if (this.preview.skippedCount > 0) {
-      contentEl.createEl("p", {
-        text: `${this.preview.skippedCount} entr${this.preview.skippedCount === 1 ? "y was" : "ies were"} left out (too large or over the limit).`
-      });
-    }
-    const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
-    for (const n of this.preview.names)
-      ul.createEl("li", { text: n });
-    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
-    cancel.addEventListener("click", () => this.decide(false));
-    const ok = footer.createEl("button", { text: "Install", cls: "gstack-welcome-btn mod-cta" });
-    ok.addEventListener("click", () => this.decide(true));
-  }
-  decide(confirmed) {
-    if (this.decided)
-      return;
-    this.decided = true;
-    this.onDecision(confirmed);
-    this.close();
-  }
-  onClose() {
-    this.contentEl.empty();
-    if (!this.decided) {
-      this.decided = true;
-      this.onDecision(false);
-    }
-  }
-};
-var CloudDisclosureModal = class extends import_obsidian4.Modal {
-  constructor(app, providerName, onDecision) {
-    super(app);
-    this.providerName = providerName;
-    this.onDecision = onDecision;
-    this.decided = false;
-  }
-  onOpen() {
-    const { contentEl } = this;
-    contentEl.addClass("gstack-welcome");
-    contentEl.createEl("h2", { text: "Your notes are sent to a cloud provider" });
-    contentEl.createEl("p", {
-      text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${this.providerName}, using your own API key. This leaves your computer.`
-    });
-    contentEl.createEl("p", {
-      text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings \u2192 ogstack \u2192 Privacy. Ollama and the CLI providers do not use these cloud APIs."
-    });
-    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
-    cancel.addEventListener("click", () => this.decide(false));
-    const ok = footer.createEl("button", { text: "I understand, continue", cls: "gstack-welcome-btn mod-cta" });
-    ok.addEventListener("click", () => this.decide(true));
-  }
-  decide(accepted) {
-    if (this.decided)
-      return;
-    this.decided = true;
-    this.onDecision(accepted);
-    this.close();
-  }
-  onClose() {
-    this.contentEl.empty();
-    if (!this.decided) {
-      this.decided = true;
-      this.onDecision(false);
-    }
-  }
-};
-function sendsToCloud(settings) {
-  if (isCloudProvider(settings.provider))
-    return settings.provider;
-  if (settings.scoutEnabled && settings.scoutProvider !== "inherit" && isCloudProvider(settings.scoutProvider)) {
-    return settings.scoutProvider;
-  }
-  return null;
-}
-var pendingDisclosure = null;
-function ensureCloudDisclosure(plugin) {
-  const provider = sendsToCloud(plugin.settings);
-  if (!provider || plugin.settings.cloudDisclosureAccepted)
-    return Promise.resolve(true);
-  if (pendingDisclosure)
-    return pendingDisclosure;
-  pendingDisclosure = new Promise((resolve) => {
-    new CloudDisclosureModal(plugin.app, provider, (accepted) => {
-      if (accepted) {
-        plugin.settings.cloudDisclosureAccepted = true;
-        void plugin.saveSettings();
-      }
-      pendingDisclosure = null;
-      resolve(accepted);
-    }).open();
-  });
-  return pendingDisclosure;
-}
-
-// src/chat/asks.ts
-var ASK_PATTERN = /<ask>([\s\S]*?)<\/ask>/gi;
-function extractAsks(text) {
-  const out = [];
-  ASK_PATTERN.lastIndex = 0;
-  let m;
-  while ((m = ASK_PATTERN.exec(text)) !== null) {
-    const q = m[1].trim();
-    if (q)
-      out.push(q);
-  }
-  return out;
-}
-function stripAsks(text) {
-  return text.replace(ASK_PATTERN, "").trim();
-}
-function stripAsksForStreaming(text) {
-  let out = text.replace(ASK_PATTERN, "");
-  const open = out.search(/<ask\b/i);
-  if (open !== -1)
-    out = out.slice(0, open);
-  out = out.replace(/<(?:a(?:s(?:k)?)?)?$/i, "");
-  return out.trim();
-}
-function isOtherLikeOption(label) {
-  const s = label.trim().toLowerCase();
-  if (!s)
-    return false;
-  const head = s.replace(/\s*\([^)]*\)\s*$/, "").trim();
-  return head === "other" || head === "something else" || head === "none of the above" || head === "n/a" || head === "na";
-}
-function parseAskBody(body) {
-  const trimmed = body.trim();
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const obj = JSON.parse(trimmed);
-      const q = typeof obj.question === "string" ? obj.question.trim() : "";
-      if (q) {
-        const rawType = obj.type;
-        const type = rawType === "multi" || rawType === "multiple" || rawType === "checkbox" ? "multi" : rawType === "single" || rawType === "radio" || rawType === "choice" ? "single" : "text";
-        const options = Array.isArray(obj.options) ? obj.options.map((o) => String(o)).filter((s) => s.length > 0) : [];
-        const finalType = type === "text" && options.length > 0 ? "single" : type;
-        const allowOther = options.length > 0 && obj.allowOther !== false;
-        return { question: q, type: finalType, options, allowOther };
-      }
-    } catch (e) {
-    }
-  }
-  return { question: trimmed, type: "text", options: [], allowOther: false };
-}
-function pendingAsks(message) {
-  if (!message || message.role !== "assistant")
-    return [];
-  if (message.status === "error")
-    return [];
-  return extractAsks(message.content);
-}
-function isAwaitingAnswer(session) {
-  if (!session || session.messages.length === 0)
-    return false;
-  return pendingAsks(session.messages[session.messages.length - 1]).length > 0;
-}
-
-// src/chat/ask-ui.ts
-var import_obsidian5 = require("obsidian");
-
-// src/chat/render-safety.ts
-var SAFE_TAGS = /* @__PURE__ */ new Set([
-  "b",
-  "i",
-  "em",
-  "strong",
-  "u",
-  "s",
-  "del",
-  "ins",
-  "mark",
-  "small",
-  "sub",
-  "sup",
-  "kbd",
-  "br",
-  "hr",
-  "p",
-  "ul",
-  "ol",
-  "li",
-  "blockquote",
-  "details",
-  "summary",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "table",
-  "thead",
-  "tbody",
-  "tr",
-  "th",
-  "td",
-  "span",
-  "div",
-  "code",
-  "pre"
-]);
-var REMOTE_RX = /^\s*(?:(?:https?|ftp|wss?):)?\/\//i;
-var SCHEME_RX = /^\s*([a-z][a-z0-9+.-]*):/i;
-var LOCAL_MEDIA_SCHEMES = /* @__PURE__ */ new Set(["app", "capacitor", "blob"]);
-var SAFE_DATA_IMAGE = /^\s*data:image\/(?:png|jpe?g|gif|webp|avif);/i;
-var BLOCKED_IMAGE_LABEL = "Blocked remote image";
-function isExternalUrl(url) {
-  if (!url)
-    return false;
-  if (REMOTE_RX.test(url))
-    return true;
-  const m = url.match(SCHEME_RX);
-  if (!m)
-    return false;
-  const scheme = m[1].toLowerCase();
-  return !LOCAL_MEDIA_SCHEMES.has(scheme) && scheme !== "data";
-}
-function isSafeMediaSrc(src) {
-  if (!src)
-    return true;
-  if (REMOTE_RX.test(src))
-    return false;
-  const m = src.match(SCHEME_RX);
-  if (!m)
-    return true;
-  const scheme = m[1].toLowerCase();
-  if (LOCAL_MEDIA_SCHEMES.has(scheme))
-    return true;
-  return scheme === "data" && SAFE_DATA_IMAGE.test(src);
-}
-function mapOutsideCode(md, fn) {
-  const out = [];
-  const lines = md.split("\n");
-  let fence = null;
-  let buf = [];
-  const flushProse = () => {
-    if (buf.length === 0)
-      return;
-    out.push(mapOutsideInlineCode(buf.join("\n"), fn));
-    buf = [];
-  };
-  for (const line of lines) {
-    const m = line.match(/^\s{0,3}(`{3,}|~{3,})/);
-    if (fence) {
-      out.push(line);
-      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1])
-        fence = null;
-      continue;
-    }
-    if (m) {
-      flushProse();
-      fence = m[1];
-      out.push(line);
-      continue;
-    }
-    buf.push(line);
-  }
-  flushProse();
-  return out.join("\n");
-}
-function mapOutsideInlineCode(text, fn) {
-  const parts = text.split(/(`+[^`]*?`+)/g);
-  return parts.map((p, i) => i % 2 === 1 ? p : fn(p)).join("");
-}
-function defangProse(text) {
-  let t = text.replace(
-    /!\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)/g,
-    (whole, alt, url) => isSafeMediaSrc(url) ? whole : `[${BLOCKED_IMAGE_LABEL}${alt.trim() ? `: ${alt.trim()}` : ""}](${url})`
-  );
-  t = t.replace(/!\[([^\]\n]*)\]\[([^\]\n]*)\]/g, (_w, alt, ref) => `[${BLOCKED_IMAGE_LABEL}: ${alt}][${ref || alt}]`);
-  t = t.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g, (whole, slash, name, rest) => {
-    if (rest.startsWith(":"))
-      return whole;
-    const tag = name.toLowerCase();
-    const bare = rest.trim() === "" || rest.trim() === "/";
-    if (SAFE_TAGS.has(tag) && bare)
-      return whole;
-    return `&lt;${slash}${name}${rest}&gt;`;
-  });
-  return t;
-}
-function defangMarkdown(md) {
-  if (!md)
-    return md;
-  return mapOutsideCode(md, defangProse);
-}
-var MEDIA_SELECTOR = "img, picture, video, audio, source, track, iframe, frame, object, embed, image, use, input[type=image]";
-var DROP_SELECTOR = "script, style, link, meta, base, form";
-var URL_ATTRS = ["src", "srcset", "poster", "background", "data", "formaction", "action", "xlink:href", "ping", "lowsrc", "dynsrc"];
-function defaultOpen(url) {
-  try {
-    window.open(url, "_blank", "noopener,noreferrer");
-  } catch (e) {
-  }
-}
-function mediaUrl(el) {
-  for (const a of ["src", "srcset", "data", "poster", "href", "xlink:href"]) {
-    const v = el.getAttribute(a);
-    if (v)
-      return v.trim().split(/\s+/)[0];
-  }
-  return "";
-}
-function makeOpenButton(doc, url, open, label) {
-  const btn = doc.createElement("button");
-  btn.className = "gstack-bar2-ext-open";
-  btn.type = "button";
-  btn.textContent = label;
-  btn.setAttribute("aria-label", `Open ${url} in your browser`);
-  btn.addEventListener("click", (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    open(url);
-  });
-  return btn;
-}
-function neutralizeRendered(root, opts = {}) {
-  var _a, _b;
-  const open = (_a = opts.openUrl) != null ? _a : defaultOpen;
-  const doc = (_b = root.ownerDocument) != null ? _b : document;
-  let count = 0;
-  root.querySelectorAll(DROP_SELECTOR).forEach((el) => el.remove());
-  root.querySelectorAll(MEDIA_SELECTOR).forEach((el) => {
-    var _a2, _b2;
-    const url = mediaUrl(el);
-    const srcsetRemote = ((_a2 = el.getAttribute("srcset")) != null ? _a2 : "").split(",").some((part) => !isSafeMediaSrc(part.trim().split(/\s+/)[0]));
-    const isFrame = /^(iframe|frame|object|embed)$/i.test(el.tagName);
-    if (!isFrame && isSafeMediaSrc(url) && !srcsetRemote && !(el.tagName.toLowerCase() === "use" && isExternalUrl(url)))
-      return;
-    count++;
-    const ph = doc.createElement("span");
-    ph.className = "gstack-bar2-blocked-media";
-    const alt = (_b2 = el.getAttribute("alt")) == null ? void 0 : _b2.trim();
-    const text = doc.createElement("span");
-    text.className = "gstack-bar2-blocked-media-text";
-    text.textContent = `${BLOCKED_IMAGE_LABEL}${alt ? ` (${alt})` : ""}: ${url || "(no address)"}`;
-    ph.appendChild(text);
-    if (url && isExternalUrl(url))
-      ph.appendChild(makeOpenButton(doc, url, open, "Open"));
-    el.replaceWith(ph);
-  });
-  root.querySelectorAll("a[href]").forEach((a) => {
-    var _a2, _b2;
-    const href = (_a2 = a.getAttribute("href")) != null ? _a2 : "";
-    if (a.classList.contains("internal-link") || !isExternalUrl(href))
-      return;
-    count++;
-    a.removeAttribute("href");
-    a.removeAttribute("target");
-    a.setAttribute("data-external-href", href);
-    a.setAttribute("title", href);
-    a.classList.add("gstack-bar2-ext-link");
-    a.classList.remove("external-link");
-    const label = ((_b2 = a.textContent) != null ? _b2 : "").trim();
-    if (label !== href) {
-      const shown = doc.createElement("span");
-      shown.className = "gstack-bar2-ext-url";
-      shown.textContent = ` (${href})`;
-      a.appendChild(shown);
-    }
-    a.after(makeOpenButton(doc, href, open, "\u2197"));
-  });
-  root.querySelectorAll("*").forEach((el) => {
-    for (const attr of URL_ATTRS) {
-      const v = el.getAttribute(attr);
-      if (v !== null && (attr !== "src" || !isSafeMediaSrc(v)))
-        el.removeAttribute(attr);
-    }
-    const style = el.getAttribute("style");
-    if (style && /url\s*\(|@import|expression\s*\(/i.test(style))
-      el.removeAttribute("style");
-    for (const a of [...el.attributes])
-      if (/^on/i.test(a.name))
-        el.removeAttribute(a.name);
-  });
-  return count;
-}
-
-// src/chat/ask-ui.ts
-function formatAnswers(specs, answers) {
-  return specs.map((s, i) => `**Q: ${s.question}**
-A: ${answers[i] || "(no answer)"}`).join("\n\n");
-}
-var formSeq = 0;
-function renderAskForm(parent, asks, opts) {
-  const formId = `gstack-ask-${++formSeq}`;
-  const askContainer = parent.createDiv({ cls: "gstack-bar2-ask" });
-  askContainer.setAttribute("role", "form");
-  askContainer.setAttribute("aria-label", asks.length > 1 ? "Questions from the assistant" : "Question from the assistant");
-  askContainer.createDiv({
-    cls: "gstack-bar2-ask-header",
-    text: asks.length > 1 ? `${asks.length} questions` : "1 question"
-  });
-  const specs = asks.map(parseAskBody);
-  const readers = [];
-  let firstFocusable = null;
-  const submit = async () => doSubmit();
-  for (let i = 0; i < specs.length; i++) {
-    const spec = specs[i];
-    const isText = spec.type === "text";
-    const row = askContainer.createEl(isText ? "div" : "fieldset", { cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
-    const qEl = row.createEl(isText ? "div" : "legend", { cls: "gstack-bar2-ask-question" });
-    qEl.id = `${formId}-q${i}`;
-    void Promise.resolve(import_obsidian5.MarkdownRenderer.render(opts.app, defangMarkdown(spec.question), qEl, opts.sourcePath, opts.component)).then(() => neutralizeRendered(qEl)).catch(() => void 0);
-    if (isText) {
-      const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" });
-      ta.setAttribute("aria-labelledby", qEl.id);
-      ta.rows = 1;
-      ta.placeholder = "Your answer\u2026 (Enter to send, Shift+Enter for newline)";
-      ta.addEventListener("input", () => {
-        ta.style.height = "auto";
-        ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
-      });
-      ta.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-          e.preventDefault();
-          void submit();
-        }
-      });
-      readers.push(() => ta.value.trim());
-      if (!firstFocusable)
-        firstFocusable = ta;
-      continue;
-    }
-    const groupName = `${formId}-${i}`;
-    const optionsList = row.createDiv({ cls: "gstack-bar2-ask-options" });
-    const aiOtherIdx = spec.options.findIndex((o) => isOtherLikeOption(o));
-    const aiHasOther = aiOtherIdx !== -1;
-    const showOtherRow = !aiHasOther && spec.allowOther;
-    const inputs = [];
-    let aiOtherInput = null;
-    for (let oi = 0; oi < spec.options.length; oi++) {
-      const opt = spec.options[oi];
-      const id = `${groupName}-${oi}`;
-      const isAiOther = oi === aiOtherIdx;
-      const optionRow = optionsList.createEl("label", {
-        cls: "gstack-bar2-ask-option" + (isAiOther ? " gstack-bar2-ask-option-other" : "")
-      });
-      optionRow.setAttribute("for", id);
-      const input = optionRow.createEl("input");
-      input.type = spec.type === "single" ? "radio" : "checkbox";
-      input.name = groupName;
-      input.value = opt;
-      input.id = id;
-      optionRow.createEl("span", { text: opt, cls: "gstack-bar2-ask-option-label" });
-      inputs.push(input);
-      if (isAiOther)
-        aiOtherInput = input;
-      if (!firstFocusable)
-        firstFocusable = input;
-    }
-    let otherInput = aiOtherInput;
-    let otherText = null;
-    if (aiHasOther || showOtherRow) {
-      if (showOtherRow) {
-        const id = `${groupName}-other`;
-        const otherRow = optionsList.createEl("label", { cls: "gstack-bar2-ask-option gstack-bar2-ask-option-other" });
-        otherRow.setAttribute("for", id);
-        otherInput = otherRow.createEl("input");
-        otherInput.type = spec.type === "single" ? "radio" : "checkbox";
-        otherInput.name = groupName;
-        otherInput.value = "__other__";
-        otherInput.id = id;
-        otherRow.createEl("span", { text: "Other", cls: "gstack-bar2-ask-option-label" });
-      }
-      const otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
-      const ot = otherTextWrap.createEl("textarea", { cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input" });
-      otherText = ot;
-      ot.rows = 1;
-      ot.placeholder = "Type your answer\u2026 (Enter to send)";
-      otherTextWrap.style.display = "none";
-      const syncOther = () => {
-        const show = !!(otherInput == null ? void 0 : otherInput.checked);
-        otherTextWrap.style.display = show ? "" : "none";
-        if (show)
-          ot.focus();
-      };
-      otherInput == null ? void 0 : otherInput.addEventListener("change", syncOther);
-      if (spec.type === "single") {
-        for (const inp of inputs)
-          if (inp !== otherInput)
-            inp.addEventListener("change", syncOther);
-      }
-      ot.addEventListener("input", () => {
-        ot.style.height = "auto";
-        ot.style.height = Math.min(ot.scrollHeight, 120) + "px";
-      });
-      ot.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-          e.preventDefault();
-          void submit();
-        }
-      });
-    }
-    for (const inp of [...inputs, ...otherInput && !inputs.includes(otherInput) ? [otherInput] : []]) {
-      inp.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter")
-          return;
-        e.preventDefault();
-        if (inp.type === "checkbox") {
-          inp.checked = !inp.checked;
-          inp.dispatchEvent(new Event("change", { bubbles: true }));
-          return;
-        }
-        void submit();
-      });
-    }
-    const finalOther = otherInput;
-    const finalOtherText = otherText;
-    readers.push(() => {
-      var _a, _b;
-      const picked = [];
-      for (const inp of inputs) {
-        if (!inp.checked)
-          continue;
-        if (inp === aiOtherInput) {
-          const txt = (_a = finalOtherText == null ? void 0 : finalOtherText.value.trim()) != null ? _a : "";
-          picked.push(txt ? `${inp.value}: ${txt}` : inp.value);
-        } else {
-          picked.push(inp.value);
-        }
-      }
-      if (!aiHasOther && showOtherRow && (finalOther == null ? void 0 : finalOther.checked)) {
-        const otherVal = (_b = finalOtherText == null ? void 0 : finalOtherText.value.trim()) != null ? _b : "";
-        picked.push(otherVal ? `Other: ${otherVal}` : "Other");
-      }
-      return picked.join("; ");
-    });
-  }
-  const errorEl = askContainer.createDiv({ cls: "gstack-bar2-ask-error" });
-  errorEl.setAttribute("role", "alert");
-  errorEl.style.display = "none";
-  const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" });
-  const setDisabled = (d) => {
-    submitBtn.disabled = d;
-    askContainer.querySelectorAll("input, textarea").forEach((el) => {
-      el.disabled = d;
-    });
-  };
-  const doSubmit = async () => {
-    if (submitBtn.disabled)
-      return;
-    const answers = readers.map((r) => r());
-    if (answers.every((a) => !a)) {
-      errorEl.textContent = specs.length > 1 ? "Answer at least one question before sending." : "Type or pick an answer before sending.";
-      errorEl.style.display = "";
-      firstFocusable == null ? void 0 : firstFocusable.focus();
-      return;
-    }
-    errorEl.style.display = "none";
-    const answerText = formatAnswers(specs, answers);
-    setDisabled(true);
-    let sent = false;
-    try {
-      sent = await opts.onSubmit(answerText);
-    } finally {
-      if (!sent)
-        setDisabled(false);
-    }
-  };
-  submitBtn.addEventListener("click", () => void doSubmit());
-  setTimeout(() => firstFocusable == null ? void 0 : firstFocusable.focus(), 50);
-}
-
 // src/chat/turn-runner.ts
 var import_obsidian9 = require("obsidian");
 
@@ -6274,6 +6278,687 @@ function runClaudeAgent(args) {
   });
 }
 
+// src/agent/adapters/schema.ts
+function toFunctionTools(tools) {
+  return tools.map((t) => ({
+    type: "function",
+    function: { name: t.name, description: t.description, parameters: t.input_schema }
+  }));
+}
+var GEMINI_KEEP = /* @__PURE__ */ new Set(["type", "description", "properties", "required", "enum", "items"]);
+function geminiSchema(node) {
+  if (Array.isArray(node))
+    return node.map(geminiSchema);
+  if (!node || typeof node !== "object")
+    return node;
+  const out = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "properties" && v && typeof v === "object") {
+      out.properties = Object.fromEntries(
+        Object.entries(v).map(([name, s]) => [name, geminiSchema(s)])
+      );
+    } else if (GEMINI_KEEP.has(k)) {
+      out[k] = geminiSchema(v);
+    }
+  }
+  return out;
+}
+function toGeminiTools(tools) {
+  if (tools.length === 0)
+    return [];
+  return [
+    {
+      functionDeclarations: tools.map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: geminiSchema(t.input_schema)
+      }))
+    }
+  ];
+}
+
+// src/agent/adapters/stream.ts
+async function* streamWithMachine(http, format, machine) {
+  var _a;
+  const handle = await openStream(http);
+  const stats = newFrameStats();
+  let sawDone = false;
+  for await (const frame of readFrames(handle, format, stats)) {
+    if (frame.kind === "done") {
+      sawDone = true;
+      break;
+    }
+    for (const evt of machine.feed(frame.json))
+      yield evt;
+    if (machine.finished)
+      return;
+  }
+  if (stats.malformed > 0 && stats.frames === 0) {
+    yield {
+      type: "error",
+      message: `The provider sent a response ogstack could not read (${(_a = stats.lastMalformed) != null ? _a : "not JSON"}).`
+    };
+    return;
+  }
+  for (const evt of machine.end(sawDone))
+    yield evt;
+}
+function isRecord(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function parseToolArgs(text) {
+  if (!text.trim())
+    return { input: {} };
+  try {
+    const v = JSON.parse(text);
+    if (isRecord(v))
+      return { input: v };
+    return { input: {}, error: "arguments were not a JSON object" };
+  } catch (e) {
+    return { input: {}, error: "arguments were cut off or not valid JSON" };
+  }
+}
+function makeCallId(n) {
+  return `call_${n}`;
+}
+
+// src/agent/adapters/gemini.ts
+function toGeminiContents(messages) {
+  var _a, _b;
+  const nameById = /* @__PURE__ */ new Map();
+  const out = [];
+  for (const m of messages) {
+    const blocks = toBlocks(m.content);
+    const parts = [];
+    for (const b of blocks) {
+      if (b.type === "text") {
+        if (b.text)
+          parts.push({ text: b.text });
+      } else if (b.type === "tool_use") {
+        nameById.set(b.id, b.name);
+        const part = { functionCall: { name: b.name, args: (_a = b.input) != null ? _a : {} } };
+        const pd = b.providerData;
+        if (pd && typeof pd.thoughtSignature === "string")
+          part.thoughtSignature = pd.thoughtSignature;
+        parts.push(part);
+      } else if (b.type === "tool_result") {
+        parts.push({
+          functionResponse: {
+            name: (_b = nameById.get(b.tool_use_id)) != null ? _b : "tool",
+            response: b.is_error ? { error: b.content } : { output: b.content }
+          }
+        });
+      }
+    }
+    if (parts.length === 0)
+      continue;
+    out.push({ role: m.role === "assistant" ? "model" : "user", parts });
+  }
+  return out;
+}
+var BLOCKED = /* @__PURE__ */ new Set([
+  "SAFETY",
+  "RECITATION",
+  "BLOCKLIST",
+  "PROHIBITED_CONTENT",
+  "SPII",
+  "IMAGE_SAFETY",
+  "LANGUAGE",
+  "MALFORMED_FUNCTION_CALL",
+  "UNEXPECTED_TOOL_CALL"
+]);
+function usageOf(u) {
+  if (!isRecord(u))
+    return void 0;
+  const out = {};
+  if (typeof u.promptTokenCount === "number")
+    out.inputTokens = u.promptTokenCount;
+  const cand = typeof u.candidatesTokenCount === "number" ? u.candidatesTokenCount : void 0;
+  const thought = typeof u.thoughtsTokenCount === "number" ? u.thoughtsTokenCount : 0;
+  if (cand !== void 0 || thought > 0)
+    out.outputTokens = (cand != null ? cand : 0) + thought;
+  if (typeof u.cachedContentTokenCount === "number")
+    out.cacheReadTokens = u.cachedContentTokenCount;
+  return Object.keys(out).length ? out : void 0;
+}
+var GeminiWireMachine = class {
+  constructor() {
+    this.finished = false;
+    this.calls = [];
+    this.finish = null;
+  }
+  feed(json) {
+    var _a;
+    if (!isRecord(json))
+      return [];
+    const out = [];
+    if (isRecord(json.error)) {
+      const msg = typeof json.error.message === "string" && json.error.message ? json.error.message : "The provider reported an error.";
+      this.finished = true;
+      return [...this.usageEvent(), { type: "error", message: msg }];
+    }
+    if (isRecord(json.promptFeedback) && typeof json.promptFeedback.blockReason === "string") {
+      this.finished = true;
+      return [
+        ...this.usageEvent(),
+        { type: "error", message: `Gemini blocked the prompt (${json.promptFeedback.blockReason}). Try rephrasing, or use a different model.` }
+      ];
+    }
+    const u = usageOf(json.usageMetadata);
+    if (u)
+      this.usage = { ...(_a = this.usage) != null ? _a : {}, ...u };
+    const cand = Array.isArray(json.candidates) && isRecord(json.candidates[0]) ? json.candidates[0] : void 0;
+    const content = cand && isRecord(cand.content) ? cand.content : void 0;
+    if (content && Array.isArray(content.parts)) {
+      for (const raw of content.parts) {
+        if (!isRecord(raw))
+          continue;
+        if (isRecord(raw.functionCall) && typeof raw.functionCall.name === "string") {
+          this.calls.push({
+            name: raw.functionCall.name,
+            args: raw.functionCall.args,
+            ...typeof raw.thoughtSignature === "string" ? { signature: raw.thoughtSignature } : {}
+          });
+        } else if (raw.thought !== true && typeof raw.text === "string" && raw.text) {
+          out.push({ type: "text", text: raw.text });
+        }
+      }
+    }
+    const fin = cand == null ? void 0 : cand.finishReason;
+    if (typeof fin === "string" && fin)
+      this.finish = fin;
+    return out;
+  }
+  usageEvent() {
+    return this.usage ? [{ type: "usage", usage: this.usage }] : [];
+  }
+  end() {
+    const out = this.usageEvent();
+    if (this.finish === null) {
+      out.push({ type: "error", message: "The stream ended before the reply was complete." });
+      return out;
+    }
+    if (BLOCKED.has(this.finish)) {
+      out.push({
+        type: "error",
+        message: `Gemini stopped the reply (${this.finish}). Try rephrasing, or use a different model.`
+      });
+      return out;
+    }
+    this.calls.forEach((c, i) => {
+      const isObj2 = isRecord(c.args) || c.args === void 0;
+      out.push({
+        type: "tool_use",
+        id: makeCallId(i + 1),
+        name: c.name,
+        input: isRecord(c.args) ? c.args : {},
+        ...isObj2 ? {} : { inputError: "arguments were not a JSON object" },
+        ...c.signature ? { providerData: { thoughtSignature: c.signature } } : {}
+      });
+    });
+    let stopReason;
+    if (this.finish === "MAX_TOKENS")
+      stopReason = "max_tokens";
+    else if (this.calls.length > 0 && this.finish === "STOP")
+      stopReason = "tool_use";
+    else if (this.finish === "STOP")
+      stopReason = "end_turn";
+    else
+      stopReason = this.finish;
+    out.push({ type: "stop", stopReason });
+    return out;
+  }
+};
+function geminiAdapter(cfg) {
+  return {
+    label: "Gemini",
+    stream: (systemPrompt, messages, tools, signal) => {
+      var _a, _b;
+      const body = {
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: toGeminiContents(messages)
+      };
+      const declared = toGeminiTools(tools);
+      if (declared.length > 0)
+        body.tools = declared;
+      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0)
+        body.generationConfig = { maxOutputTokens: cfg.maxOutputTokens };
+      return streamWithMachine(
+        {
+          url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse`,
+          // The key travels in a header, never the URL (A69).
+          headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.apiKey },
+          body,
+          signal,
+          timeouts: (_a = cfg.opts) == null ? void 0 : _a.timeouts,
+          maxRetries: (_b = cfg.opts) == null ? void 0 : _b.maxRetries
+        },
+        "sse",
+        new GeminiWireMachine()
+      );
+    }
+  };
+}
+
+// src/agent/adapters/ollama.ts
+var OLLAMA_IDLE_MS2 = 18e4;
+var OLLAMA_RETRIES2 = 1;
+var OllamaToolsUnsupportedError = class extends Error {
+  constructor(model) {
+    super(
+      `The Ollama model "${model}" does not support tool use, so it cannot run agent skills. Pick a tool-capable model (for example llama3.1, llama3.2, qwen2.5 or mistral-nemo) in Settings \u2192 ogstack, or run this as a normal chat.`
+    );
+    this.name = "OllamaToolsUnsupportedError";
+  }
+};
+function toOllamaMessages(systemPrompt, messages) {
+  var _a;
+  const out = [{ role: "system", content: systemPrompt }];
+  const nameById = /* @__PURE__ */ new Map();
+  for (const m of messages) {
+    const blocks = toBlocks(m.content);
+    if (m.role === "assistant") {
+      const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("");
+      const calls = blocks.flatMap((b) => b.type === "tool_use" ? [b] : []);
+      for (const c of calls)
+        nameById.set(c.id, c.name);
+      if (!text && calls.length === 0)
+        continue;
+      const msg = { role: "assistant", content: text };
+      if (calls.length > 0)
+        msg.tool_calls = calls.map((c) => {
+          var _a2;
+          return { function: { name: c.name, arguments: (_a2 = c.input) != null ? _a2 : {} } };
+        });
+      out.push(msg);
+    } else {
+      for (const b of blocks) {
+        if (b.type === "tool_result") {
+          out.push({ role: "tool", tool_name: (_a = nameById.get(b.tool_use_id)) != null ? _a : "tool", content: b.content });
+        }
+      }
+      const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("\n\n");
+      if (text)
+        out.push({ role: "user", content: text });
+    }
+  }
+  return out;
+}
+var OllamaWireMachine = class {
+  constructor() {
+    this.finished = false;
+    this.calls = [];
+  }
+  feed(json) {
+    var _a;
+    if (!isRecord(json))
+      return [];
+    if (typeof json.error === "string" && json.error) {
+      this.finished = true;
+      return [{ type: "error", message: json.error }];
+    }
+    if (isRecord(json.error)) {
+      this.finished = true;
+      return [{ type: "error", message: String((_a = json.error.message) != null ? _a : "Ollama reported an error.") }];
+    }
+    const out = [];
+    const message = isRecord(json.message) ? json.message : void 0;
+    if (message) {
+      if (typeof message.content === "string" && message.content)
+        out.push({ type: "text", text: message.content });
+      if (Array.isArray(message.tool_calls)) {
+        for (const raw of message.tool_calls) {
+          const fn = isRecord(raw) && isRecord(raw.function) ? raw.function : void 0;
+          if (fn && typeof fn.name === "string" && fn.name)
+            this.calls.push({ name: fn.name, args: fn.arguments });
+        }
+      }
+    }
+    if (json.done === true) {
+      this.finished = true;
+      const usage = {};
+      if (typeof json.prompt_eval_count === "number")
+        usage.inputTokens = json.prompt_eval_count;
+      if (typeof json.eval_count === "number")
+        usage.outputTokens = json.eval_count;
+      if (Object.keys(usage).length)
+        out.push({ type: "usage", usage });
+      this.calls.forEach((c, i) => {
+        let input = {};
+        let error;
+        if (typeof c.args === "string")
+          ({ input, error } = parseToolArgs(c.args));
+        else if (isRecord(c.args))
+          input = c.args;
+        else if (c.args !== void 0 && c.args !== null)
+          error = "arguments were not a JSON object";
+        out.push({
+          type: "tool_use",
+          id: makeCallId(i + 1),
+          name: c.name,
+          input,
+          ...error ? { inputError: error } : {}
+        });
+      });
+      const reason = typeof json.done_reason === "string" ? json.done_reason : void 0;
+      let stopReason;
+      if (reason === "length")
+        stopReason = "max_tokens";
+      else if (this.calls.length > 0)
+        stopReason = "tool_use";
+      else if (reason === void 0 || reason === "stop" || reason === "load" || reason === "unload")
+        stopReason = "end_turn";
+      else
+        stopReason = reason;
+      out.push({ type: "stop", stopReason });
+    }
+    return out;
+  }
+  end() {
+    return [{ type: "error", message: "The stream ended before the reply was complete." }];
+  }
+};
+function isToolsUnsupported(err2) {
+  if (!(err2 instanceof ProviderHttpError) || err2.status !== 400)
+    return false;
+  return /does not support tools|tools? (are )?not supported/i.test(err2.body);
+}
+function ollamaAdapter(cfg) {
+  return {
+    label: "Ollama",
+    stream: async function* (systemPrompt, messages, tools, signal) {
+      var _a, _b, _c, _d, _e;
+      const wire = toOllamaMessages(systemPrompt, messages);
+      const wireTools = tools.length > 0 ? toFunctionTools(tools) : void 0;
+      const sizing = JSON.stringify(wire) + (wireTools ? JSON.stringify(wireTools) : "");
+      const options = {
+        num_ctx: computeNumCtx(
+          { systemPrompt: sizing, userMessage: "", maxOutputTokens: cfg.maxOutputTokens },
+          (_a = cfg.opts) == null ? void 0 : _a.minContext,
+          (_b = cfg.opts) == null ? void 0 : _b.maxContext
+        )
+      };
+      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0)
+        options.num_predict = cfg.maxOutputTokens;
+      const body = { model: cfg.model, messages: wire, stream: true, options };
+      if (wireTools)
+        body.tools = wireTools;
+      try {
+        yield* streamWithMachine(
+          {
+            url: `${cfg.host.replace(/\/$/, "")}/api/chat`,
+            headers: { "Content-Type": "application/json" },
+            body,
+            signal,
+            timeouts: { idleMs: OLLAMA_IDLE_MS2, ...(_c = cfg.opts) == null ? void 0 : _c.timeouts },
+            maxRetries: (_e = (_d = cfg.opts) == null ? void 0 : _d.maxRetries) != null ? _e : OLLAMA_RETRIES2
+          },
+          "ndjson",
+          new OllamaWireMachine()
+        );
+      } catch (err2) {
+        if (isToolsUnsupported(err2))
+          throw new OllamaToolsUnsupportedError(cfg.model);
+        throw err2;
+      }
+    }
+  };
+}
+
+// src/agent/adapters/openai.ts
+function toOpenAIMessages(systemPrompt, messages) {
+  const out = [{ role: "system", content: systemPrompt }];
+  for (const m of messages) {
+    const blocks = toBlocks(m.content);
+    if (m.role === "assistant") {
+      const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("");
+      const calls = blocks.flatMap((b) => b.type === "tool_use" ? [b] : []);
+      if (!text && calls.length === 0)
+        continue;
+      const msg = { role: "assistant", content: text || null };
+      if (calls.length > 0) {
+        msg.tool_calls = calls.map((c) => {
+          var _a;
+          return {
+            id: c.id,
+            type: "function",
+            function: { name: c.name, arguments: JSON.stringify((_a = c.input) != null ? _a : {}) }
+          };
+        });
+      }
+      out.push(msg);
+    } else {
+      for (const b of blocks) {
+        if (b.type === "tool_result")
+          out.push({ role: "tool", tool_call_id: b.tool_use_id, content: b.content });
+      }
+      const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("\n\n");
+      if (text)
+        out.push({ role: "user", content: text });
+    }
+  }
+  return out;
+}
+function usageOf2(u) {
+  if (!isRecord(u))
+    return void 0;
+  const out = {};
+  if (typeof u.prompt_tokens === "number")
+    out.inputTokens = u.prompt_tokens;
+  if (typeof u.completion_tokens === "number")
+    out.outputTokens = u.completion_tokens;
+  const cached = isRecord(u.prompt_tokens_details) ? u.prompt_tokens_details.cached_tokens : void 0;
+  if (typeof cached === "number")
+    out.cacheReadTokens = cached;
+  return Object.keys(out).length ? out : void 0;
+}
+var OpenAIWireMachine = class {
+  constructor() {
+    this.finished = false;
+    this.calls = /* @__PURE__ */ new Map();
+    this.finish = null;
+  }
+  feed(json) {
+    var _a;
+    if (!isRecord(json))
+      return [];
+    const out = [];
+    if (isRecord(json.error)) {
+      const e = json.error;
+      const msg = typeof e.message === "string" && e.message ? e.message : "The provider reported an error.";
+      const code = typeof e.type === "string" ? e.type : typeof e.code === "string" ? e.code : "";
+      this.finished = true;
+      return [...this.usageEvent(), { type: "error", message: code ? `${code}: ${msg}` : msg }];
+    }
+    const u = usageOf2(json.usage);
+    if (u)
+      this.usage = { ...(_a = this.usage) != null ? _a : {}, ...u };
+    const choice = Array.isArray(json.choices) && isRecord(json.choices[0]) ? json.choices[0] : void 0;
+    const delta = choice && isRecord(choice.delta) ? choice.delta : void 0;
+    if (delta) {
+      if (typeof delta.content === "string" && delta.content)
+        out.push({ type: "text", text: delta.content });
+      if (Array.isArray(delta.tool_calls)) {
+        delta.tool_calls.forEach((raw, pos) => {
+          var _a2;
+          if (!isRecord(raw))
+            return;
+          const index = typeof raw.index === "number" ? raw.index : pos;
+          const call = (_a2 = this.calls.get(index)) != null ? _a2 : { name: "", args: "" };
+          if (typeof raw.id === "string" && raw.id)
+            call.id = raw.id;
+          const fn = isRecord(raw.function) ? raw.function : {};
+          if (typeof fn.name === "string" && fn.name)
+            call.name = call.name + fn.name;
+          if (typeof fn.arguments === "string")
+            call.args += fn.arguments;
+          this.calls.set(index, call);
+        });
+      }
+    }
+    const finish2 = choice == null ? void 0 : choice.finish_reason;
+    if (typeof finish2 === "string" && finish2)
+      this.finish = finish2;
+    return out;
+  }
+  usageEvent() {
+    return this.usage ? [{ type: "usage", usage: this.usage }] : [];
+  }
+  end(sawDone) {
+    var _a;
+    const out = this.usageEvent();
+    if (this.finish === null && !sawDone) {
+      out.push({ type: "error", message: "The stream ended before the reply was complete." });
+      return out;
+    }
+    const ordered = [...this.calls.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => c);
+    let n = 0;
+    for (const c of ordered) {
+      n++;
+      if (!c.name)
+        continue;
+      const { input, error } = parseToolArgs(c.args);
+      out.push({
+        type: "tool_use",
+        id: (_a = c.id) != null ? _a : makeCallId(n),
+        name: c.name,
+        input,
+        ...error ? { inputError: error } : {}
+      });
+    }
+    out.push({ type: "stop", stopReason: this.stopReason(ordered.some((c) => c.name)) });
+    return out;
+  }
+  stopReason(hasCalls) {
+    switch (this.finish) {
+      case "tool_calls":
+      case "function_call":
+        return "tool_use";
+      case "stop":
+      case null:
+        return hasCalls ? "tool_use" : "end_turn";
+      case "length":
+        return "max_tokens";
+      case "content_filter":
+        return "refusal";
+      default:
+        return this.finish;
+    }
+  }
+};
+function openAICompatAdapter(cfg) {
+  return {
+    label: cfg.label,
+    stream: (systemPrompt, messages, tools, signal) => {
+      var _a, _b;
+      const body = {
+        model: cfg.model,
+        messages: toOpenAIMessages(systemPrompt, messages),
+        stream: true,
+        stream_options: { include_usage: true }
+      };
+      if (tools.length > 0)
+        body.tools = toFunctionTools(tools);
+      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0)
+        body[cfg.maxTokensField] = cfg.maxOutputTokens;
+      return streamWithMachine(
+        {
+          url: cfg.url,
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.apiKey}` },
+          body,
+          signal,
+          timeouts: (_a = cfg.opts) == null ? void 0 : _a.timeouts,
+          maxRetries: (_b = cfg.opts) == null ? void 0 : _b.maxRetries
+        },
+        "sse",
+        new OpenAIWireMachine()
+      );
+    }
+  };
+}
+
+// src/agent/run-agent.ts
+var NATIVE_TOOL_PROVIDERS2 = /* @__PURE__ */ new Set(["claude", "openai", "grok", "gemini", "ollama"]);
+function supportsNativeTools(provider) {
+  return NATIVE_TOOL_PROVIDERS2.has(provider);
+}
+function runAgent(input) {
+  var _a;
+  const args = { ...input, model: ((_a = input.model) == null ? void 0 : _a.trim()) || DEFAULT_MODELS[input.provider] || "" };
+  const maxOutputTokens = typeof args.maxOutputTokens === "number" && args.maxOutputTokens > 0 ? args.maxOutputTokens : void 0;
+  switch (args.provider) {
+    case "claude":
+      return runClaudeAgent(args);
+    case "openai":
+      return runAgentLoop(
+        args,
+        openAICompatAdapter({
+          label: "OpenAI",
+          url: "https://api.openai.com/v1/chat/completions",
+          apiKey: args.apiKey,
+          model: args.model,
+          maxTokensField: "max_completion_tokens"
+          // No output cap is sent: older OpenAI models cap output below the
+          // 8192 default and would reject the request (see docs/api/llm-providers.md).
+        })
+      );
+    case "grok":
+      return runAgentLoop(
+        args,
+        openAICompatAdapter({
+          label: "Grok",
+          url: "https://api.x.ai/v1/chat/completions",
+          apiKey: args.apiKey,
+          model: args.model,
+          maxTokensField: "max_tokens"
+        })
+      );
+    case "gemini":
+      return runAgentLoop(args, geminiAdapter({ apiKey: args.apiKey, model: args.model, maxOutputTokens }));
+    case "ollama":
+      return runAgentLoop(
+        args,
+        ollamaAdapter({ host: args.ollamaHost || "http://localhost:11434", model: args.model, maxOutputTokens })
+      );
+    default:
+      return unsupported(args.provider);
+  }
+}
+async function* unsupported(provider) {
+  yield {
+    type: "error",
+    code: "unsupported_provider",
+    message: `${provider} does not support agent tools through ogstack's own tool loop. Use a plain chat, or switch to Claude, OpenAI, Gemini, Grok or Ollama.`
+  };
+}
+
+// src/agent/runtime.ts
+function resolveSkillRuntime(settings, skill = {}) {
+  var _a, _b, _c;
+  const wanted = ((_a = skill.provider) == null ? void 0 : _a.trim()) || settings.provider;
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, wanted)) {
+    const who = skill.name ? `Skill "${skill.name}"` : "This skill";
+    throw new Error(
+      `${who} asks for provider "${wanted}", which ogstack does not know. Use one of: ${Object.keys(DEFAULT_MODELS).join(", ")}.`
+    );
+  }
+  const provider = wanted;
+  const modelOverride = (_c = (_b = skill.model) == null ? void 0 : _b.trim()) != null ? _c : "";
+  const model = modelOverride || getModel(settings, provider).trim() || DEFAULT_MODELS[provider];
+  const out = skill.maxOutputTokens;
+  const maxOutputTokens = typeof out === "number" && Number.isFinite(out) && out > 0 ? Math.floor(out) : settings.maxOutputTokens;
+  const cap = settings.agentMaxRunTokens;
+  return {
+    provider,
+    model,
+    apiKey: getApiKey(settings, provider),
+    ollamaHost: settings.ollamaHost,
+    maxOutputTokens,
+    maxRunTokens: typeof cap === "number" && Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0,
+    overridden: provider !== settings.provider || modelOverride !== ""
+  };
+}
+
 // src/chat/history.ts
 var PROVIDER_WINDOWS = {
   claude: 2e5,
@@ -6692,6 +7377,8 @@ async function buildTurnPrompt(input) {
           liveText: input.liveText,
           selection: input.selection,
           includeBacklinks: input.includeBacklinks,
+          includeTags: input.includeTags,
+          includeFolderSiblings: input.includeFolderSiblings,
           signal
         }
       );
@@ -6833,6 +7520,66 @@ function contextFileFor(app, session, activePath) {
   return f instanceof import_obsidian8.TFile ? f : null;
 }
 
+// src/chat/pricing.ts
+var PRICE_TABLE = [
+  ["claude-sonnet-4", { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 }],
+  ["claude-haiku-4", { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 }],
+  ["gpt-4o-mini", { input: 0.15, output: 0.6 }],
+  ["gpt-4o", { input: 2.5, output: 10 }],
+  ["gemini-2.0-flash-lite", { input: 0.075, output: 0.3 }],
+  ["gemini-2.0-flash", { input: 0.1, output: 0.4 }],
+  ["grok-3-mini", { input: 0.3, output: 0.5 }],
+  ["grok-2", { input: 2, output: 10 }]
+];
+function priceFor(provider, model) {
+  if (provider === "ollama" || isCliProvider(provider))
+    return null;
+  const id = (model != null ? model : "").trim().toLowerCase();
+  if (!id)
+    return null;
+  let best = null;
+  for (const [prefix, price] of PRICE_TABLE) {
+    if (id.startsWith(prefix) && (!best || prefix.length > best.len))
+      best = { len: prefix.length, price };
+  }
+  return best ? best.price : null;
+}
+function estimateCostUsd(provider, model, usage) {
+  var _a, _b, _c, _d, _e, _f;
+  const price = priceFor(provider, model);
+  if (!price || !usage)
+    return null;
+  if (usage.inputTokens === void 0 && usage.outputTokens === void 0)
+    return null;
+  const cacheRead = (_a = usage.cacheReadTokens) != null ? _a : 0;
+  const cacheWrite = (_b = usage.cacheWriteTokens) != null ? _b : 0;
+  const usd = (((_c = usage.inputTokens) != null ? _c : 0) * price.input + ((_d = usage.outputTokens) != null ? _d : 0) * price.output + cacheRead * ((_e = price.cacheRead) != null ? _e : price.input) + cacheWrite * ((_f = price.cacheWrite) != null ? _f : price.input)) / 1e6;
+  return Number.isFinite(usd) ? usd : null;
+}
+function formatUsd(usd) {
+  if (usd <= 0)
+    return "~$0";
+  if (usd < 1e-3)
+    return "<$0.001";
+  if (usd < 0.1)
+    return `~$${usd.toFixed(3)}`;
+  return `~$${usd.toFixed(2)}`;
+}
+function costLabel(provider, model, usage) {
+  const usd = estimateCostUsd(provider, model, usage);
+  return usd === null ? null : `${formatUsd(usd)} (estimate)`;
+}
+function priceTooltip(provider, model) {
+  if (provider === "ollama")
+    return "Runs locally: free, tokens only.";
+  if (isCliProvider(provider))
+    return "Billed by your CLI subscription: tokens only, no estimate.";
+  const p = priceFor(provider, model);
+  if (!p)
+    return "No price on file for this model: tokens only.";
+  return `Estimate only: ~$${p.input}/M input, ~$${p.output}/M output tokens (list prices, may be out of date).`;
+}
+
 // src/chat/context-report.ts
 function title(path) {
   var _a, _b;
@@ -6935,11 +7682,17 @@ function runInfoLabel(info) {
     if (cached > 0)
       tokens += ` (${formatTokens((_c = u.cacheReadTokens) != null ? _c : 0)} cache read)`;
     parts.push(tokens);
+    const cost = costLabel(info.provider, info.model, u);
+    if (cost)
+      parts.push(cost);
   } else {
     parts.push("token usage not reported by this provider");
   }
   if (info.rounds && info.rounds > 1)
     parts.push(`${info.rounds} rounds`);
+  if (info.totalTokens !== void 0 && info.runCap && info.runCap > 0) {
+    parts.push(`${info.capHit ? "hit the run cap: " : "run total "}${formatTokens(info.totalTokens)} of ${formatTokens(info.runCap)}`);
+  }
   parts.push(`${(info.durationMs / 1e3).toFixed(1)} s`);
   return parts.join(" \xB7 ");
 }
@@ -7111,16 +7864,24 @@ function resolveTurnMode(session, skills, provider) {
     warnings.push(`The skill /${name} is no longer installed, so this turn is answered as plain chat.`);
   }
   if (agentName && skill && skill.agent) {
-    if (provider === "claude")
+    if (supportsNativeTools(provider))
       return { skill, mode: "agent-loop", warnings };
     if (isAgentCapableProvider(provider))
       return { skill, mode: "cli-agent", warnings };
     warnings.push(
-      `/${skill.name} is an agent skill, but the ${provider} provider can't run its tools. This turn is answered as plain chat; switch to the Claude API, Claude CLI or Gemini CLI provider for tool use.`
+      `/${skill.name} is an agent skill, but the ${provider} provider can't run its tools. This turn is answered as plain chat; switch to Claude, OpenAI, Gemini, Grok, Ollama, the Claude CLI or the Gemini CLI for tool use.`
     );
     return { skill, mode: "agent-fallback", warnings };
   }
   return { skill, mode: "chat", warnings };
+}
+function sessionSkill(session, skills) {
+  var _a, _b;
+  const name = (_a = session.agentSkillName) != null ? _a : session.skillName;
+  return name ? (_b = skills.get(name)) != null ? _b : null : null;
+}
+function turnRuntime(settings, skill) {
+  return resolveSkillRuntime(settings, skill != null ? skill : {});
 }
 function kickoffFor(skill, userMessage) {
   if (!skill)
@@ -7176,7 +7937,7 @@ function classifyStream(text, stop) {
   }
 }
 async function executeTurn(deps, job, req) {
-  var _a, _b, _c;
+  var _a, _b, _c, _d;
   const label = job.snapshot.label;
   const started = Date.now();
   (_a = deps.setActivity) == null ? void 0 : _a.call(deps, "streaming", label);
@@ -7184,11 +7945,14 @@ async function executeTurn(deps, job, req) {
   try {
     outcome = await runTurn(deps, job, req);
     rememberRunInfo(req.sessionId, {
-      provider: deps.settings.provider,
-      model: getModel(deps.settings) || DEFAULT_MODELS[deps.settings.provider] || "default",
-      usage: (_b = job.snapshot.usage) != null ? _b : null,
+      provider: (_b = outcome.provider) != null ? _b : deps.settings.provider,
+      model: outcome.model || "default",
+      usage: (_c = job.snapshot.usage) != null ? _c : null,
       rounds: outcome.rounds,
-      durationMs: Date.now() - started
+      durationMs: Date.now() - started,
+      totalTokens: outcome.totalTokens,
+      runCap: outcome.totalTokens !== void 0 ? deps.settings.agentMaxRunTokens : void 0,
+      capHit: outcome.capHit
     });
   } catch (err2) {
     const stopped = job.signal.aborted || isAbortError(err2);
@@ -7200,7 +7964,7 @@ async function executeTurn(deps, job, req) {
       persisted: false
     };
   }
-  (_c = deps.setActivity) == null ? void 0 : _c.call(
+  (_d = deps.setActivity) == null ? void 0 : _d.call(
     deps,
     outcome.status === "error" ? "error" : outcome.status === "stopped" ? "idle" : "done",
     label
@@ -7214,7 +7978,8 @@ async function runTurn(deps, job, req) {
   const session = store.getSession(req.sessionId);
   if (!session)
     throw new Error("This chat no longer exists.");
-  const { skill, mode, warnings } = resolveTurnMode(session, deps.getSkills(), settings.provider);
+  const runtime = turnRuntime(settings, sessionSkill(session, deps.getSkills()));
+  const { skill, mode, warnings } = resolveTurnMode(session, deps.getSkills(), runtime.provider);
   warnings.forEach((w) => job.warn(w));
   const activePath = (_b = (_a = app.workspace.getActiveFile()) == null ? void 0 : _a.path) != null ? _b : null;
   const contextFile = contextFileFor(app, session, activePath);
@@ -7223,8 +7988,8 @@ async function runTurn(deps, job, req) {
     job.warn(`The note this chat is about (${wantedPath}) was not found, so it is answered without that note.`);
   }
   const history = replayMessages(session);
-  const window2 = modelWindowFor(settings.provider, getModel(settings));
-  const outReserve = outputReserveFor(window2, settings.maxOutputTokens);
+  const window2 = modelWindowFor(runtime.provider, runtime.model);
+  const outReserve = outputReserveFor(window2, runtime.maxOutputTokens);
   const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
   const windowRoom = window2 - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
   const live = liveEditorState(app, contextFile);
@@ -7237,6 +8002,8 @@ async function runTurn(deps, job, req) {
     liveText: live.text,
     selection: live.selection,
     includeBacklinks: !!req.includeBacklinks,
+    includeTags: !!req.includeTags,
+    includeFolderSiblings: !!req.includeFolderSiblings,
     mentionedPaths: (_c = session.mentionedPaths) != null ? _c : [],
     windowRoom,
     signal
@@ -7260,21 +8027,22 @@ async function runTurn(deps, job, req) {
   if (signal.aborted)
     return finish(deps, job, req.sessionId, { kind: "stopped", text: "" });
   job.update({ phase: "streaming", agent: mode === "agent-loop" });
-  const result = mode === "agent-loop" ? await streamAgent(deps, job, skill, prompt.systemPrompt, fit.messages, req.kickoff) : await streamChat(deps, job, prompt.systemPrompt, fit.messages);
-  return finish(deps, job, req.sessionId, result);
+  const result = mode === "agent-loop" ? await streamAgent(deps, job, runtime, skill, prompt.systemPrompt, fit.messages, req.kickoff) : await streamChat(deps, job, runtime, skill, prompt.systemPrompt, fit.messages);
+  const outcome = await finish(deps, job, req.sessionId, result);
+  return { ...outcome, provider: runtime.provider, model: runtime.model || "default" };
 }
-async function streamChat(deps, job, systemPrompt, messages) {
+async function streamChat(deps, job, runtime, skill, systemPrompt, messages) {
   const { app, settings } = deps;
   const signal = job.signal;
   let text = "";
   let stop = null;
   try {
-    const provider = getProvider(settings, vaultBasePath(app));
+    const provider = runtime.overridden ? getProviderFor(settings, { provider: runtime.provider, model: skill == null ? void 0 : skill.model }, vaultBasePath(app)) : getProvider(settings, vaultBasePath(app));
     const stream = provider.stream({
       systemPrompt,
       messages: toLLMMessages(messages),
       signal,
-      maxOutputTokens: settings.maxOutputTokens,
+      maxOutputTokens: runtime.maxOutputTokens,
       onStop: (info) => {
         stop = info;
       },
@@ -7299,7 +8067,8 @@ async function streamChat(deps, job, systemPrompt, messages) {
     return { kind: "stopped", text };
   return classifyStream(text, stop);
 }
-async function streamAgent(deps, job, skill, systemPrompt, messages, kickoff) {
+async function streamAgent(deps, job, runtime, skill, systemPrompt, messages, kickoff) {
+  var _a, _b, _c;
   const { app, settings } = deps;
   const signal = job.signal;
   const { prior, userMessage } = toAgentInput(messages);
@@ -7309,12 +8078,16 @@ async function streamAgent(deps, job, skill, systemPrompt, messages, kickoff) {
   let rounds;
   let usage = null;
   let maxTokens = false;
+  let capHit = false;
+  let totalTokens;
   let errorText;
   try {
-    const events = runClaudeAgent({
+    const events = runAgent({
       app,
-      apiKey: getApiKey(settings, "claude"),
-      model: getModel(settings, "claude") || DEFAULT_MODELS.claude,
+      provider: runtime.provider,
+      apiKey: runtime.apiKey,
+      ollamaHost: runtime.ollamaHost,
+      model: runtime.model,
       systemPrompt,
       userMessage: kickoff != null ? kickoff : kickoffFor(skill, userMessage),
       priorMessages: prior,
@@ -7325,7 +8098,8 @@ async function streamAgent(deps, job, skill, systemPrompt, messages, kickoff) {
       excludeFolders: settings.excludeFolders,
       excludeFrontmatterKey: settings.excludeFrontmatterKey,
       allowedWriteFolders: settings.allowedWriteFolders,
-      maxOutputTokens: settings.maxOutputTokens,
+      maxOutputTokens: runtime.maxOutputTokens,
+      maxRunTokens: runtime.maxRunTokens,
       confirmWrite: deps.confirmWrite ? (info) => deps.confirmWrite(info, signal) : void 0
     });
     for await (const evt of events) {
@@ -7354,12 +8128,26 @@ async function streamAgent(deps, job, skill, systemPrompt, messages, kickoff) {
         job.warn(evt.message);
       } else if (evt.type === "error") {
         errorText = evt.message;
+        if (evt.code === "run_cap") {
+          capHit = true;
+          if (evt.usage) {
+            usage = (_a = addUsage2(usage, evt.usage)) != null ? _a : usage;
+            job.update({ usage: usage ? { ...usage } : null });
+            const spent = ((_b = evt.usage.inputTokens) != null ? _b : 0) + ((_c = evt.usage.outputTokens) != null ? _c : 0);
+            if (spent > 0)
+              totalTokens = spent;
+          }
+        } else if (evt.code === "unsupported_provider") {
+          errorText = `${runtime.provider} can't run agent tools in ogstack. Use a plain chat, or switch to Claude, OpenAI, Gemini, Grok or Ollama.`;
+        }
       } else if (evt.type === "usage") {
         usage = addUsage2(usage, evt.usage);
         job.update({ usage });
       } else if (evt.type === "done") {
         done = true;
         rounds = evt.rounds;
+        if (evt.totalTokens !== void 0)
+          totalTokens = evt.totalTokens;
         if (evt.usage && Object.keys(evt.usage).length > 0)
           job.update({ usage: { ...evt.usage } });
       }
@@ -7372,22 +8160,23 @@ async function streamAgent(deps, job, skill, systemPrompt, messages, kickoff) {
   const content = text.trim() ? text : toolCalls.length > 0 ? AGENT_NO_TEXT : "";
   const has = !!content;
   if (signal.aborted)
-    return { kind: "stopped", text: content, toolCalls };
+    return { kind: "stopped", text: content, toolCalls, totalTokens };
   if (errorText)
-    return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls };
+    return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls, totalTokens, capHit };
   if (!done) {
     return {
       kind: has ? "partial" : "failed",
       text: content,
       errorText: "The agent stopped before finishing; the reply may be incomplete.",
-      toolCalls
+      toolCalls,
+      totalTokens
     };
   }
   if (maxTokens)
-    return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls };
+    return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls, totalTokens };
   if (!has)
     return { kind: "failed", text: "", errorText: "The model returned an empty reply." };
-  return { kind: "ok", text: content, toolCalls, rounds };
+  return { kind: "ok", text: content, toolCalls, rounds, totalTokens };
 }
 async function finish(deps, job, sessionId, r) {
   var _a, _b;
@@ -7419,17 +8208,29 @@ async function finish(deps, job, sessionId, r) {
       status = "error";
     }
   }
-  return { status, text: r.text, errorText, warnings, persisted, usage: (_b = job.snapshot.usage) != null ? _b : null, context: job.snapshot.context, rounds: r.rounds };
+  return {
+    status,
+    text: r.text,
+    errorText,
+    warnings,
+    persisted,
+    usage: (_b = job.snapshot.usage) != null ? _b : null,
+    context: job.snapshot.context,
+    rounds: r.rounds,
+    totalTokens: r.totalTokens,
+    capHit: r.capHit
+  };
 }
 async function previewTurnContext(deps, session, opts = {}) {
   var _a, _b, _c;
   const { app, settings } = deps;
-  const { skill } = resolveTurnMode(session, deps.getSkills(), settings.provider);
+  const runtime = turnRuntime(settings, sessionSkill(session, deps.getSkills()));
+  const { skill } = resolveTurnMode(session, deps.getSkills(), runtime.provider);
   const activePath = (_b = (_a = app.workspace.getActiveFile()) == null ? void 0 : _a.path) != null ? _b : null;
   const contextFile = contextFileFor(app, session, activePath);
   const history = replayMessages(session);
-  const window2 = modelWindowFor(settings.provider, getModel(settings));
-  const outReserve = outputReserveFor(window2, settings.maxOutputTokens);
+  const window2 = modelWindowFor(runtime.provider, runtime.model);
+  const outReserve = outputReserveFor(window2, runtime.maxOutputTokens);
   const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
   const windowRoom = window2 - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
   const live = liveEditorState(app, contextFile);
@@ -7442,6 +8243,8 @@ async function previewTurnContext(deps, session, opts = {}) {
     liveText: live.text,
     selection: live.selection,
     includeBacklinks: !!opts.includeBacklinks,
+    includeTags: !!opts.includeTags,
+    includeFolderSiblings: !!opts.includeFolderSiblings,
     mentionedPaths: (_c = session.mentionedPaths) != null ? _c : [],
     windowRoom,
     signal: opts.signal,
@@ -8050,6 +8853,7 @@ var COMPACT_LABEL = "compacting";
 var SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
 var STICK_THRESHOLD_PX = 48;
 var PREVIEW_DELAY_MS = 250;
+var LIVE_RENDER_MS = 250;
 var barSeq = 0;
 var BarChat = class extends import_obsidian12.Component {
   constructor(config) {
@@ -8074,6 +8878,8 @@ var BarChat = class extends import_obsidian12.Component {
     this.pendingEdit = null;
     // Context chip (A31): window-local backlinks toggle and the last preview.
     this.includeBacklinks = false;
+    this.includeTags = false;
+    this.includeFolderSiblings = false;
     this.preview = null;
     this.previewTimer = null;
     this.previewSeq = 0;
@@ -8244,6 +9050,7 @@ var BarChat = class extends import_obsidian12.Component {
       clearTimeout(this.suggestDebounceTimer);
     if (this.previewTimer)
       clearTimeout(this.previewTimer);
+    this.dropLive();
     (_e = this.resizeObserver) == null ? void 0 : _e.disconnect();
     (_f = this.dragCleanup) == null ? void 0 : _f.call(this);
     this.closeSessionMenu(false);
@@ -8455,6 +9262,7 @@ var BarChat = class extends import_obsidian12.Component {
     }
     const store = this.config.chatStore;
     const ok = await this.submitUserText((typed == null ? void 0 : typed.trim()) || `/${skill.name}`, {
+      skill,
       label: `/${skill.name}`,
       fromInput: typed !== void 0,
       prepare: (id) => setSessionSkill(store, id, skill, boundPath ? void 0 : contextPath)
@@ -8634,21 +9442,61 @@ var BarChat = class extends import_obsidian12.Component {
       confirmWrite: (_a = this.config.confirmWrite) != null ? _a : (info, signal) => modalWriteConfirmer(app, signal)(info)
     };
   }
-  async ensureDisclosure() {
+  /**
+   * Provider, model, key and caps the next turn uses: the skill's frontmatter
+   * overrides (the skill being started, else the session's skill) over the
+   * settings (A26). Null (with a Notice) when the skill names an unknown provider.
+   */
+  runtimeFor(skill) {
+    try {
+      const s = this.currentSession();
+      return turnRuntime(this.config.settings, skill !== void 0 ? skill : s ? sessionSkill(s, this.config.getSkills()) : null);
+    } catch (err2) {
+      new import_obsidian12.Notice(`ogstack: ${err2.message}`);
+      return null;
+    }
+  }
+  /** Same as runtimeFor, but quiet: for chips and tooltips. */
+  chipRuntime() {
+    try {
+      const s = this.currentSession();
+      const rt = turnRuntime(this.config.settings, s ? sessionSkill(s, this.config.getSkills()) : null);
+      return { provider: rt.provider, model: rt.model, overridden: rt.overridden };
+    } catch (e) {
+      const p = this.config.settings.provider;
+      return { provider: p, model: "", overridden: false };
+    }
+  }
+  // The cloud notice names the provider this turn really uses (a skill may
+  // switch provider); the "accepted" flag still lands on the real settings.
+  async ensureDisclosure(runtime) {
     var _a;
+    const settings = this.config.settings;
     const plugin = (_a = this.config.plugin) != null ? _a : {
       app: this.config.app,
-      settings: this.config.settings,
+      settings,
       saveSettings: async () => void 0
     };
-    return ensureCloudDisclosure(plugin);
+    if (runtime.provider === settings.provider)
+      return ensureCloudDisclosure(plugin);
+    const host = {
+      app: plugin.app,
+      saveSettings: () => plugin.saveSettings(),
+      settings: new Proxy(plugin.settings, {
+        get: (t, k, r) => k === "provider" ? runtime.provider : Reflect.get(t, k, r)
+      })
+    };
+    return ensureCloudDisclosure(host);
   }
-  checkReady() {
-    if (!hasCredentials(this.config.settings)) {
-      new import_obsidian12.Notice(`ogstack: add your ${this.config.settings.provider} API key in Settings \u2192 ogstack`);
+  checkReady(runtime) {
+    if (!hasCredentials(this.config.settings, runtime.provider)) {
+      new import_obsidian12.Notice(`ogstack: add your ${runtime.provider} API key in Settings \u2192 ogstack`);
       return false;
     }
     return true;
+  }
+  turnOptions() {
+    return { includeBacklinks: this.includeBacklinks, includeTags: this.includeTags, includeFolderSiblings: this.includeFolderSiblings };
   }
   /**
    * Save `text` as the user's turn in the bound chat and run the reply. The
@@ -8676,9 +9524,10 @@ var BarChat = class extends import_obsidian12.Component {
     this.applyState();
     let persisted = false;
     try {
-      if (!this.checkReady())
+      const runtime = this.runtimeFor(opts.skill);
+      if (!runtime || !this.checkReady(runtime))
         return false;
-      if (!await this.ensureDisclosure()) {
+      if (!await this.ensureDisclosure(runtime)) {
         new import_obsidian12.Notice("ogstack: not sent \u2014 notes are only sent to a cloud provider after you accept the notice.");
         return false;
       }
@@ -8698,7 +9547,7 @@ var BarChat = class extends import_obsidian12.Component {
       await this.config.chatStore.addMessage(session.id, "user", text);
       persisted = true;
       this.sending = false;
-      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, includeBacklinks: this.includeBacklinks });
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, ...this.turnOptions() });
       this.afterTurn(session.id, outcome);
       return true;
     } catch (err2) {
@@ -8726,12 +9575,13 @@ var BarChat = class extends import_obsidian12.Component {
     this.turnNotes = null;
     this.stick = true;
     try {
-      if (!this.checkReady())
+      const runtime = this.runtimeFor();
+      if (!runtime || !this.checkReady(runtime))
         return;
-      if (!await this.ensureDisclosure())
+      if (!await this.ensureDisclosure(runtime))
         return;
       await dropTrailingAssistant(this.config.chatStore, session.id);
-      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, includeBacklinks: this.includeBacklinks });
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, ...this.turnOptions() });
       this.afterTurn(session.id, outcome);
     } catch (err2) {
       new import_obsidian12.Notice(`ogstack: retry failed \u2014 ${describeProviderError(err2)}`);
@@ -8753,11 +9603,46 @@ var BarChat = class extends import_obsidian12.Component {
     this.turnNotes = lines.length > 0 ? { sessionId, lines } : null;
     this.renderSig = "";
     this.renderChips();
-    void this.renderConversation();
+    void this.renderConversation().then(() => this.maybeAutoInsert(sessionId, outcome));
     if (outcome.status === "ok" || outcome.status === "partial")
       this.maybePromptCompaction();
     if (sessionId === this.currentSessionId)
       this.refocusInput();
+  }
+  /**
+   * settings.autoInsertReplies: append a finished, successful reply to the
+   * chat's own note without opening it (A78 writer, with its undo). Never for
+   * error / partial / stopped replies, ASK questions or tool-only placeholders,
+   * scratch chats, skills that already auto-insert at the cursor, or a note
+   * excluded by the privacy settings.
+   */
+  async maybeAutoInsert(sessionId, outcome) {
+    var _a, _b;
+    const settings = this.config.settings;
+    if (!settings.autoInsertReplies || this.destroyed)
+      return;
+    if (outcome.status !== "ok" || !outcome.persisted)
+      return;
+    const session = this.config.chatStore.getSession(sessionId);
+    if (!session)
+      return;
+    const last = session.messages[session.messages.length - 1];
+    if (!last || last.role !== "assistant" || last.status && last.status !== "ok")
+      return;
+    if (extractAsks(last.content).length > 0)
+      return;
+    if ((_a = sessionSkill(session, this.config.getSkills())) == null ? void 0 : _a.autoInsert)
+      return;
+    const target = (_b = session.boundNotePath) != null ? _b : session.notePath;
+    if (isScratchPath(target))
+      return;
+    const file = this.config.app.vault.getAbstractFileByPath(target);
+    if (!(file instanceof import_obsidian12.TFile) || isExcluded(this.config.app, file, settings))
+      return;
+    const content = stripAsks(last.content).trim();
+    if (!content || content === AGENT_NO_TEXT)
+      return;
+    await this.insertIntoNote(content, "end", "Auto-inserted: ");
   }
   // A39: give the keyboard back after a reply, unless the user moved on.
   refocusInput() {
@@ -8897,7 +9782,7 @@ var BarChat = class extends import_obsidian12.Component {
       this.clearRendered();
       this.conversationEl.empty();
       this.streamingEl = null;
-      this.live = null;
+      this.dropLive();
       this.rendered.sessionId = sid;
       rebuilt = true;
     }
@@ -8924,7 +9809,7 @@ var BarChat = class extends import_obsidian12.Component {
           el.empty();
           el.className = "gstack-bar2-msg gstack-bar2-msg-assistant";
           this.streamingEl = null;
-          this.live = null;
+          this.dropLive();
         } else {
           el = document.createElement("div");
           if ((_d = this.streamingEl) == null ? void 0 : _d.isConnected)
@@ -8944,7 +9829,7 @@ var BarChat = class extends import_obsidian12.Component {
     else if (this.streamingEl) {
       this.streamingEl.remove();
       this.streamingEl = null;
-      this.live = null;
+      this.dropLive();
     }
     if (this.turnNotes && this.turnNotes.sessionId === this.currentSessionId && !job) {
       for (const line of this.turnNotes.lines) {
@@ -9074,18 +9959,28 @@ var BarChat = class extends import_obsidian12.Component {
       return;
     if (!this.streamingEl || !this.streamingEl.isConnected || !this.live) {
       (_a = this.streamingEl) == null ? void 0 : _a.remove();
+      this.dropLive();
       this.streamingEl = this.conversationEl.createDiv({
         cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming"
       });
       const el = this.streamingEl;
+      const text = el.createDiv({ cls: "gstack-bar2-msg-content gstack-bar2-live-text" });
       this.live = {
         warnings: el.createDiv({ cls: "gstack-bar2-live-warnings" }),
         tools: el.createDiv({ cls: "gstack-bar2-live-tools" }),
         status: el.createSpan({ cls: "gstack-bar2-msg-status" }),
-        text: el.createDiv({ cls: "gstack-bar2-msg-content gstack-bar2-live-text" }),
+        text,
+        body: text.createDiv({ cls: "gstack-bar2-live-body" }),
+        tail: text.createSpan({ cls: "gstack-bar2-live-tail" }),
         shown: "",
+        renderedText: "",
         toolSig: "",
-        warnCount: 0
+        warnCount: 0,
+        lastRenderAt: 0,
+        timer: null,
+        rendering: false,
+        comp: null,
+        observer: null
       };
     } else if (this.streamingEl.nextSibling) {
       this.conversationEl.appendChild(this.streamingEl);
@@ -9114,17 +10009,100 @@ var BarChat = class extends import_obsidian12.Component {
       live.status.textContent = "";
     live.status.style.display = live.status.textContent ? "" : "none";
     if (visible !== live.shown) {
-      if (live.shown && visible.startsWith(live.shown))
-        live.text.appendChild(document.createTextNode(visible.slice(live.shown.length)));
-      else
-        live.text.textContent = visible;
       live.shown = visible;
+      this.syncLiveTail(live);
+      this.scheduleLiveMarkdown(live);
     }
     if (s.context && s.context !== this.liveContext) {
       this.liveContext = s.context;
       this.preview = null;
       this.renderChips();
     }
+    this.scrollToBottom();
+  }
+  /** Release the streaming bubble's timer, observer and render component. */
+  dropLive() {
+    var _a;
+    const live = this.live;
+    this.live = null;
+    if (!live)
+      return;
+    if (live.timer)
+      clearTimeout(live.timer);
+    live.timer = null;
+    (_a = live.observer) == null ? void 0 : _a.disconnect();
+    live.observer = null;
+    if (live.comp)
+      this.removeChild(live.comp);
+    live.comp = null;
+  }
+  // Between markdown renders, text that arrived since the last render shows as
+  // plain text in the tail, so streaming never stalls (A38).
+  syncLiveTail(live) {
+    if (live.renderedText && !live.shown.startsWith(live.renderedText)) {
+      live.body.empty();
+      live.renderedText = "";
+    }
+    live.tail.textContent = live.shown.slice(live.renderedText.length);
+  }
+  // Leading + trailing throttle: render now when the last render was at least
+  // LIVE_RENDER_MS ago, else once at the end of the window. Only this bubble is
+  // re-rendered; earlier messages are never touched.
+  scheduleLiveMarkdown(live) {
+    if (live.timer || live.rendering || live.shown === live.renderedText)
+      return;
+    const wait = Math.max(0, live.lastRenderAt + LIVE_RENDER_MS - Date.now());
+    if (wait === 0) {
+      void this.renderLiveMarkdown(live);
+      return;
+    }
+    live.timer = setTimeout(() => {
+      live.timer = null;
+      void this.renderLiveMarkdown(live);
+    }, wait);
+  }
+  async renderLiveMarkdown(live) {
+    if (this.destroyed || this.live !== live || live.rendering)
+      return;
+    const text = live.shown;
+    if (!text.trim() || text === live.renderedText)
+      return;
+    const session = this.currentSession();
+    live.rendering = true;
+    live.lastRenderAt = Date.now();
+    const comp = this.addChild(new import_obsidian12.Component());
+    const scratch = document.createElement("div");
+    try {
+      await import_obsidian12.MarkdownRenderer.render(this.config.app, defangMarkdown(text), scratch, session ? this.sourcePathFor(session) : "", comp);
+      neutralizeRendered(scratch);
+      addCodeCopyButtons(scratch);
+    } catch (e) {
+    }
+    live.rendering = false;
+    if (this.destroyed || this.live !== live) {
+      this.removeChild(comp);
+      return;
+    }
+    if (scratch.childNodes.length > 0) {
+      live.body.replaceChildren(...Array.from(scratch.childNodes));
+      live.renderedText = text;
+      if (live.comp)
+        this.removeChild(live.comp);
+      live.comp = comp;
+      if (!live.observer && typeof MutationObserver !== "undefined") {
+        live.observer = new MutationObserver(() => {
+          neutralizeRendered(live.body);
+          addCodeCopyButtons(live.body);
+        });
+        live.observer.observe(live.body, { childList: true, subtree: true });
+      }
+      neutralizeRendered(live.body);
+      this.syncLiveTail(live);
+    } else {
+      this.removeChild(comp);
+    }
+    if (live.shown !== live.renderedText)
+      this.scheduleLiveMarkdown(live);
     this.scrollToBottom();
   }
   retryButton(actions, label) {
@@ -9223,9 +10201,10 @@ var BarChat = class extends import_obsidian12.Component {
     refresh.title = "Refresh: preview what the next message would send";
     refresh.setAttribute("aria-label", "Refresh context preview");
     refresh.addEventListener("click", () => void this.refreshPreview());
-    const s = this.config.settings;
-    const model = getModel(s) || DEFAULT_MODELS[s.provider] || "default model";
-    el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-model-chip", text: `${s.provider} \xB7 ${model}` }).title = "Provider and model for the next message";
+    const rt = this.chipRuntime();
+    const model = rt.model || "default model";
+    el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-model-chip", text: `${rt.provider} \xB7 ${model}` }).title = `Provider and model for the next message${rt.overridden ? " (set by the skill)" : ""}
+${priceTooltip(rt.provider, rt.model)}`;
     const session = this.currentSession();
     if (session == null ? void 0 : session.agentSkillName)
       el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-skill-chip", text: `agent /${session.agentSkillName}` });
@@ -9241,8 +10220,10 @@ var BarChat = class extends import_obsidian12.Component {
       chip.setAttribute("role", "status");
     }
     const run = runInfoFor(this.currentSessionId);
-    if (run)
-      el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-run-chip", text: `Last run: ${runInfoLabel(run)}` }).title = `${run.provider} \xB7 ${run.model}`;
+    if (run) {
+      el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-run-chip", text: `Last run: ${runInfoLabel(run)}` }).title = `${run.provider} \xB7 ${run.model}
+${priceTooltip(run.provider, run.model)}`;
+    }
     if (this.contextOpen)
       this.renderContextPanelBody(report);
   }
@@ -9257,15 +10238,20 @@ var BarChat = class extends import_obsidian12.Component {
     const panel = this.contextPanel;
     panel.empty();
     const opts = panel.createDiv({ cls: "gstack-bar2-context-options" });
-    const label = opts.createEl("label", { cls: "gstack-bar2-backlinks-toggle" });
-    const box = label.createEl("input");
-    box.type = "checkbox";
-    box.checked = this.includeBacklinks;
-    label.createSpan({ text: " Include notes that link here (backlinks)" });
-    box.addEventListener("change", () => {
-      this.includeBacklinks = box.checked;
-      void this.refreshPreview();
-    });
+    const toggle = (cls, text, get, set) => {
+      const label = opts.createEl("label", { cls: `gstack-bar2-backlinks-toggle ${cls}` });
+      const box = label.createEl("input");
+      box.type = "checkbox";
+      box.checked = get();
+      label.createSpan({ text: ` ${text}` });
+      box.addEventListener("change", () => {
+        set(box.checked);
+        void this.refreshPreview();
+      });
+    };
+    toggle("gstack-bar2-toggle-backlinks", "Include notes that link here (backlinks)", () => this.includeBacklinks, (v) => this.includeBacklinks = v);
+    toggle("gstack-bar2-toggle-tags", "Tag-related notes", () => this.includeTags, (v) => this.includeTags = v);
+    toggle("gstack-bar2-toggle-folder", "Same-folder notes", () => this.includeFolderSiblings, (v) => this.includeFolderSiblings = v);
     const list = panel.createDiv({ cls: "gstack-bar2-context-body" });
     renderContextPanel(list, report, (path) => void this.openNote(path));
   }
@@ -9298,7 +10284,7 @@ var BarChat = class extends import_obsidian12.Component {
       const report = await previewTurnContext(
         { app: this.config.app, settings: this.config.settings, getSkills: this.config.getSkills },
         session,
-        { includeBacklinks: this.includeBacklinks }
+        this.turnOptions()
       );
       if (this.destroyed || seq !== this.previewSeq || key !== this.previewKey())
         return;
@@ -9697,14 +10683,14 @@ var BarChat = class extends import_obsidian12.Component {
   }
   // A78: write to the chat's note (boundNotePath ?? notePath) without opening
   // it or changing the active leaf; report inline with an Undo when possible.
-  async insertIntoNote(content, mode) {
+  async insertIntoNote(content, mode, prefix = "") {
     var _a, _b;
     const session = this.currentSession();
     const target = session ? (_a = session.boundNotePath) != null ? _a : session.notePath : (_b = this.draft) == null ? void 0 : _b.notePath;
     const result = await writeReplyToNote(this.config.app, isScratchPath(target) ? null : target != null ? target : null, content, mode);
     if (this.destroyed)
       return;
-    const line = this.appendStatusMessage(result.message, !result.ok);
+    const line = this.appendStatusMessage(prefix + result.message, !result.ok);
     line.classList.add("gstack-bar2-undo");
     if (result.undo) {
       const undo = result.undo;
@@ -9748,9 +10734,10 @@ var BarChat = class extends import_obsidian12.Component {
     if (!job)
       return;
     try {
-      if (!this.checkReady())
+      const main = this.runtimeFor(null);
+      if (!main || !this.checkReady(main))
         return;
-      if (!await this.ensureDisclosure())
+      if (!await this.ensureDisclosure(main))
         return;
       const result = await compactSession(
         { app: this.config.app, settings: this.config.settings, store: this.config.chatStore },
@@ -9878,33 +10865,6 @@ function estimatePrompt(settings, activeNoteText = "") {
 
 // src/skill-runner.ts
 var import_obsidian14 = require("obsidian");
-
-// src/agent/runtime.ts
-function resolveSkillRuntime(settings, skill = {}) {
-  var _a, _b, _c;
-  const wanted = ((_a = skill.provider) == null ? void 0 : _a.trim()) || settings.provider;
-  if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, wanted)) {
-    const who = skill.name ? `Skill "${skill.name}"` : "This skill";
-    throw new Error(
-      `${who} asks for provider "${wanted}", which ogstack does not know. Use one of: ${Object.keys(DEFAULT_MODELS).join(", ")}.`
-    );
-  }
-  const provider = wanted;
-  const modelOverride = (_c = (_b = skill.model) == null ? void 0 : _b.trim()) != null ? _c : "";
-  const model = modelOverride || getModel(settings, provider).trim() || DEFAULT_MODELS[provider];
-  const out = skill.maxOutputTokens;
-  const maxOutputTokens = typeof out === "number" && Number.isFinite(out) && out > 0 ? Math.floor(out) : settings.maxOutputTokens;
-  const cap = settings.agentMaxRunTokens;
-  return {
-    provider,
-    model,
-    apiKey: getApiKey(settings, provider),
-    ollamaHost: settings.ollamaHost,
-    maxOutputTokens,
-    maxRunTokens: typeof cap === "number" && Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0,
-    overridden: provider !== settings.provider || modelOverride !== ""
-  };
-}
 
 // src/floating-input.ts
 var FloatingInput = class {
