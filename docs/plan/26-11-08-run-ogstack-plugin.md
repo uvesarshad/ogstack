@@ -59,3 +59,15 @@ Next: W3 chat UI (bar-chat.ts, styles.css, floating-input follow-ups), native to
 - W2a chat core · running (O).
 - W2e provider platform (native tool-calling adapters, per-skill overrides, model pickers/health panel, spend cap, mobile gating) · running (S) — owns providers/**, agent-loop, tools, settings, skill-runner, src/agent/**.
 Tick count at this point: 45/125.
+
+### Wave 2 — chat core merged (72/125 ticked)
+Main follow-ups: replies appended via merge-safe `addMessage` (extra status/errorText); large-vault notice once per note; `plugin: this` passed to BarChat.
+Known gaps carried on: skill-runner still on old Scout re-rank (W2e told to switch); `confirmWrite` modal (W3a); chips/UI (W3a); sidebar list (W3s).
+
+### Wave 3 — running
+| id | tier | owns | status |
+|---|---|---|---|
+| W3a floating bar UI: A24ui, A27, A31, A32chip, A38, A39, A41, A42css, A44, A49, A50modal, A60/A61 callers, A77, A78, A79, A83css, A85, A87, chips, copy buttons, edit-last, session picker | O | bar-chat.ts, src/chat/**, styles.css (grant), chat tests, docs ui-system/theming/layout-system | running |
+| W3s sidebar: A45ui, A18ui, A44s, A17s, A42js, first-run checklist | S | sidebar-view.ts, src/sidebar/**, tests (CSS returned to Main) | running |
+| W2e provider platform (still running) | S | providers/**, agent-loop, tools, settings, skill-runner, src/agent/** | running |
+Then W4: switch bar-chat to runAgent + resolveSkillRuntime, README/AGENTS/docs (A88), test backfill (A90), final verification, A8 handoff.
