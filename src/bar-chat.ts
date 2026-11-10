@@ -2,22 +2,56 @@ import { App, MarkdownRenderer, MarkdownView, Component, Notice, TFile } from "o
 import type { Skill } from "./skill-loader";
 import type { GStackSettings } from "./settings";
 import type { ProgressReporter } from "./floating-input";
-import { getProvider, LLMMessage } from "./providers/provider-interface";
-import { buildVaultContext, formatVaultContext } from "./context-builder";
-import { applyScoutResults, scoutContext } from "./context-scout";
+import { SCRATCH_NOTE_PATH } from "./chat-store";
 import type { ChatStore, ChatSession, ChatMessage, ToolCall } from "./chat-store";
-import { runClaudeAgent } from "./agent-loop";
-import { resolveMentions } from "./mention-resolver";
+import { resolveMentionsDetailed } from "./mention-resolver";
+import { hasCredentials } from "./credentials";
+import { describeProviderError } from "./providers/errors";
+import { ensureCloudDisclosure, CloudDisclosurePlugin } from "./welcome-modal";
+import { extractAsks, isAwaitingAnswer, pendingAsks, stripAsks, stripAsksForStreaming } from "./chat/asks";
+import { renderAskForm } from "./chat/ask-ui";
+import { compactSession, splitForCompaction } from "./chat/compaction";
+import { sessionTokens } from "./chat/history";
+import {
+  contextPathFor,
+  dropTrailingAssistant,
+  isScratchPath,
+  rememberMentions,
+  setSessionSkill,
+} from "./chat/session-ops";
+import { turnRegistryFor, TurnJob, TurnRegistry, TurnSnapshot } from "./chat/turn-registry";
+import { ActivityState, executeTurn, TurnDeps, TurnOutcome } from "./chat/turn-runner";
+
+// Pure helpers live in src/chat/; re-exported for existing importers.
+export { extractAsks, stripAsks, parseAskBody, isOtherLikeOption, stripAsksForStreaming } from "./chat/asks";
+export type { AskSpec } from "./chat/asks";
+export { isLocalOrCliProvider } from "./credentials";
+
+// AGENT SEE: docs/modules/ui-system.md (window binding, turn lifecycle, ASK, retry).
+// AGENT NOTE: a window never holds prompt/skill state. Everything a turn needs
+// is read from the stored session at send time (src/chat/turn-runner.ts).
 
 // ── Types ────────────────────────────────────────────────────────────
 
 type BarState = "idle" | "streaming" | "waiting-ask" | "done" | "error";
+
+/** What the chat needs from the plugin: disclosure memory (A32) and status-bar activity (A86). */
+export interface ChatHostPlugin extends CloudDisclosurePlugin {
+  setActivity?(state: ActivityState, label?: string): void;
+}
+
+interface Draft {
+  notePath: string;
+  noteTitle: string;
+}
 
 export interface BarChatConfig {
   app: App;
   settings: GStackSettings;
   getSkills: () => Map<string, Skill>;
   chatStore: ChatStore;
+  /** The plugin (cloud disclosure + status bar). Optional for back-compat. */
+  plugin?: ChatHostPlugin;
   onStreamingChange?: (streaming: boolean, label: string) => void;
   // When provided, BarChat mounts into this element instead of document.body
   // and runs in "embedded" mode: always visible, no close button, no floating
@@ -26,66 +60,19 @@ export interface BarChatConfig {
   // In embedded mode, the host provides a back/close handler instead of the
   // bar's own × button. E.g. sidebar uses this to return to the sessions list.
   onClose?: () => void;
-  // If false, the embedded host owns active-leaf tracking (so it can flip
-  // sessions on its own). Defaults to true for the floating bar.
+  // If false, the window is bound only by setSession()/startDraft() (sidebar).
+  // Defaults to true for the floating bar, which follows the active note.
   followActiveLeaf?: boolean;
+  /** Called when a draft becomes a real session on its first message. */
+  onSessionBound?: (sessionId: string) => void;
   // Geometry persistence — uses Obsidian plugin data instead of localStorage.
   initialGeometry?: GStackSettings["barGeometry"];
   onSaveGeometry?: (geometry: NonNullable<GStackSettings["barGeometry"]>) => void;
 }
 
-// ── Constants ────────────────────────────────────────────────────────
+const COMPACT_LABEL = "compacting";
 
-// Case-insensitive so weaker open-source models (which often lowercase tag
-// names) still get their questions rendered as interactive widgets.
-const ASK_PATTERN = /<ask>([\s\S]*?)<\/ask>/gi;
-const ESTIMATED_TOKENS_PER_CHAR = 0.25;
-const SCRATCH_NOTE_PATH = "__ogstack_scratch__";
-
-// The ASK protocol teaches the model two question shapes (plain text and
-// JSON-with-options) so user clarifying questions render as proper widgets.
-// Injected into every skill run and into free-chat — the prompt explicitly
-// tells the model not to fire ASKs when it has enough context, so the cost
-// of leaving it always-on is small.
-const ASK_PROTOCOL_PROMPT = `
-
-<!-- OGSTACK ASK PROTOCOL — MANDATORY -->
-This UI does NOT show plain prose questions as interactive controls. If you need an answer from the user, you MUST wrap the question in <ASK>...</ASK> tags. A question written as ordinary prose will be missed and the user will not see a reply box.
-
-# Format
-
-Two shapes are valid:
-
-A) Plain text — renders as a single textarea:
-   <ASK>What is the target launch date?</ASK>
-
-B) JSON with options — renders as radio buttons (single-select) or checkboxes (multi-select), plus an auto-added "Other" row that reveals a textbox:
-   <ASK>{"question": "What kind of business is this?", "type": "single", "options": ["SaaS", "Service-based", "Marketplace", "Content / media"]}</ASK>
-   <ASK>{"question": "Which channels are you using today?", "type": "multi", "options": ["Email", "Paid ads", "SEO", "Cold outbound", "Referrals"]}</ASK>
-
-# Wrong vs right
-
-WRONG (the user never sees a control — they'll just see prose):
-  How will you help ecommerce businesses overcome their pain points?
-
-RIGHT (renders as a textarea):
-  <ASK>How will you help ecommerce businesses overcome their pain points related to visibility and conversion rates?</ASK>
-
-RIGHT (renders as buttons):
-  <ASK>{"question": "What is the primary metric you want to improve?", "type": "single", "options": ["Revenue", "Conversion rate", "Traffic", "Retention"]}</ASK>
-
-# Rules
-
-- Every interrogative directed at the user must live inside <ASK>...</ASK>. No exceptions.
-- Prefer the JSON form whenever 2–6 distinct answers cover the realistic space. Users click faster than they type.
-- Use plain text only when the answer is genuinely freeform (numbers, dates, names, descriptions, long opinions).
-- Ask at most 3 ASKs per turn. Batch related questions; don't interleave them with explanations.
-- Don't restate the question outside the tag — the UI shows the inner text.
-- Set "allowOther": false only when "Other" makes no sense (e.g. yes/no). "Other" is on by default.
-- If you have enough context to proceed, don't ask anything — just answer.
-`;
-
-// ── BarChat: floating conversation surface ───────────────────────────
+// ── BarChat: conversation surface (floating bar and sidebar) ─────────
 
 export class BarChat extends Component implements ProgressReporter {
   // DOM
@@ -93,28 +80,26 @@ export class BarChat extends Component implements ProgressReporter {
   private card: HTMLElement;
   private conversationEl: HTMLElement;
   private inputRow: HTMLElement;
-  private inputEl: HTMLTextAreaElement;
-  private sendBtn: HTMLButtonElement;
-  private stopBtn: HTMLButtonElement;
+  private inputEl!: HTMLTextAreaElement;
+  private sendBtn!: HTMLButtonElement;
+  private stopBtn!: HTMLButtonElement;
   private suggestPopup: HTMLElement;
   private toolbar: HTMLElement;
-  private titleEl: HTMLElement;
+  private titleEl!: HTMLElement;
+  private streamingEl: HTMLElement | null = null;
 
-  // Session-driven state
+  // Binding (A1/A57): an explicit session id, or a draft that becomes a session
+  // on its first message.
   private currentSessionId: string | null = null;
+  private draft: Draft | null = null;
 
-  // Streaming state (transient, not persisted yet)
-  private state: BarState = "idle";
-  private streamingAssistantEl: HTMLElement | null = null;
-  private streamingContent = "";
-  private currentSkill: Skill | null = null;
-  private currentSystemPrompt = "";
-  // The active-note path at the time currentSystemPrompt was built. We compare
-  // this against the current active file before each free-chat turn — if the
-  // user switched notes, the system prompt is stale and needs rebuilding so
-  // the model sees the right vault context.
-  private currentSystemPromptForNote: string | null = null;
-  private abortController: AbortController | null = null;
+  // Window-local busy flag for the awaits before a turn holds the session lock.
+  private sending = false;
+  private destroyed = false;
+  private lastBusy = false;
+  private reporterState: BarState | null = null;
+  private turnNotes: { sessionId: string; lines: string[] } | null = null;
+  private lastOutcome: TurnOutcome | null = null;
 
   // Suggestions
   private filteredEntries: SuggestEntry[] = [];
@@ -123,14 +108,21 @@ export class BarChat extends Component implements ProgressReporter {
   private suggestDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   private config: BarChatConfig;
+  private registry: TurnRegistry;
   private storeUnsubscribe: (() => void) | null = null;
+  private registryUnsubscribe: (() => void) | null = null;
+  private jobUnsubscribe: (() => void) | null = null;
   private activeLeafUnregister: (() => void) | null = null;
   private embedded: boolean;
+  private followLeaf: boolean;
+  private renderSig = "";
 
   constructor(config: BarChatConfig) {
     super();
     this.config = config;
     this.embedded = !!config.host;
+    this.followLeaf = config.followActiveLeaf !== false;
+    this.registry = turnRegistryFor(config.chatStore);
 
     this.container = document.createElement("div");
     this.container.className = "gstack-bar2-container" + (this.embedded ? " embedded" : "");
@@ -156,39 +148,28 @@ export class BarChat extends Component implements ProgressReporter {
     this.inputRow = document.createElement("div");
     this.inputRow.className = "gstack-bar2-input-row";
     this.buildInputRow();
-    // Anchor the suggest popup to the input row, not the container — that way
-    // its `bottom: calc(100% + 8px)` positions it above the input in both
-    // floating mode (where container.bottom = inputRow.bottom anyway) AND
-    // embedded mode (where container fills the entire sidebar height).
     this.inputRow.appendChild(this.suggestPopup);
     this.card.appendChild(this.inputRow);
 
     this.container.appendChild(this.card);
     (config.host ?? document.body).appendChild(this.container);
 
-    // Embedded surfaces are always "visible" — the host controls visibility.
     if (this.embedded) this.container.classList.add("visible");
 
-    // Floating-bar-only: drag from toolbar, persisted size via ResizeObserver,
-    // and restore both on mount so the bar reappears where the user left it.
     if (!this.embedded) {
       this.installDragHandle();
       this.installResizePersistence();
       this.restoreGeometry();
     }
 
-    // Subscribe to store changes (external sidebar edits)
     this.storeUnsubscribe = this.config.chatStore.onChange(() => this.onStoreChange());
+    this.registryUnsubscribe = this.registry.onChange((sessionId) => this.onRegistryChange(sessionId));
 
-    // Active-leaf follow is opt-out: the floating bar follows so it always
-    // matches what the user has open; the sidebar embed lets the host drive
-    // session switching from its own list UI.
-    const followLeaf = config.followActiveLeaf !== false;
-    if (followLeaf) {
+    if (this.followLeaf) {
       const ref = this.config.app.workspace.on("active-leaf-change", () => this.onActiveLeafChange());
       this.activeLeafUnregister = () => {
         // @ts-ignore — Obsidian's offref uses a hidden interface
-        this.config.app.workspace.offref(ref);
+        this.config.app.workspace.offref?.(ref);
       };
     }
 
@@ -199,13 +180,13 @@ export class BarChat extends Component implements ProgressReporter {
 
   show(): void {
     this.container.classList.add("visible");
-    // Lazily attach to active note's session when first shown
-    if (!this.currentSessionId) this.attachToActiveNote();
-    else this.renderConversation();
+    // Re-sync on every show (A1): a bar hidden on note A and re-opened on
+    // note B must show B's chat, not keep sending into A's.
+    if (this.followLeaf) void this.syncToActiveNote();
+    else void this.renderConversation();
   }
 
   hide(): void {
-    // Embedded host owns visibility — never self-hide.
     if (this.embedded) return;
     this.container.classList.remove("visible");
     this.hideSuggestPopup();
@@ -220,17 +201,23 @@ export class BarChat extends Component implements ProgressReporter {
     return this.container.classList.contains("visible");
   }
 
-  // Embedded host calls this to switch sessions from its sessions list.
+  /** Bind this window to a stored session (sidebar list, reload). */
   async setSession(sessionId: string): Promise<void> {
-    const session = this.config.chatStore.getSession(sessionId);
-    if (!session) return;
-    this.currentSessionId = sessionId;
-    this.currentSkill = null;
-    this.currentSystemPrompt = "";
-    this.currentSystemPromptForNote = null;
-    this.setState("idle");
+    if (!this.config.chatStore.getSession(sessionId)) return;
+    this.bindTo(sessionId, null);
     await this.renderConversation();
-    this.updateTitle();
+  }
+
+  /** Bind this window to an unsaved chat; the session is created on the first message (A57). */
+  async startDraft(notePath?: string, noteTitle?: string): Promise<void> {
+    const draft =
+      notePath !== undefined && !isScratchPath(notePath)
+        ? { notePath, noteTitle: noteTitle || notePath.split("/").pop()?.replace(/\.md$/, "") || "Chat" }
+        : notePath !== undefined
+          ? { notePath: SCRATCH_NOTE_PATH, noteTitle: "Scratch" }
+          : this.draftForActiveNote();
+    this.bindTo(null, draft);
+    await this.renderConversation();
   }
 
   getCurrentSessionId(): string | null {
@@ -241,14 +228,26 @@ export class BarChat extends Component implements ProgressReporter {
     this.config.settings = settings;
   }
 
+  /** True while a reply (or compaction) runs for the bound session, or a send is being prepared. */
+  isBusy(): boolean {
+    return this.sending || this.registry.isBusy(this.currentSessionId);
+  }
+
   destroy(): void {
-    this.abortController?.abort();
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.jobUnsubscribe?.();
     this.storeUnsubscribe?.();
+    this.registryUnsubscribe?.();
     this.activeLeafUnregister?.();
     if (this.suggestDebounceTimer) clearTimeout(this.suggestDebounceTimer);
     this.resizeObserver?.disconnect();
     this.dragCleanup?.();
     this.container.remove();
+    // The floating bar is destroyed only on plugin unload: stop running turns
+    // (each saves what it has, marked as interrupted). An embedded window that
+    // closes (sidebar back arrow) leaves its turn running in the background (A17).
+    if (!this.embedded) this.registry.stopAll("unload");
   }
 
   // ── Drag-to-reposition + resize persistence (floating mode only) ────
@@ -256,30 +255,20 @@ export class BarChat extends Component implements ProgressReporter {
   private resizeObserver: ResizeObserver | null = null;
   private dragCleanup: (() => void) | null = null;
   private installDragHandle(): void {
-    // Only the toolbar's empty space is a drag handle — clicks on actual
-    // toolbar buttons should not start a drag. We detect this by checking
-    // the event target's tag at pointerdown time.
     let dragStart: { x: number; y: number; left: number; top: number } | null = null;
 
     const onPointerDown = (e: PointerEvent) => {
-      // Ignore clicks on interactive children (buttons, inputs).
       const target = e.target as HTMLElement | null;
       if (!target) return;
       if (target.closest("button, input, textarea, .gstack-bar2-toolbar-btn")) return;
-      // Only handle primary button.
       if (e.button !== 0) return;
-
       const rect = this.container.getBoundingClientRect();
       dragStart = { x: e.clientX, y: e.clientY, left: rect.left, top: rect.top };
-
-      // Switch to absolute positioning anchored by top/left so the centering
-      // transform stops fighting us.
       this.container.classList.add("dragging");
       this.container.style.left = `${rect.left}px`;
       this.container.style.top = `${rect.top}px`;
       this.container.style.bottom = "auto";
       this.container.style.transform = "none";
-
       this.toolbar.setPointerCapture(e.pointerId);
       e.preventDefault();
     };
@@ -288,10 +277,7 @@ export class BarChat extends Component implements ProgressReporter {
       if (!dragStart) return;
       const dx = e.clientX - dragStart.x;
       const dy = e.clientY - dragStart.y;
-      // Clamp inside the viewport (leave at least 60px visible on each side so
-      // the user can't lose the bar off-screen).
       const cw = this.container.offsetWidth;
-      const ch = this.container.offsetHeight;
       const minX = 60 - cw;
       const minY = 0;
       const maxX = window.innerWidth - 60;
@@ -325,9 +311,7 @@ export class BarChat extends Component implements ProgressReporter {
   }
 
   private installResizePersistence(): void {
-    // Card-level resize (CSS resize: both) drives the container size. Observe
-    // and persist with a debounce so we don't hammer localStorage during the
-    // drag.
+    if (typeof ResizeObserver === "undefined") return;
     let persistTimer: ReturnType<typeof setTimeout> | null = null;
     this.resizeObserver = new ResizeObserver(() => {
       if (persistTimer) clearTimeout(persistTimer);
@@ -339,22 +323,19 @@ export class BarChat extends Component implements ProgressReporter {
   private persistGeometry(): void {
     const rect = this.container.getBoundingClientRect();
     const cardRect = this.card.getBoundingClientRect();
-    const geom = {
+    this.config.onSaveGeometry?.({
       left: rect.left,
       top: rect.top,
       width: cardRect.width,
       height: cardRect.height,
       vw: window.innerWidth,
       vh: window.innerHeight,
-    };
-    this.config.onSaveGeometry?.(geom);
+    });
   }
 
   private restoreGeometry(): void {
     const geom = this.config.initialGeometry;
     if (!geom) return;
-    // If coordinates would push the bar fully off-screen (e.g. user switched
-    // displays), drop the saved position and let the default centered layout apply.
     const offTop = geom.top < 0 || geom.top > window.innerHeight - 40;
     const offLeft = geom.left + 60 > window.innerWidth || geom.left + geom.width < 60;
     if (!offTop && !offLeft) {
@@ -369,144 +350,143 @@ export class BarChat extends Component implements ProgressReporter {
     }
   }
 
-  // ── ProgressReporter (back-compat) ───────────────────────────────
+  // ── ProgressReporter (legacy auto-insert skill runner) ───────────
+  // Status lines only: these never lock the input (A28).
 
   setRunning(message: string): void {
     this.show();
+    this.reporterState = "streaming";
     this.appendStatusMessage(message);
+    this.applyState();
   }
 
-  setDone(_message?: string): void { this.show(); }
+  setDone(message?: string): void {
+    this.show();
+    this.reporterState = "done";
+    if (message) this.appendStatusMessage(message);
+    this.applyState();
+  }
 
   setError(message: string): void {
     this.show();
+    this.reporterState = "error";
     this.appendStatusMessage(`✕ ${message}`, true);
-    this.setState("error");
+    this.applyState();
   }
 
   // ── Skill execution ──────────────────────────────────────────────
 
-  async runSkill(skill: Skill): Promise<void> {
-    this.show();
-    this.currentSkill = skill;
-
-    const activeFile = this.config.app.workspace.getActiveFile();
-    if (!activeFile) {
+  /**
+   * Run a skill in the bound chat. The skill (and its agent stickiness and
+   * context note) is stored on the session before the turn (A2). Returns true
+   * when the run's user message was saved.
+   */
+  async runSkill(skill: Skill, typed?: string): Promise<boolean> {
+    this.container.classList.add("visible");
+    if (this.followLeaf) await this.syncToActiveNote();
+    if (this.isBusy()) {
+      new Notice("ogstack: a reply is still being written in this chat — wait for it or press Stop.");
+      return false;
+    }
+    const activePath = this.config.app.workspace.getActiveFile()?.path ?? null;
+    const session = this.currentSession();
+    const boundPath = session
+      ? contextPathFor(session, activePath)
+      : this.draft && !isScratchPath(this.draft.notePath)
+        ? this.draft.notePath
+        : null;
+    const contextPath = boundPath ?? activePath;
+    if (!contextPath) {
       this.appendStatusMessage("Open a note first.", true);
-      return;
+      return false;
     }
-
-    if (!this.config.settings.apiKey && !isLocalOrCliProvider(this.config.settings.provider)) {
-      this.appendStatusMessage("Add your API key in Settings → ogstack", true);
-      return;
-    }
-
-    // Ensure we have a session for this note
-    await this.ensureSession(activeFile);
-
-    const prepEl = this.appendStatusMessage(`Preparing /${skill.name}…`);
-
-    let systemPrompt: string;
-    try {
-      const ctx = await buildVaultContext(
-        this.config.app,
-        activeFile,
-        this.config.settings,
-        skill.maxDepth,
-        skill.maxTokens ?? this.config.settings.maxTokens
-      );
-      if (!ctx) {
-        prepEl.textContent = "✕ Could not build context.";
-        return;
-      }
-
-      let finalCtx = ctx;
-      if (this.config.settings.scoutEnabled && ctx.candidates.length > 0) {
-        prepEl.textContent = "Scoring context relevance…";
-        const results = await scoutContext(ctx.candidates, ctx, this.config.app, this.config.settings);
-        if (results && results.length > 0) finalCtx = applyScoutResults(ctx, results);
-      }
-
-      const vaultStr = formatVaultContext(finalCtx);
-      systemPrompt = skill.systemPrompt.replace("{{VAULT_CONTEXT}}", vaultStr);
-
-      // Every skill (interactive OR oneshot) gets the ASK protocol — community
-      // skills generally don't set mode in frontmatter, but they DO ask the
-      // user clarifying questions. Without this injection the model would ask
-      // as plain prose and the user wouldn't get widgets.
-      systemPrompt += ASK_PROTOCOL_PROMPT;
-    } catch (err: unknown) {
-      prepEl.textContent = `✕ ${(err as Error).message ?? "Failed to prepare"}`;
-      return;
-    }
-
-    prepEl.remove();
-    this.currentSystemPrompt = systemPrompt;
-
-    // Record a "user" turn so it's clear what triggered this
-    await this.config.chatStore.addMessage(this.currentSessionId!, "user", `/${skill.name}`);
-    this.renderConversation();
-
-    if (skill.agent) {
-      // Stick the agent skill on the session so follow-up user messages
-      // continue the agent loop instead of falling back to plain chat.
-      await this.config.chatStore.setAgentSkill(this.currentSessionId!, skill.name);
-      await this.runAgentTurn(skill);
-    } else {
-      // Plain skill — clear any previous agent stickiness on this session.
-      await this.config.chatStore.setAgentSkill(this.currentSessionId!, undefined);
-      await this.streamAssistantTurn();
-    }
-
-    if (skill.autoInsert && this.state === "done") {
-      const session = this.currentSession();
-      const lastMsg = session?.messages[session.messages.length - 1];
+    const store = this.config.chatStore;
+    const ok = await this.submitUserText(typed?.trim() || `/${skill.name}`, {
+      label: `/${skill.name}`,
+      prepare: (id) => setSessionSkill(store, id, skill, boundPath ? undefined : contextPath),
+    });
+    if (ok && skill.autoInsert && this.lastOutcome?.status === "ok" && !this.destroyed) {
+      const lastMsg = this.currentSession()?.messages.slice(-1)[0];
       if (lastMsg?.role === "assistant" && extractAsks(lastMsg.content).length === 0) {
         await this.insertIntoNote(stripAsks(lastMsg.content), "cursor");
       }
     }
+    return ok;
   }
 
-  // ── Session attach / switch ──────────────────────────────────────
+  // ── Binding ──────────────────────────────────────────────────────
 
-  private async attachToActiveNote(): Promise<void> {
-    const activeFile = this.config.app.workspace.getActiveFile();
-    await this.ensureSession(activeFile);
-    this.renderConversation();
-  }
-
-  private async ensureSession(activeFile: TFile | null): Promise<void> {
-    const notePath = activeFile?.path ?? SCRATCH_NOTE_PATH;
-    const noteTitle = activeFile?.basename ?? "Scratch";
-
-    // Re-use the most recent session for this note, or create one
-    const existing = this.config.chatStore.getSessionsForNote(notePath)[0];
-    if (existing) {
-      this.currentSessionId = existing.id;
-    } else {
-      const created = await this.config.chatStore.createSession(notePath, noteTitle);
-      this.currentSessionId = created.id;
-    }
+  private bindTo(sessionId: string | null, draft: Draft | null): void {
+    this.currentSessionId = sessionId;
+    this.draft = sessionId ? null : draft;
+    this.reporterState = null;
+    if (this.turnNotes && this.turnNotes.sessionId !== sessionId) this.turnNotes = null;
+    this.renderSig = "";
+    this.attachJob();
     this.updateTitle();
   }
 
-  private async onActiveLeafChange(): Promise<void> {
-    if (!this.isVisible()) return;
-    if (this.state === "streaming" || this.state === "waiting-ask") return; // don't switch mid-turn
+  private draftForActiveNote(): Draft {
+    const f = this.config.app.workspace.getActiveFile();
+    return f ? { notePath: f.path, noteTitle: f.basename } : { notePath: SCRATCH_NOTE_PATH, noteTitle: "Scratch" };
+  }
 
-    const activeFile = this.config.app.workspace.getActiveFile();
-    const notePath = activeFile?.path ?? SCRATCH_NOTE_PATH;
+  // Follow-the-note mode (floating bar): show the active note's latest chat,
+  // or a draft for it. Never switches while a turn is being prepared or runs.
+  private async syncToActiveNote(): Promise<void> {
+    if (this.isBusy()) {
+      await this.renderConversation();
+      return;
+    }
+    const f = this.config.app.workspace.getActiveFile();
+    const notePath = f?.path ?? SCRATCH_NOTE_PATH;
     const current = this.currentSession();
-    if (current && current.notePath === notePath) return;
+    const same = current ? current.notePath === notePath : !!this.draft && this.draft.notePath === notePath;
+    if (!same) {
+      const existing = this.config.chatStore.getSessionsForNote(notePath)[0];
+      if (existing) this.bindTo(existing.id, null);
+      else this.bindTo(null, { notePath, noteTitle: f?.basename ?? "Scratch" });
+    }
+    await this.renderConversation();
+  }
 
-    await this.ensureSession(activeFile);
-    this.renderConversation();
+  private onActiveLeafChange(): void {
+    if (!this.isVisible()) return;
+    void this.syncToActiveNote();
+  }
+
+  private async createBoundSession(): Promise<ChatSession> {
+    const d = this.draft ?? this.draftForActiveNote();
+    const s = await this.config.chatStore.createSession(d.notePath, d.noteTitle);
+    this.bindTo(s.id, null);
+    this.config.onSessionBound?.(s.id);
+    return s;
   }
 
   private onStoreChange(): void {
-    // Only re-render if idle/done and we're showing the affected session
-    if (this.state === "streaming" || this.state === "waiting-ask") return;
-    this.renderConversation();
+    if (this.destroyed) return;
+    if (this.currentSessionId && !this.config.chatStore.getSession(this.currentSessionId) && !this.isBusy()) {
+      // Bound chat was deleted elsewhere: fall back to a draft for the same note.
+      this.bindTo(null, this.followLeaf ? this.draftForActiveNote() : this.draft ?? this.draftForActiveNote());
+    }
+    if (this.signature() === this.renderSig) {
+      this.updateTitle();
+      return;
+    }
+    void this.renderConversation();
+  }
+
+  private onRegistryChange(sessionId: string): void {
+    if (this.destroyed || sessionId !== this.currentSessionId) return;
+    this.attachJob();
+    void this.renderConversation();
+  }
+
+  private attachJob(): void {
+    this.jobUnsubscribe?.();
+    this.jobUnsubscribe = null;
+    const job = this.registry.get(this.currentSessionId);
+    if (job) this.jobUnsubscribe = job.subscribe((s) => this.renderLiveTurn(s));
   }
 
   private currentSession(): ChatSession | undefined {
@@ -514,210 +494,217 @@ export class BarChat extends Component implements ProgressReporter {
     return this.config.chatStore.getSession(this.currentSessionId);
   }
 
-  // ── Streaming loop ───────────────────────────────────────────────
+  // ── Send pipeline (one dispatcher for typed text, skills and ASK answers) ──
 
-  private async streamAssistantTurn(systemPromptOverride?: string): Promise<void> {
-    if (!this.currentSessionId) return;
-    this.setState("streaming");
-    this.streamingContent = "";
+  private async handleSend(): Promise<void> {
+    const raw = this.inputEl.value;
+    const text = raw.trim();
+    if (!text || this.isBusy()) return;
 
-    // Create a live (unsaved) assistant bubble appended to the conversation
-    this.streamingAssistantEl = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming" });
-    this.renderStreamingText(this.streamingAssistantEl, "");
-    this.scrollToBottom();
+    if (text.startsWith("/")) {
+      const skillName = text.slice(1).split(/\s/)[0];
+      const skill = this.config.getSkills().get(skillName);
+      if (skill) {
+        this.clearInput();
+        const ok = await this.runSkill(skill, text);
+        if (!ok) this.restoreInput(raw);
+        return;
+      }
+    }
 
-    const history = this.buildLLMHistory();
+    this.clearInput();
+    const ok = await this.submitUserText(text);
+    if (!ok) this.restoreInput(raw);
+  }
 
-    const provider = getProvider(this.config.settings, getVaultBasePath(this.config.app));
-    // Capture locally so stop button nulling out this.abortController doesn't
-    // throw on .signal access in the for-await loop.
-    const controller = new AbortController();
-    this.abortController = controller;
+  private clearInput(): void {
+    this.inputEl.value = "";
+    this.autoResize();
+    this.hideSuggestPopup();
+  }
 
+  // A29: a message that was not saved comes back into the input.
+  private restoreInput(raw: string): void {
+    if (this.destroyed || this.inputEl.value.trim()) return;
+    this.inputEl.value = raw;
+    this.autoResize();
+  }
+
+  private sessionLabel(): string {
+    const s = this.currentSession();
+    const name = s?.agentSkillName ?? s?.skillName;
+    return name ? `/${name}` : "thinking";
+  }
+
+  private turnDeps(): TurnDeps {
+    const plugin = this.config.plugin;
+    return {
+      app: this.config.app,
+      settings: this.config.settings,
+      store: this.config.chatStore,
+      getSkills: this.config.getSkills,
+      setActivity: plugin?.setActivity ? (s, l) => plugin.setActivity?.(s, l) : undefined,
+    };
+  }
+
+  private async ensureDisclosure(): Promise<boolean> {
+    const plugin: CloudDisclosurePlugin = this.config.plugin ?? {
+      app: this.config.app,
+      settings: this.config.settings,
+      saveSettings: async () => undefined,
+    };
+    return ensureCloudDisclosure(plugin);
+  }
+
+  private checkReady(): boolean {
+    if (!hasCredentials(this.config.settings)) {
+      new Notice(`ogstack: add your ${this.config.settings.provider} API key in Settings → ogstack`);
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Save `text` as the user's turn in the bound chat and run the reply. The
+   * session lock is taken synchronously before any await when the chat exists
+   * (A9: double send). Returns true when the user message was saved.
+   */
+  private async submitUserText(
+    text: string,
+    opts: { label?: string; prepare?: (sessionId: string) => Promise<void> } = {}
+  ): Promise<boolean> {
+    if (this.destroyed || this.sending) return false;
+    const label = opts.label ?? this.sessionLabel();
+    const existing = this.currentSession();
+    let job: TurnJob | null = null;
+    if (existing) {
+      job = this.registry.begin(existing.id, label);
+      if (!job) {
+        new Notice("ogstack: a reply is still being written in this chat — wait for it or press Stop.");
+        return false;
+      }
+    }
+    this.sending = true;
+    this.turnNotes = null;
+    this.reporterState = null;
+    this.applyState();
+    let persisted = false;
     try {
-      const stream = provider.stream({
-        systemPrompt: systemPromptOverride ?? this.currentSystemPrompt ?? (await this.buildFreeChatSystemPrompt()),
-        messages: history,
-      });
-
-      for await (const token of stream) {
-        if (controller.signal.aborted) break;
-        this.streamingContent += token;
-        if (this.streamingAssistantEl) {
-          this.renderStreamingText(this.streamingAssistantEl, this.streamingContent);
-        }
-        this.scrollToBottom();
+      if (!this.checkReady()) return false;
+      if (!(await this.ensureDisclosure())) {
+        new Notice("ogstack: not sent — notes are only sent to a cloud provider after you accept the notice.");
+        return false;
       }
-
-      await this.finalizeAssistantTurn();
-    } catch (err: unknown) {
-      const e = err as { status?: number; body?: string; message?: string };
-      const errText = formatProviderError(e, this.config.settings.provider);
-      if (this.streamingAssistantEl) {
-        this.streamingAssistantEl.empty();
-        this.streamingAssistantEl.createSpan({ text: errText, cls: "gstack-bar2-msg-error" });
+      const session = existing ?? (await this.createBoundSession());
+      if (!job) {
+        job = this.registry.begin(session.id, label);
+        if (!job) return false;
       }
-      this.setState("error");
+      if (this.currentSessionId === session.id) this.attachJob();
+      if (opts.prepare) await opts.prepare(session.id);
+      await this.rememberMentionsIn(session.id, text);
+      await this.config.chatStore.addMessage(session.id, "user", text);
+      persisted = true;
+      this.sending = false;
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id });
+      this.afterTurn(session.id, outcome);
+      return true;
+    } catch (err) {
+      new Notice(
+        persisted
+          ? `ogstack: the reply failed — ${describeProviderError(err)}`
+          : `ogstack: your message wasn't sent — ${describeProviderError(err)}`
+      );
+      return persisted;
     } finally {
-      if (this.abortController === controller) this.abortController = null;
+      this.sending = false;
+      if (job) this.registry.end(job);
+      if (!this.destroyed) this.applyState();
     }
   }
 
-  // Agent skill turn. Three paths:
-  //   - "claude" (API)       → our streaming agent loop with vault tools
-  //   - "claude-cli" / "codex-cli" → fall through to normal streaming; the CLI
-  //                            is itself an agent with its own native tools
-  //   - anything else        → tell the user to switch provider
-  // For the agent-loop path we collect structured tool calls and persist them
-  // separately from the assistant text so the bubble re-renders correctly
-  // after a reload.
-  // `kickoffMessage` is what the model sees as the latest user turn. For the
-  // initial skill invocation this is "Run skill: /name" (default). For follow-up
-  // turns in an already-active agent session, the caller passes the user's
-  // actual new message so the agent continues the conversation naturally.
-  private async runAgentTurn(skill: Skill, kickoffMessage?: string): Promise<void> {
-    if (!this.currentSessionId) return;
-
-    const provider = this.config.settings.provider;
-
-    // CLI providers are agents natively — let the regular streaming path drive
-    // them. The skill's system prompt tells the CLI what to do.
-    if (provider === "claude-cli" || provider === "codex-cli") {
-      await this.streamAssistantTurn();
-      return;
+  // Retry (failed / unanswered last turn) and Regenerate (last reply): drop the
+  // trailing assistant message and run the turn again from the stored user turn.
+  private async rerunLastTurn(): Promise<void> {
+    const session = this.currentSession();
+    if (!session || this.isBusy()) return;
+    const job = this.registry.begin(session.id, this.sessionLabel());
+    if (!job) return;
+    this.turnNotes = null;
+    try {
+      if (!this.checkReady()) return;
+      if (!(await this.ensureDisclosure())) return;
+      await dropTrailingAssistant(this.config.chatStore, session.id);
+      const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id });
+      this.afterTurn(session.id, outcome);
+    } catch (err) {
+      new Notice(`ogstack: retry failed — ${describeProviderError(err)}`);
+    } finally {
+      this.registry.end(job);
+      if (!this.destroyed) this.applyState();
     }
-    if (provider !== "claude") {
-      this.appendStatusMessage(
-        `Skill "${skill.name}" is an agent. Use the Claude API, Claude CLI, or Codex CLI provider (Settings → ogstack).`,
-        true
-      );
-      return;
-    }
+  }
 
-    this.setState("streaming");
+  private afterTurn(sessionId: string, outcome: TurnOutcome): void {
+    this.lastOutcome = outcome;
+    if (this.destroyed) return;
+    const lines = outcome.warnings.filter((w) => w !== outcome.errorText);
+    if (outcome.status === "error" && !outcome.persisted && outcome.errorText) lines.push(`✕ ${outcome.errorText}`);
+    if (outcome.status === "stopped" && !outcome.persisted) lines.push("Stopped before any reply arrived.");
+    this.turnNotes = lines.length > 0 ? { sessionId, lines } : null;
+    this.renderSig = "";
+    void this.renderConversation();
+    if (outcome.status === "ok" || outcome.status === "partial") this.maybePromptCompaction();
+  }
 
-    const bubble = this.conversationEl.createDiv({
-      cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming",
+  // A5: remember every resolved [[mention]] on the session (re-injected every
+  // turn by the prompt builder), and tell the user about the ones that failed.
+  private async rememberMentionsIn(sessionId: string, text: string): Promise<void> {
+    if (!text.includes("[[")) return;
+    const session = this.config.chatStore.getSession(sessionId);
+    if (!session) return;
+    const activePath = this.config.app.workspace.getActiveFile()?.path ?? null;
+    const settings = this.config.settings;
+    const r = await resolveMentionsDetailed(text, this.config.app, {
+      excludeFolders: settings.excludeFolders,
+      excludeFrontmatterKey: settings.excludeFrontmatterKey,
+      sourcePath: contextPathFor(session, activePath) ?? "",
+      tokenBudget: 1_000_000,
     });
-    const toolsEl = bubble.createDiv({ cls: "gstack-bar2-agent-tools" });
-    const textEl = bubble.createDiv({ cls: "gstack-bar2-agent-text" });
-    this.scrollToBottom();
-
-    const controller = new AbortController();
-    this.abortController = controller;
-
-    const textChunks: string[] = [];
-    const toolCalls: ToolCall[] = [];
-    // Map tool_use_id → {index in toolCalls, DOM element}. Keyed by id so two
-    // parallel calls to the same tool (or with empty-string results) match
-    // their results unambiguously.
-    const inflight = new Map<string, { idx: number; el: HTMLElement }>();
-
-    try {
-      const events = runClaudeAgent({
-        app: this.config.app,
-        apiKey: this.config.settings.apiKey,
-        model: this.config.settings.model || "claude-sonnet-4-6",
-        systemPrompt: this.currentSystemPrompt,
-        userMessage: kickoffMessage ?? `Run skill: /${skill.name}`,
-        priorMessages: this.buildLLMHistory().slice(0, -1), // exclude the latest user turn we're sending as userMessage
-        allowedTools: skill.allowedTools,
-        signal: controller.signal,
-        allowWrites: this.config.settings.allowAgentWrites,
-        maxRounds: skill.maxRounds,
-      });
-
-      for await (const evt of events) {
-        if (controller.signal.aborted) break;
-
-        if (evt.type === "text_delta") {
-          textChunks.push(evt.text);
-          textEl.textContent = textChunks.join("");
-        } else if (evt.type === "tool_call") {
-          const summary = `🔧 ${evt.name}(${formatToolInput(evt.input)})`;
-          const line = toolsEl.createDiv({ cls: "gstack-bar2-agent-tool-call", text: summary });
-          const idx = toolCalls.length;
-          toolCalls.push({ id: evt.id, name: evt.name, input: evt.input, output: "", isError: false });
-          inflight.set(evt.id, { idx, el: line });
-        } else if (evt.type === "tool_result") {
-          const entry = inflight.get(evt.id);
-          if (entry) {
-            toolCalls[entry.idx].output = evt.output;
-            toolCalls[entry.idx].isError = evt.isError;
-            entry.el.appendChild(document.createTextNode(evt.isError ? " ✕" : " ✓"));
-            if (evt.isError) entry.el.addClass("gstack-bar2-agent-tool-error");
-            entry.el.title = evt.output.length > 200 ? evt.output.slice(0, 200) + "…" : evt.output;
-            inflight.delete(evt.id);
-          }
-        } else if (evt.type === "error") {
-          // Round-limit exhaustion gets a structured block so the user sees
-          // a clear "agent gave up" message instead of a tiny red line.
-          const isLimit = /gave up after \d+ tool rounds/.test(evt.message);
-          if (isLimit) {
-            const block = textEl.createDiv({ cls: "gstack-bar2-msg-error gstack-bar2-agent-limit" });
-            block.createDiv({ text: "⚠ Agent stopped at the tool-round limit.", cls: "gstack-bar2-agent-limit-title" });
-            block.createDiv({ text: evt.message, cls: "gstack-bar2-agent-limit-detail" });
-          } else {
-            textEl.createSpan({ text: `✕ ${evt.message}`, cls: "gstack-bar2-msg-error" });
-          }
-        }
-        this.scrollToBottom();
-      }
-
-      if (controller.signal.aborted) {
-        textEl.createSpan({ text: " (stopped)", cls: "gstack-bar2-msg-status" });
-      }
-
-      // Persist structured: text content + toolCalls as a separate field.
-      // renderStoredMessage() picks toolCalls up and renders them styled.
-      await this.config.chatStore.addMessage(
-        this.currentSessionId,
-        "assistant",
-        textChunks.join(""),
-        toolCalls.length > 0 ? toolCalls : undefined
-      );
-      this.setState("done");
-      await this.renderConversation();
-    } catch (err: unknown) {
-      const msg = (err as Error).message ?? "Agent failed";
-      textEl.createSpan({ text: `✕ ${msg}`, cls: "gstack-bar2-msg-error" });
-      this.setState("error");
-    } finally {
-      if (this.abortController === controller) this.abortController = null;
-    }
+    await rememberMentions(this.config.chatStore, sessionId, r.resolved.map((m) => m.path));
+    const problems = [
+      ...r.unresolved.map((u) => `[[${u}]] wasn't found`),
+      ...r.excluded.map((u) => `[[${u}]] is excluded by your privacy settings`),
+      ...r.skipped.map((u) => `[[${u}]] is too large to include`),
+    ];
+    if (problems.length > 0) new Notice(`ogstack: ${problems.join("; ")}`);
   }
 
-  private async finalizeAssistantTurn(): Promise<void> {
-    if (!this.currentSessionId) return;
-    const content = this.streamingContent;
-    this.streamingContent = "";
-    this.streamingAssistantEl = null;
-
-    // Persist the assistant message (full content including any <ASK> tags)
-    await this.config.chatStore.addMessage(this.currentSessionId, "assistant", content);
-
-    // Detect ASKs from the final content
-    const asks = extractAsks(content);
-    this.setState(asks.length > 0 ? "waiting-ask" : "done");
-
-    // Re-render to pick up the persisted message + render ASK UI if needed
-    await this.renderConversation();
-    this.maybePromptCompaction();
+  private stopStream(): void {
+    // Only signals the turn; the UI stays busy until the turn actually exits (A9).
+    this.registry.get(this.currentSessionId)?.stop("user");
   }
 
   // ── Render ───────────────────────────────────────────────────────
 
-  // Render coalescing: chatStore.addMessage fires onChange synchronously, and
-  // the listener calls renderConversation() un-awaited. Meanwhile handleSend
-  // awaits its own renderConversation(). Without serialization, those two
-  // async renders interleave: each empty()s the container mid-flight, and
-  // MarkdownRenderer.render's await points let messages get appended twice.
-  // We allow at most one render in flight, mark subsequent requests dirty,
-  // and re-render once when the in-flight one finishes.
+  // Render coalescing: at most one render in flight; later requests mark the
+  // render dirty and it runs once more when the in-flight one finishes.
   private renderInFlight = false;
   private renderDirty = false;
 
+  private signature(): string {
+    const s = this.currentSession();
+    return [
+      this.currentSessionId ?? `draft:${this.draft?.notePath ?? ""}`,
+      s?.messages.length ?? 0,
+      s?.updatedAt ?? 0,
+      this.registry.isBusy(this.currentSessionId) ? 1 : 0,
+      this.sending ? 1 : 0,
+    ].join("|");
+  }
+
   private async renderConversation(): Promise<void> {
+    if (this.destroyed) return;
     if (this.renderInFlight) {
       this.renderDirty = true;
       return;
@@ -735,80 +722,126 @@ export class BarChat extends Component implements ProgressReporter {
   }
 
   private async doRenderConversation(): Promise<void> {
+    this.renderSig = this.signature();
     const session = this.currentSession();
     this.conversationEl.empty();
+    this.streamingEl = null;
     this.updateTitle();
 
-    if (!session || session.messages.length === 0) {
-      this.applyState();
-      return;
+    if (session) {
+      const busy = this.isBusy();
+      for (let i = 0; i < session.messages.length; i++) {
+        const isLast = i === session.messages.length - 1;
+        await this.renderStoredMessage(session, session.messages[i], isLast, busy);
+      }
     }
-
-    for (let i = 0; i < session.messages.length; i++) {
-      const msg = session.messages[i];
-      const isLast = i === session.messages.length - 1;
-      await this.renderStoredMessage(msg, isLast);
+    const job = this.registry.get(this.currentSessionId);
+    if (job) this.renderLiveTurn(job.snapshot, true);
+    if (this.turnNotes && this.turnNotes.sessionId === this.currentSessionId && !job) {
+      for (const line of this.turnNotes.lines) {
+        this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-status gstack-bar2-msg-warning", text: line });
+      }
     }
-
     this.applyState();
     this.scrollToBottom();
   }
 
-  private async renderStoredMessage(msg: ChatMessage, isLast: boolean): Promise<void> {
+  private sourcePathFor(session: ChatSession): string {
+    const p = session.boundNotePath ?? session.notePath;
+    return isScratchPath(p) ? "" : p;
+  }
+
+  private async renderStoredMessage(session: ChatSession, msg: ChatMessage, isLast: boolean, busy: boolean): Promise<void> {
     if (msg.role === "user") {
       const el = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-user" });
       el.textContent = msg.content;
+      // The reply never arrived (stopped before any text, or app closed): offer Retry.
+      if (isLast && !busy) this.renderRetryAction(el, "Retry");
       return;
     }
 
-    // Assistant message
-    const el = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-assistant" });
-    const asks = extractAsks(msg.content);
-    const visible = stripAsks(msg.content);
-
-    // If this turn had agent tool calls, render them styled before the text.
-    // Otherwise after reload they'd appear as plain markdown lines.
-    if (msg.toolCalls && msg.toolCalls.length > 0) {
-      this.renderPersistedToolCalls(el, msg.toolCalls);
+    if (msg.status === "error") {
+      const el = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-failed" });
+      if (msg.toolCalls && msg.toolCalls.length > 0) this.renderToolCalls(el, msg.toolCalls.map((t) => ({ ...t, done: true })));
+      el.createSpan({ cls: "gstack-bar2-msg-error", text: `✕ ${msg.errorText || "The reply failed."}` });
+      if (isLast && !busy) this.renderRetryAction(el, "Retry");
+      return;
     }
+
+    const el = this.conversationEl.createDiv({ cls: "gstack-bar2-msg gstack-bar2-msg-assistant" });
+    const asks = pendingAsks(msg);
+    const visible = stripAsks(msg.content);
+    if (msg.toolCalls && msg.toolCalls.length > 0) this.renderToolCalls(el, msg.toolCalls.map((t) => ({ ...t, done: true })));
 
     const contentEl = el.createDiv({ cls: "gstack-bar2-msg-content" });
-    if (visible) {
-      await MarkdownRenderer.render(this.config.app, visible, contentEl, "", this);
-    }
+    if (visible) await MarkdownRenderer.render(this.config.app, visible, contentEl, this.sourcePathFor(session), this);
 
-    if (visible) {
-      this.renderActionButtons(el, visible);
+    if (msg.status === "partial" || msg.status === "stopped") {
+      el.createDiv({
+        cls: "gstack-bar2-msg-status gstack-bar2-msg-warning",
+        text: msg.errorText || (msg.status === "stopped" ? "(stopped)" : "(incomplete)"),
+      });
     }
+    if (visible) this.renderActionButtons(el, visible, isLast && !busy);
+    else if (isLast && !busy) this.renderRetryAction(el, "Regenerate");
 
-    // Render ASK UI only on the most recent assistant message, and only if state is waiting-ask
-    if (isLast && asks.length > 0 && this.state === "waiting-ask") {
-      this.renderAskUI(el, asks);
+    // ASK form: derived from the stored message, so it survives reloads and agent turns (A16).
+    if (isLast && asks.length > 0 && !busy) {
+      renderAskForm(el, asks, {
+        app: this.config.app,
+        component: this,
+        sourcePath: this.sourcePathFor(session),
+        onSubmit: (answer) => this.submitUserText(answer),
+      });
     }
   }
 
-  private renderStreamingText(el: HTMLElement, content: string): void {
-    // Cursor is injected by CSS (.gstack-bar2-msg-streaming::after) so it always
-    // sits at the actual end of the wrapped text. We just keep textContent in sync.
-    el.textContent = stripAsks(content);
+  // Live bubble for the bound session's running turn (also after re-mounting
+  // a window while the turn kept running in the background).
+  private renderLiveTurn(s: TurnSnapshot, fromRender = false): void {
+    if (this.destroyed || s.sessionId !== this.currentSessionId) return;
+    // A full render is rebuilding the list: it draws the latest snapshot at the
+    // end, so the bubble never lands between stored messages.
+    if (this.renderInFlight && !fromRender) return;
+    if (!this.streamingEl || !this.streamingEl.isConnected) {
+      this.streamingEl = this.conversationEl.createDiv({
+        cls: "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-streaming",
+      });
+    }
+    const el = this.streamingEl;
+    el.empty();
+    for (const w of s.warnings) el.createDiv({ cls: "gstack-bar2-msg-status gstack-bar2-msg-warning", text: `⚠ ${w}` });
+    if (s.toolCalls.length > 0) this.renderToolCalls(el, s.toolCalls);
+    const visible = stripAsksForStreaming(s.text);
+    if (s.label === COMPACT_LABEL) {
+      el.createSpan({ cls: "gstack-bar2-msg-status", text: "Compacting older messages…" });
+    } else if (s.phase === "preparing" && !visible) {
+      el.createSpan({ cls: "gstack-bar2-msg-status", text: s.label.startsWith("/") ? `Preparing ${s.label}…` : "Gathering note context…" });
+    } else {
+      el.createDiv({ cls: s.agent ? "gstack-bar2-agent-text" : "gstack-bar2-msg-content", text: visible });
+    }
+    this.scrollToBottom();
   }
 
-  private renderPersistedToolCalls(
-    parent: HTMLElement,
-    calls: import("./chat-store").ToolCall[]
-  ): void {
+  private renderToolCalls(parent: HTMLElement, calls: Array<ToolCall & { done: boolean }>): void {
     const toolsEl = parent.createDiv({ cls: "gstack-bar2-agent-tools" });
     for (const t of calls) {
-      const summary = `🔧 ${t.name}(${formatToolInput(t.input)}) ${t.isError ? "✕" : "✓"}`;
+      const mark = t.done ? (t.isError ? " ✕" : " ✓") : "";
       const line = toolsEl.createDiv({
         cls: "gstack-bar2-agent-tool-call" + (t.isError ? " gstack-bar2-agent-tool-error" : ""),
-        text: summary,
+        text: `🔧 ${t.name}(${formatToolInput(t.input)})${mark}`,
       });
-      line.title = t.output.length > 200 ? t.output.slice(0, 200) + "…" : t.output;
+      if (t.done) line.title = t.output.length > 200 ? t.output.slice(0, 200) + "…" : t.output;
     }
   }
 
-  private renderActionButtons(parent: HTMLElement, content: string): void {
+  private renderRetryAction(parent: HTMLElement, label: "Retry" | "Regenerate"): void {
+    const actions = parent.createDiv({ cls: "gstack-bar2-msg-actions" });
+    const btn = actions.createEl("button", { cls: "gstack-bar2-action-btn gstack-bar2-retry-btn", text: label });
+    btn.addEventListener("click", () => void this.rerunLastTurn());
+  }
+
+  private renderActionButtons(parent: HTMLElement, content: string, withRegenerate: boolean): void {
     const actions = parent.createDiv({ cls: "gstack-bar2-msg-actions" });
 
     const insertBtn = actions.createEl("button", { cls: "gstack-bar2-action-btn", text: "Insert at cursor" });
@@ -819,208 +852,27 @@ export class BarChat extends Component implements ProgressReporter {
 
     const copyBtn = actions.createEl("button", { cls: "gstack-bar2-action-btn", text: "Copy" });
     copyBtn.addEventListener("click", async () => {
-      await navigator.clipboard.writeText(content);
-      copyBtn.textContent = "Copied!";
+      try {
+        await navigator.clipboard.writeText(content);
+        copyBtn.textContent = "Copied!";
+      } catch {
+        copyBtn.textContent = "Copy failed";
+      }
       setTimeout(() => { copyBtn.textContent = "Copy"; }, 1500);
     });
-  }
 
-  private renderAskUI(parent: HTMLElement, asks: string[]): void {
-    const askContainer = parent.createDiv({ cls: "gstack-bar2-ask" });
-    askContainer.createDiv({
-      cls: "gstack-bar2-ask-header",
-      text: asks.length > 1 ? `${asks.length} questions` : "1 question",
-    });
-
-    const specs: AskSpec[] = asks.map(parseAskBody);
-    const readers: Array<() => string> = [];
-    let firstFocusable: HTMLElement | null = null;
-
-    // Forward declaration so option-change handlers can call submit on Enter.
-    const submit = async (): Promise<void> => doSubmit();
-
-    for (let i = 0; i < specs.length; i++) {
-      const spec = specs[i];
-      const row = askContainer.createDiv({ cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
-
-      // Question text — render as markdown so the model can use **bold**,
-      // `code`, etc. We use MarkdownRenderer.render so inline formatting and
-      // links resolve the same way they do in the assistant message body.
-      const qEl = row.createDiv({ cls: "gstack-bar2-ask-question" });
-      void MarkdownRenderer.render(this.config.app, spec.question, qEl, "", this);
-
-      if (spec.type === "text") {
-        const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" }) as HTMLTextAreaElement;
-        ta.rows = 1;
-        ta.placeholder = "Your answer… (Enter to send, Shift+Enter for newline)";
-        ta.addEventListener("input", () => {
-          ta.style.height = "auto";
-          ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
-        });
-        ta.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            void submit();
-          }
-        });
-        readers.push(() => ta.value.trim());
-        if (!firstFocusable) firstFocusable = ta;
-        continue;
-      }
-
-      // Option-based question. If the model already provided an "Other"-like
-      // option, don't tack on a second one — use the model's option as the
-      // text-revealing slot instead.
-      const groupName = `gstack-ask-${Date.now()}-${i}`;
-      const optionsList = row.createDiv({ cls: "gstack-bar2-ask-options" });
-
-      const aiOtherIdx = spec.options.findIndex((o) => isOtherLikeOption(o));
-      const aiHasOther = aiOtherIdx !== -1;
-      const showOtherRow = !aiHasOther && spec.allowOther;
-
-      const inputs: HTMLInputElement[] = [];
-      // Track which option (if any) is the AI-provided "Other"-like slot, so
-      // its label keeps its original wording AND its textbox reveals on pick.
-      let aiOtherInput: HTMLInputElement | null = null;
-
-      for (let oi = 0; oi < spec.options.length; oi++) {
-        const opt = spec.options[oi];
-        const id = `${groupName}-${oi}`;
-        const isAiOther = oi === aiOtherIdx;
-        const optionRow = optionsList.createEl("label", {
-          cls: "gstack-bar2-ask-option" + (isAiOther ? " gstack-bar2-ask-option-other" : ""),
-        });
-        optionRow.setAttribute("for", id);
-        const input = optionRow.createEl("input", {
-          attr: {
-            type: spec.type === "single" ? "radio" : "checkbox",
-            name: groupName, value: opt, id,
-          },
-        }) as HTMLInputElement;
-        optionRow.createEl("span", { text: opt, cls: "gstack-bar2-ask-option-label" });
-        inputs.push(input);
-        if (isAiOther) aiOtherInput = input;
-        if (!firstFocusable) firstFocusable = input;
-      }
-
-      // Either: AI provided an Other-like option (reveal textbox under it) OR
-      // we add our own Other row (legacy behavior).
-      let otherInput: HTMLInputElement | null = aiOtherInput;
-      let otherText: HTMLTextAreaElement | null = null;
-      let otherTextWrap: HTMLElement | null = null;
-
-      if (aiHasOther || showOtherRow) {
-        if (showOtherRow) {
-          const id = `${groupName}-other`;
-          const otherRow = optionsList.createEl("label", {
-            cls: "gstack-bar2-ask-option gstack-bar2-ask-option-other",
-          });
-          otherRow.setAttribute("for", id);
-          otherInput = otherRow.createEl("input", {
-            attr: { type: spec.type === "single" ? "radio" : "checkbox", name: groupName, value: "__other__", id },
-          }) as HTMLInputElement;
-          otherRow.createEl("span", { text: "Other", cls: "gstack-bar2-ask-option-label" });
-        }
-
-        otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
-        otherText = otherTextWrap.createEl("textarea", {
-          cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input",
-        }) as HTMLTextAreaElement;
-        otherText.rows = 1;
-        otherText.placeholder = "Type your answer… (Enter to send)";
-        otherTextWrap.style.display = "none";
-
-        const syncOther = () => {
-          const show = !!otherInput?.checked;
-          if (otherTextWrap) otherTextWrap.style.display = show ? "" : "none";
-          if (show) otherText?.focus();
-        };
-        otherInput?.addEventListener("change", syncOther);
-        // Radio group: any other input flipping on must hide the textbox.
-        if (spec.type === "single") {
-          for (const inp of inputs) {
-            if (inp !== otherInput) inp.addEventListener("change", syncOther);
-          }
-        }
-        otherText.addEventListener("input", () => {
-          otherText!.style.height = "auto";
-          otherText!.style.height = Math.min(otherText!.scrollHeight, 120) + "px";
-        });
-        otherText.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-            e.preventDefault();
-            void submit();
-          }
-        });
-      }
-
-      // Enter on a focused radio/checkbox submits — matches native form intent
-      // ("Enter to send" is the universal chat convention).
-      for (const inp of inputs) {
-        inp.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            void submit();
-          }
-        });
-      }
-
-      readers.push(() => {
-        // If aiHasOther: the AI-provided option label is the "picked" value
-        // (we don't strip "(explain)" etc.); if the user also typed in the
-        // revealed textbox, append it as ": <text>".
-        const picked: string[] = [];
-        for (const inp of inputs) {
-          if (!inp.checked) continue;
-          if (inp === aiOtherInput) {
-            const txt = otherText?.value.trim() ?? "";
-            picked.push(txt ? `${inp.value}: ${txt}` : inp.value);
-          } else {
-            picked.push(inp.value);
-          }
-        }
-        // Custom "Other" row (only when aiHasOther was false).
-        if (!aiHasOther && showOtherRow && otherInput?.checked) {
-          const otherVal = otherText?.value.trim() ?? "";
-          picked.push(otherVal ? `Other: ${otherVal}` : "Other");
-        }
-        return picked.join("; ");
-      });
+    if (withRegenerate) {
+      const regen = actions.createEl("button", { cls: "gstack-bar2-action-btn gstack-bar2-retry-btn", text: "Regenerate" });
+      regen.addEventListener("click", () => void this.rerunLastTurn());
     }
-
-    const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" });
-    const doSubmit = async (): Promise<void> => {
-      if (submitBtn.disabled) return;
-      const answers = readers.map((read, idx) => {
-        const a = read();
-        return `**Q: ${specs[idx].question}**\nA: ${a || "(no answer)"}`;
-      });
-      submitBtn.disabled = true;
-      askContainer.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")
-        .forEach((el) => { el.disabled = true; });
-
-      if (!this.currentSessionId) return;
-      const answerText = answers.join("\n\n");
-      const mentionBlock = await resolveMentions(answerText, this.config.app);
-      const systemPromptForTurn = mentionBlock
-        ? `${this.currentSystemPrompt}\n\n${mentionBlock}`
-        : this.currentSystemPrompt;
-      await this.config.chatStore.addMessage(this.currentSessionId, "user", answerText);
-      await this.renderConversation();
-      await this.streamAssistantTurn(systemPromptForTurn);
-    };
-    submitBtn.addEventListener("click", () => void doSubmit());
-
-    setTimeout(() => firstFocusable?.focus(), 50);
   }
 
   // ── Toolbar / input ──────────────────────────────────────────────
 
   private buildToolbar(): void {
-    // Embedded mode: leading back button to return to sessions list.
     if (this.embedded && this.config.onClose) {
       const backBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn gstack-bar2-toolbar-back", text: "←" });
-      backBtn.title = "Back to chats";
+      backBtn.title = "Back to chats (a running reply keeps going)";
       backBtn.setAttribute("aria-label", "Back to chats");
       backBtn.addEventListener("click", () => this.config.onClose?.());
     }
@@ -1030,20 +882,18 @@ export class BarChat extends Component implements ProgressReporter {
     const newBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "+ New chat" });
     newBtn.title = "Start a new conversation for the active note";
     newBtn.setAttribute("aria-label", "Start new chat");
-    newBtn.addEventListener("click", () => this.startNewChat());
+    newBtn.addEventListener("click", () => void this.startNewChat());
 
     const compactBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "Compact ↑" });
-    compactBtn.title = "Summarize older messages to save tokens";
+    compactBtn.title = "Summarize older messages to save tokens (a backup is kept)";
     compactBtn.setAttribute("aria-label", "Compact conversation");
-    compactBtn.addEventListener("click", () => this.compactConversation());
+    compactBtn.addEventListener("click", () => void this.compactConversation());
 
     const saveBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "Save to note" });
     saveBtn.title = "Append the whole conversation as a markdown transcript to the bound note";
     saveBtn.setAttribute("aria-label", "Save chat to note");
     saveBtn.addEventListener("click", () => this.exportTranscript());
 
-    // Floating-bar-only: "Open in sidebar" and "×" close. In embedded mode
-    // the host owns these affordances.
     if (!this.embedded) {
       const openSidebarBtn = this.toolbar.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "Open in sidebar" });
       openSidebarBtn.title = "Continue this chat in the right sidebar";
@@ -1058,35 +908,23 @@ export class BarChat extends Component implements ProgressReporter {
   }
 
   private updateTitle(): void {
-    const session = this.currentSession();
     if (!this.titleEl) return;
-    const baseTitle = session?.noteTitle ?? "ogstack";
-    const display = baseTitle === "Scratch" ? "Scratch chat" : baseTitle;
+    const session = this.currentSession();
+    const baseTitle = session ? session.title || session.noteTitle : this.draft?.noteTitle ?? "ogstack";
+    const scratch = session ? isScratchPath(session.notePath) : !!this.draft && isScratchPath(this.draft.notePath);
+    const display = scratch && (baseTitle === "Scratch" || !baseTitle) ? "Scratch chat" : baseTitle || "ogstack";
     this.titleEl.empty();
     this.titleEl.createSpan({ text: display });
     if (session?.agentSkillName) {
-      this.titleEl.createSpan({
-        text: ` · agent: /${session.agentSkillName}`,
-        cls: "gstack-bar2-toolbar-agent-tag",
-      });
+      this.titleEl.createSpan({ text: ` · agent: /${session.agentSkillName}`, cls: "gstack-bar2-toolbar-agent-tag" });
+    } else if (session?.skillName) {
+      this.titleEl.createSpan({ text: ` · /${session.skillName}`, cls: "gstack-bar2-toolbar-agent-tag" });
     }
   }
 
   private async startNewChat(): Promise<void> {
-    if (this.state === "streaming") this.stopStream();
-    const activeFile = this.config.app.workspace.getActiveFile();
-    const notePath = activeFile?.path ?? SCRATCH_NOTE_PATH;
-    const noteTitle = activeFile?.basename ?? "Scratch";
-    const session = await this.config.chatStore.createSession(notePath, noteTitle);
-    this.currentSessionId = session.id;
-    this.currentSkill = null;
-    this.currentSystemPrompt = "";
-    this.currentSystemPromptForNote = null;
-    // Fresh session — no sticky agent (createSession returns one with no
-    // agentSkillName), but be explicit in case the in-memory mirror drifts.
-    await this.config.chatStore.setAgentSkill(session.id, undefined);
-    this.setState("idle");
-    this.updateTitle();
+    // A running turn keeps going in the background in its own chat.
+    this.bindTo(null, this.draftForActiveNote());
     await this.renderConversation();
     this.inputEl.focus();
   }
@@ -1094,14 +932,11 @@ export class BarChat extends Component implements ProgressReporter {
   private async openInSidebar(): Promise<void> {
     const session = this.currentSession();
     if (!session) return;
-    // Try to focus the sidebar view via the plugin's public API
     const workspace = this.config.app.workspace;
-    // @ts-ignore — sidebar plugin handles its own state
     const leaf = workspace.getRightLeaf(false);
     if (!leaf) return;
     await leaf.setViewState({ type: "ogstack-sidebar", active: true });
     workspace.revealLeaf(leaf);
-    // The sidebar view will pick up the session via the store; the user can click into it
   }
 
   private buildInputRow(): void {
@@ -1110,18 +945,15 @@ export class BarChat extends Component implements ProgressReporter {
     this.inputEl.rows = 1;
     this.inputEl.addEventListener("input", () => {
       this.autoResize();
-      // Debounce the suggest popup rebuild — for vaults with thousands of
-      // notes, the @-mention filter is the slow path, and rebuilding on every
-      // keystroke causes noticeable jank.
       if (this.suggestDebounceTimer) clearTimeout(this.suggestDebounceTimer);
       this.suggestDebounceTimer = setTimeout(() => this.handleInputForSuggest(), 70);
     });
     this.inputEl.addEventListener("keydown", (e) => this.handleKeydown(e));
 
     this.sendBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-send", text: "↑" }) as HTMLButtonElement;
-    this.sendBtn.title = "Send (Enter)";
+    this.sendBtn.title = this.config.settings.sendKey === "mod-enter" ? "Send (Ctrl/Cmd+Enter)" : "Send (Enter)";
     this.sendBtn.setAttribute("aria-label", "Send message");
-    this.sendBtn.addEventListener("click", () => this.handleSend());
+    this.sendBtn.addEventListener("click", () => void this.handleSend());
 
     this.stopBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-stop", text: "■" }) as HTMLButtonElement;
     this.stopBtn.title = "Stop";
@@ -1137,90 +969,17 @@ export class BarChat extends Component implements ProgressReporter {
     this.inputEl.style.height = Math.min(this.inputEl.scrollHeight, 120) + "px";
   }
 
-  // ── Input → action ───────────────────────────────────────────────
+  // ── Keyboard ─────────────────────────────────────────────────────
 
-  private async handleSend(): Promise<void> {
-    const text = this.inputEl.value.trim();
-    if (!text || this.state === "streaming") return;
-
-    // Slash command?
-    if (text.startsWith("/")) {
-      const skillName = text.slice(1).split(/\s/)[0];
-      const skill = this.config.getSkills().get(skillName);
-      if (skill) {
-        this.inputEl.value = "";
-        this.autoResize();
-        this.hideSuggestPopup();
-        await this.runSkill(skill);
-        return;
-      }
-    }
-
-    this.inputEl.value = "";
-    this.autoResize();
-    this.hideSuggestPopup();
-
-    const activeFile = this.config.app.workspace.getActiveFile();
-    await this.ensureSession(activeFile);
-
-    const session = this.currentSession();
-
-    // If this session is sticky-agent (the user previously ran an agent skill
-    // and hasn't switched away), continue the agent loop with the new user
-    // text as the kickoff message instead of falling back to plain chat.
-    const stuckAgentSkillName = session?.agentSkillName;
-    if (stuckAgentSkillName) {
-      const agentSkill = this.config.getSkills().get(stuckAgentSkillName);
-      if (agentSkill) {
-        await this.config.chatStore.addMessage(this.currentSessionId!, "user", text);
-        await this.renderConversation();
-        // currentSystemPrompt was set when the skill first ran and still holds
-        // its assembled vault context. Re-running runSkill would rebuild it
-        // with the current active note — preferable but expensive on every
-        // turn; revisit when token budgets become an issue.
-        await this.runAgentTurn(agentSkill, text);
-        return;
-      }
-    }
-
-    // Build free-chat system prompt on the first turn, OR when the user has
-    // switched to a different note since the last build. Skill-driven prompts
-    // (currentSkill set) own their own context and shouldn't be overwritten.
-    const activePath = activeFile?.path ?? null;
-    const isFreeChat = !this.currentSkill;
-    const noteChanged = isFreeChat && this.currentSystemPromptForNote !== activePath;
-    if (isFreeChat && (session?.messages.length === 0 || noteChanged)) {
-      this.currentSystemPrompt = await this.buildFreeChatSystemPrompt();
-      this.currentSystemPromptForNote = activePath;
-    }
-
-    // Resolve @[[Note]] mentions in the user message and append their content
-    // to the system prompt for this turn so the model sees the actual content
-    // rather than just the literal `[[Name]]` string.
-    const mentionBlock = await resolveMentions(text, this.config.app);
-    const systemPromptForTurn = mentionBlock
-      ? `${this.currentSystemPrompt}\n\n${mentionBlock}`
-      : this.currentSystemPrompt;
-
-    await this.config.chatStore.addMessage(this.currentSessionId!, "user", text);
-    await this.renderConversation();
-    await this.streamAssistantTurn(systemPromptForTurn);
-  }
-
-  private async buildFreeChatSystemPrompt(): Promise<string> {
-    const activeFile = this.config.app.workspace.getActiveFile();
-    const base = "You are a concise AI assistant embedded in Obsidian. Help the user think through their notes. When listing or formatting, use markdown.";
-    if (!activeFile) return base + ASK_PROTOCOL_PROMPT + "\n\n(No active note open.)";
-    try {
-      const ctx = await buildVaultContext(this.config.app, activeFile, this.config.settings, 2, Math.min(this.config.settings.maxTokens, 4000));
-      if (!ctx) return base + ASK_PROTOCOL_PROMPT;
-      return base + ASK_PROTOCOL_PROMPT + "\n\n" + formatVaultContext(ctx);
-    } catch {
-      return base + ASK_PROTOCOL_PROMPT;
-    }
+  private isSendChord(e: KeyboardEvent): boolean {
+    if (this.config.settings.sendKey === "mod-enter") return (e.metaKey || e.ctrlKey) && !e.shiftKey;
+    return !e.shiftKey;
   }
 
   private handleKeydown(e: KeyboardEvent): void {
+    // A40: Enter that confirms an IME composition must not send.
+    if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return;
+
     if (this.filteredEntries.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -1234,25 +993,23 @@ export class BarChat extends Component implements ProgressReporter {
         this.updateSuggestSelection();
         return;
       }
-      if (e.key === "Enter" && !e.shiftKey) {
+      if (e.key === "Enter" && !e.shiftKey && this.selectedSuggestIdx >= 0) {
         e.preventDefault();
-        if (this.selectedSuggestIdx >= 0) {
-          this.applySuggestEntry(this.filteredEntries[this.selectedSuggestIdx]);
-          return;
-        }
+        this.applySuggestEntry(this.filteredEntries[this.selectedSuggestIdx]);
+        return;
       }
       if (e.key === "Escape") { e.preventDefault(); this.hideSuggestPopup(); return; }
     }
 
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && this.isSendChord(e)) {
       e.preventDefault();
-      this.handleSend();
+      void this.handleSend();
       return;
     }
 
     if (e.key === "Escape") {
       e.preventDefault();
-      if (this.state === "streaming") this.stopStream();
+      if (this.isBusy()) this.stopStream();
       else this.hide();
     }
   }
@@ -1341,49 +1098,44 @@ export class BarChat extends Component implements ProgressReporter {
     this.selectedSuggestIdx = -1;
   }
 
-  // ── State ────────────────────────────────────────────────────────
+  // ── State (derived, A28) ─────────────────────────────────────────
 
-  private setState(state: BarState): void {
-    const wasStreaming = this.state === "streaming";
-    this.state = state;
-    this.applyState();
-    const isStreaming = state === "streaming";
-    if (wasStreaming !== isStreaming) {
-      const label = this.currentSkill ? `/${this.currentSkill.name}` : "thinking";
-      this.config.onStreamingChange?.(isStreaming, label);
-    }
+  private computeState(): BarState {
+    if (this.isBusy()) return "streaming";
+    const session = this.currentSession();
+    if (isAwaitingAnswer(session)) return "waiting-ask";
+    const last = session?.messages[session.messages.length - 1];
+    if (last?.role === "assistant" && last.status === "error") return "error";
+    if (this.reporterState) return this.reporterState;
+    return last ? "done" : "idle";
   }
 
   private applyState(): void {
-    this.card.dataset.state = this.state;
-    const showStop = this.state === "streaming";
-    this.stopBtn.style.display = showStop ? "" : "none";
-    this.sendBtn.style.display = showStop ? "none" : "";
-    this.inputEl.disabled = this.state === "streaming";
+    if (this.destroyed) return;
+    const state = this.computeState();
+    const busy = this.isBusy();
+    this.card.dataset.state = state;
+    this.stopBtn.style.display = busy ? "" : "none";
+    this.sendBtn.style.display = busy ? "none" : "";
 
     const session = this.currentSession();
     const hasConvo = !!session && session.messages.length > 0;
-    // Always show toolbar — New chat / title are useful even on empty session
     this.toolbar.style.display = "";
-    // Conversation pane stays visible even when empty so the input row stays
-    // pinned to the bottom of the card. Hiding it (previous behavior) made
-    // the input float just below the toolbar in a tall/resized card, which
-    // also pushed the suggest popup off the top of the card.
     this.conversationEl.style.display = "";
     if (hasConvo) this.card.classList.add("has-conversation");
     else this.card.classList.remove("has-conversation");
-  }
 
-  private stopStream(): void {
-    this.abortController?.abort();
-    this.abortController = null;
-    this.setState("done");
+    if (busy !== this.lastBusy) {
+      this.lastBusy = busy;
+      this.config.onStreamingChange?.(busy, this.registry.get(this.currentSessionId)?.snapshot.label ?? this.sessionLabel());
+    }
   }
 
   // ── Helpers ──────────────────────────────────────────────────────
 
   private scrollToBottom(): void {
-    requestAnimationFrame(() => {
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb: () => void) => setTimeout(cb, 0);
+    raf(() => {
       this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
     });
   }
@@ -1393,31 +1145,10 @@ export class BarChat extends Component implements ProgressReporter {
       cls: "gstack-bar2-msg gstack-bar2-msg-status" + (isError ? " gstack-bar2-msg-error" : ""),
       text,
     });
-    this.setState(isError ? "error" : "streaming");
     this.scrollToBottom();
     return el;
   }
 
-  private buildLLMHistory(): LLMMessage[] {
-    const session = this.currentSession();
-    if (!session) return [{ role: "user", content: "Begin." }];
-
-    const history: LLMMessage[] = session.messages.map((m) => ({ role: m.role, content: m.content }));
-
-    if (history.length === 0 || history.every((h) => h.role === "assistant")) {
-      history.push({ role: "user", content: "Begin." });
-    }
-    return history;
-  }
-
-  // Route insert/append to the note the chat session is bound to, NOT whatever
-  // note happens to be focused right now. Users often click between notes while
-  // an assistant reply is on screen — without this routing, "Insert at cursor"
-  // would silently dump the content into the wrong file.
-  // Build a markdown transcript of the current session and append it to the
-  // bound note. Strips ASK tags (UI affordances, not user-readable content)
-  // and renders agent tool calls as a code-fenced sidebar so the saved record
-  // still shows what the agent did.
   private async exportTranscript(): Promise<void> {
     const session = this.currentSession();
     if (!session || session.messages.length === 0) {
@@ -1425,7 +1156,7 @@ export class BarChat extends Component implements ProgressReporter {
       return;
     }
 
-    const title = session.noteTitle || "Chat";
+    const title = session.title || session.noteTitle || "Chat";
     const stamp = new Date(session.updatedAt ?? Date.now()).toLocaleString();
     const lines: string[] = [`## ogstack chat — ${title}`, `*${stamp}*`, ""];
 
@@ -1434,29 +1165,29 @@ export class BarChat extends Component implements ProgressReporter {
         lines.push("**You:**", "", msg.content.trim(), "");
         continue;
       }
+      if (msg.status === "error") continue;
       lines.push("**Assistant:**", "");
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         lines.push("```text");
         for (const t of msg.toolCalls) {
-          const status = t.isError ? "✕" : "✓";
-          lines.push(`${status} ${t.name}(${formatToolInputForLog(t.input)})`);
+          lines.push(`${t.isError ? "✕" : "✓"} ${t.name}(${formatToolInputForLog(t.input)})`);
         }
         lines.push("```", "");
       }
       const visible = stripAsks(msg.content).trim();
-      if (visible) {
-        lines.push(visible, "");
-      }
+      if (visible) lines.push(visible, "");
+      if (msg.status === "partial" || msg.status === "stopped") lines.push(`*(${msg.errorText || msg.status})*`, "");
     }
 
-    const transcript = lines.join("\n").trimEnd() + "\n";
-    await this.insertIntoNote(transcript, "end");
+    await this.insertIntoNote(lines.join("\n").trimEnd() + "\n", "end");
   }
 
+  // Route insert/append to the note the chat session is bound to, NOT whatever
+  // note happens to be focused right now.
   private async insertIntoNote(content: string, mode: "cursor" | "end"): Promise<void> {
     const session = this.currentSession();
-    const targetPath = session?.notePath;
-    const isScratch = !targetPath || targetPath === SCRATCH_NOTE_PATH;
+    const targetPath = session ? session.boundNotePath ?? session.notePath : undefined;
+    const isScratch = isScratchPath(targetPath);
 
     let editor: import("obsidian").Editor | null = null;
     let openedTargetNote = false;
@@ -1464,12 +1195,10 @@ export class BarChat extends Component implements ProgressReporter {
     if (!isScratch && targetPath) {
       const targetFile = this.config.app.vault.getAbstractFileByPath(targetPath);
       if (targetFile instanceof TFile) {
-        // Already open and focused?
         const activeView = this.config.app.workspace.getActiveViewOfType(MarkdownView);
         if (activeView && activeView.file?.path === targetPath) {
           editor = activeView.editor;
         } else {
-          // Open the note in the active leaf to bring it into focus before edit.
           const leaf = this.config.app.workspace.getLeaf(false);
           try {
             await leaf.openFile(targetFile);
@@ -1483,15 +1212,17 @@ export class BarChat extends Component implements ProgressReporter {
       }
     }
 
-    // Scratch session or target file gone — fall back to the currently active
-    // editor (caller's choice if they want to paste somewhere else).
     if (!editor) {
       editor = this.config.app.workspace.getActiveViewOfType(MarkdownView)?.editor ?? null;
     }
 
     if (!editor) {
-      await navigator.clipboard.writeText(content);
-      new Notice("ogstack: no editor open — content copied to clipboard");
+      try {
+        await navigator.clipboard.writeText(content);
+        new Notice("ogstack: no editor open — content copied to clipboard");
+      } catch {
+        new Notice("ogstack: no editor open and the clipboard is unavailable");
+      }
       return;
     }
 
@@ -1510,18 +1241,10 @@ export class BarChat extends Component implements ProgressReporter {
     }
   }
 
-  // ── Compaction ───────────────────────────────────────────────────
-
-  private estimateTokens(): number {
-    const session = this.currentSession();
-    if (!session) return 0;
-    return Math.floor(
-      session.messages.reduce((sum, m) => sum + m.content.length, 0) * ESTIMATED_TOKENS_PER_CHAR
-    );
-  }
+  // ── Compaction (A7/A15) ──────────────────────────────────────────
 
   private maybePromptCompaction(): void {
-    const tokens = this.estimateTokens();
+    const tokens = sessionTokens(this.currentSession());
     if (tokens < this.config.settings.compactionThreshold) return;
     if (this.toolbar.querySelector(".gstack-bar2-compact-prompt")) return;
 
@@ -1536,52 +1259,39 @@ export class BarChat extends Component implements ProgressReporter {
     dismiss.addEventListener("click", () => prompt.remove());
   }
 
-  private async compactConversation(): Promise<void> {
+  async compactConversation(): Promise<void> {
     const session = this.currentSession();
-    if (!session || session.messages.length < 4) return;
-
-    const toSummarize = session.messages.slice(0, -2);
-    const recent = session.messages.slice(-2);
-
-    // Use unique [turn-N <role>] / [/turn-N] sentinels so a message that
-    // happens to contain a literal "USER:" line can't confuse the model about
-    // where turns start. Agent tool calls are surfaced as a [tool: ...] line
-    // per call so the compacted history retains what the agent already
-    // explored — otherwise an agent skill that read 10 notes pre-compaction
-    // would re-discover them all after.
-    const text = toSummarize
-      .map((m, i) => {
-        const tag = `turn-${i + 1} ${m.role}`;
-        const toolLines = (m.toolCalls ?? [])
-          .map((t) => `  [tool: ${t.name}(${formatToolInputForLog(t.input)}) → ${t.isError ? "ERROR" : truncateForLog(t.output, 200)}]`)
-          .join("\n");
-        const body = toolLines ? `${toolLines}\n${m.content}` : m.content;
-        return `[${tag}]\n${body}\n[/${tag}]`;
-      })
-      .join("\n\n");
-    const compactionPrompt = `Summarize the following conversation into a compact set of key points. Preserve all decisions, facts the user shared, conclusions reached, AND every distinct vault note already explored or modified by agent tools (so the agent doesn't re-read them later). Be brief.\n\n${text}`;
-
-    const statusEl = this.appendStatusMessage("Compacting older messages…");
+    if (!session || !splitForCompaction(session.messages)) {
+      new Notice("ogstack: nothing to compact yet — a chat needs at least 4 messages.");
+      return;
+    }
+    if (this.isBusy()) {
+      new Notice("ogstack: wait for the current reply to finish before compacting.");
+      return;
+    }
+    const job = this.registry.begin(session.id, COMPACT_LABEL);
+    if (!job) return;
     try {
-      const provider = getProvider(this.config.settings, getVaultBasePath(this.config.app));
-      let summary = "";
-      const stream = provider.stream({
-        systemPrompt: "You compress conversations losslessly into concise bullet points.",
-        userMessage: compactionPrompt,
-      });
-      for await (const token of stream) summary += token;
-
-      statusEl.remove();
-
-      await this.config.chatStore.replaceSessionMessages(session.id, [
-        { role: "assistant", content: `**[Earlier conversation, compacted]**\n\n${summary}`, timestamp: Date.now() },
-        ...recent,
-      ]);
-
-      this.setState("done");
-      await this.renderConversation();
-    } catch (err: unknown) {
-      statusEl.textContent = `✕ Compaction failed: ${(err as Error).message}`;
+      if (!this.checkReady()) return;
+      if (!(await this.ensureDisclosure())) return;
+      const result = await compactSession(
+        { app: this.config.app, settings: this.config.settings, store: this.config.chatStore },
+        job,
+        session.id
+      );
+      new Notice(
+        result.ok
+          ? `ogstack: compacted ${result.removed} older messages (backup: ${result.backupPath})`
+          : `ogstack: chat not compacted — ${result.reason}`
+      );
+    } catch (err) {
+      new Notice(`ogstack: chat not compacted — ${describeProviderError(err)}`);
+    } finally {
+      this.registry.end(job);
+      if (!this.destroyed) {
+        this.renderSig = "";
+        void this.renderConversation();
+      }
     }
   }
 }
@@ -1591,77 +1301,6 @@ export class BarChat extends Component implements ProgressReporter {
 type SuggestEntry =
   | { kind: "skill"; skill: Skill }
   | { kind: "note"; file: TFile };
-
-// Structured shape of a single <ASK>...</ASK> after parsing its body. The
-// model can emit either plain text (legacy behavior — renders as a textarea)
-// or a JSON object with options. Anything malformed falls back to text so a
-// half-formed JSON blob never breaks the conversation.
-export interface AskSpec {
-  question: string;
-  type: "text" | "single" | "multi";
-  options: string[];
-  allowOther: boolean;
-}
-
-// "Other"-like option detection. The AI often provides its own escape-hatch
-// option ("Other", "Other (explain)", "Something else…") — when it does, we
-// re-use that as the textbox-revealing option rather than appending a second
-// "Other" row that confuses users.
-export function isOtherLikeOption(label: string): boolean {
-  const s = label.trim().toLowerCase();
-  if (!s) return false;
-  // Strip trailing parens like "(please explain)" before checking.
-  const head = s.replace(/\s*\([^)]*\)\s*$/, "").trim();
-  return (
-    head === "other" ||
-    head === "something else" ||
-    head === "none of the above" ||
-    head === "n/a" ||
-    head === "na"
-  );
-}
-
-export function parseAskBody(body: string): AskSpec {
-  const trimmed = body.trim();
-  // Cheap reject — avoid the parse exception when the body is obviously prose.
-  if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const obj = JSON.parse(trimmed) as Record<string, unknown>;
-      const q = typeof obj.question === "string" ? obj.question.trim() : "";
-      if (q) {
-        const rawType = obj.type;
-        const type: AskSpec["type"] =
-          rawType === "multi" || rawType === "multiple" || rawType === "checkbox" ? "multi" :
-          rawType === "single" || rawType === "radio" || rawType === "choice" ? "single" :
-          "text";
-        const options = Array.isArray(obj.options)
-          ? (obj.options as unknown[]).map((o) => String(o)).filter((s) => s.length > 0)
-          : [];
-        // If the model gave options but no explicit type, assume single-select.
-        const finalType: AskSpec["type"] =
-          type === "text" && options.length > 0 ? "single" : type;
-        // allowOther defaults to true when there are options — keeps the
-        // conversation escape-hatch unless the model explicitly says no.
-        const allowOther = options.length > 0 && obj.allowOther !== false;
-        return { question: q, type: finalType, options, allowOther };
-      }
-    } catch {
-      // fall through to text
-    }
-  }
-  return { question: trimmed, type: "text", options: [], allowOther: false };
-}
-
-export function extractAsks(text: string): string[] {
-  const out: string[] = [];
-  ASK_PATTERN.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = ASK_PATTERN.exec(text)) !== null) {
-    const q = m[1].trim();
-    if (q) out.push(q);
-  }
-  return out;
-}
 
 export function formatToolInputForLog(input: Record<string, unknown>): string {
   const keys = Object.keys(input);
@@ -1694,33 +1333,4 @@ export function formatToolInput(input: Record<string, unknown>): string {
 
 export function truncate(s: string, n: number): string {
   return s.length > n ? s.slice(0, n - 1) + "…" : s;
-}
-
-// Resolves the vault root on disk so we can run CLI providers from inside the
-// vault. Without this, child_process.spawn inherits Obsidian's install dir as
-// cwd, which breaks codex/claude-cli's "I'm not in a project" heuristics.
-function getVaultBasePath(app: App): string | undefined {
-  const adapter = app.vault.adapter as { getBasePath?: () => string; basePath?: string };
-  if (typeof adapter.getBasePath === "function") return adapter.getBasePath();
-  if (typeof adapter.basePath === "string") return adapter.basePath;
-  return undefined;
-}
-
-export function stripAsks(text: string): string {
-  return text.replace(ASK_PATTERN, "").trim();
-}
-
-export function isLocalOrCliProvider(p: string): boolean {
-  return p === "ollama" || p === "claude-cli" || p === "codex-cli" || p === "gemini-cli";
-}
-
-export function formatProviderError(
-  e: { status?: number; body?: string; message?: string; name?: string },
-  provider: string
-): string {
-  if (e.name === "AbortError" || e.message === "timeout") return "Timed out after 120s.";
-  if (e.status === 401) return "Invalid API key — check Settings → ogstack.";
-  if (e.status === 0) return `Cannot reach ${provider}. ${e.body ?? ""}`.trim();
-  if (e.status && e.status >= 400) return `Provider error ${e.status}: ${e.body ?? "no detail"}`;
-  return e.message ?? `Could not reach ${provider}.`;
 }

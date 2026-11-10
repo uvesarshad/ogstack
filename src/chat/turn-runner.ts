@@ -1,0 +1,372 @@
+import { App, MarkdownView, TFile } from "obsidian";
+import type { ChatSession, ChatStore, MessageStatus, ToolCall } from "../chat-store";
+import { estimateTokens } from "../context-builder";
+import { getApiKey, getModel, isAgentCapableProvider } from "../credentials";
+import { runClaudeAgent } from "../agent-loop";
+import { getProvider, DEFAULT_MODELS, StopInfo } from "../providers/provider-interface";
+import { describeProviderError, isAbortError } from "../providers/errors";
+import type { GStackSettings } from "../settings";
+import type { Skill } from "../skill-loader";
+import {
+  fitHistoryToBudget,
+  historyTokens,
+  modelWindowFor,
+  outputReserveFor,
+  replayMessages,
+  toAgentInput,
+  toLLMMessages,
+  WINDOW_SAFETY_TOKENS,
+  EARLIER_OMITTED_MARKER,
+} from "./history";
+import { ASK_PROTOCOL_PROMPT, basePromptFor, buildTurnPrompt } from "./prompt-builder";
+import { appendAssistantMessage, contextFileFor, contextPathFor } from "./session-ops";
+import type { TurnJob } from "./turn-registry";
+
+// One chat turn, start to finish, independent of any window (A9/A17): resolve
+// the skill/agent mode from the session (A2/A26), rebuild the prompt (A3-A5),
+// budget history to the model window (A15), stream with the turn's own signal
+// and output cap (A9/A30), classify how it ended (A6/A13/A30) and persist the
+// assistant message with its status (A14). Never throws for provider errors.
+// AGENT SEE: docs/architecture/data-flow.md (chat turn lifecycle).
+
+export type ActivityState = "idle" | "streaming" | "done" | "error";
+
+export interface TurnDeps {
+  app: App;
+  settings: GStackSettings;
+  store: ChatStore;
+  getSkills: () => Map<string, Skill>;
+  setActivity?: (state: ActivityState, label?: string) => void;
+}
+
+export interface TurnRequest {
+  sessionId: string;
+  /** What the agent sees as the latest user turn; defaults to the stored one. */
+  kickoff?: string;
+}
+
+export type TurnStatus = "ok" | "partial" | "error" | "stopped";
+
+export interface TurnOutcome {
+  status: TurnStatus;
+  text: string;
+  errorText?: string;
+  warnings: string[];
+  /** True when an assistant message was written to the session. */
+  persisted: boolean;
+}
+
+export type TurnMode = "chat" | "agent-loop" | "cli-agent" | "agent-fallback";
+
+export const AGENT_NO_TEXT = "_(The agent used tools but wrote no reply.)_";
+export const UNLOAD_NOTE = "Interrupted: Obsidian closed or the plugin was reloaded before the reply finished.";
+const MAX_TOKENS_NOTE =
+  "The reply hit the output-token limit and was cut off. Raise “Max output tokens” in Settings → ogstack or ask for a shorter answer.";
+
+export function resolveTurnMode(
+  session: ChatSession,
+  skills: Map<string, Skill>,
+  provider: string
+): { skill: Skill | null; mode: TurnMode; warnings: string[] } {
+  const warnings: string[] = [];
+  const agentName = session.agentSkillName;
+  const name = agentName ?? session.skillName;
+  const skill = name ? skills.get(name) ?? null : null;
+  if (name && !skill) {
+    warnings.push(`The skill /${name} is no longer installed, so this turn is answered as plain chat.`);
+  }
+  if (agentName && skill && skill.agent) {
+    if (provider === "claude") return { skill, mode: "agent-loop", warnings };
+    if (isAgentCapableProvider(provider)) return { skill, mode: "cli-agent", warnings };
+    warnings.push(
+      `/${skill.name} is an agent skill, but the ${provider} provider can't run its tools. This turn is answered as plain chat; switch to the Claude API, Claude CLI or Gemini CLI provider for tool use.`
+    );
+    return { skill, mode: "agent-fallback", warnings };
+  }
+  return { skill, mode: "chat", warnings };
+}
+
+// The agent's kickoff for a stored "/skill rest…" user turn.
+export function kickoffFor(skill: Skill | null, userMessage: string): string {
+  if (!skill) return userMessage;
+  const t = userMessage.trim();
+  const cmd = `/${skill.name}`;
+  if (t === cmd || t.startsWith(cmd + " ") || t.startsWith(cmd + "\n")) {
+    const rest = t.slice(cmd.length).trim();
+    return `Run skill: ${cmd}` + (rest ? `\n\n${rest}` : "");
+  }
+  return userMessage;
+}
+
+export function vaultBasePath(app: App): string | undefined {
+  const adapter = app.vault.adapter as { getBasePath?: () => string; basePath?: string };
+  if (typeof adapter.getBasePath === "function") return adapter.getBasePath();
+  if (typeof adapter.basePath === "string") return adapter.basePath;
+  return undefined;
+}
+
+function liveEditorText(app: App, file: TFile | null): string | undefined {
+  if (!file) return undefined;
+  try {
+    const view = app.workspace.getActiveViewOfType(MarkdownView);
+    if (view && view.file?.path === file.path && typeof view.editor?.getValue === "function") {
+      return view.editor.getValue();
+    }
+  } catch {
+    /* no editor */
+  }
+  return undefined;
+}
+
+interface StreamResult {
+  kind: "ok" | "partial" | "failed" | "stopped";
+  text: string;
+  errorText?: string;
+  toolCalls?: ToolCall[];
+}
+
+// How a plain stream ended, from the text and the provider's onStop report.
+export function classifyStream(text: string, stop: StopInfo | null): StreamResult {
+  const has = text.trim().length > 0;
+  switch (stop?.reason) {
+    case "max_tokens":
+      return { kind: has ? "partial" : "failed", text, errorText: MAX_TOKENS_NOTE };
+    case "error": {
+      const detail = stop.message ? `: ${stop.message}` : ".";
+      return { kind: has ? "partial" : "failed", text, errorText: `The provider stopped with an error${detail}` };
+    }
+    case "unknown":
+      return has
+        ? { kind: "partial", text, errorText: "The connection ended before the reply finished; it may be incomplete." }
+        : { kind: "failed", text, errorText: "The provider ended the reply without sending anything." };
+    case "aborted":
+      return { kind: "stopped", text };
+    default:
+      return has ? { kind: "ok", text } : { kind: "failed", text, errorText: "The model returned an empty reply." };
+  }
+}
+
+export async function executeTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<TurnOutcome> {
+  const label = job.snapshot.label;
+  deps.setActivity?.("streaming", label);
+  let outcome: TurnOutcome;
+  try {
+    outcome = await runTurn(deps, job, req);
+  } catch (err) {
+    // Preparation failed (or the session vanished). Nothing assistant-side is saved.
+    const stopped = job.signal.aborted || isAbortError(err);
+    outcome = {
+      status: stopped ? "stopped" : "error",
+      text: "",
+      errorText: stopped ? undefined : describeProviderError(err),
+      warnings: [...job.snapshot.warnings],
+      persisted: false,
+    };
+  }
+  deps.setActivity?.(
+    outcome.status === "error" ? "error" : outcome.status === "stopped" ? "idle" : "done",
+    label
+  );
+  return outcome;
+}
+
+async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<TurnOutcome> {
+  const { app, settings, store } = deps;
+  const signal = job.signal;
+  const session = store.getSession(req.sessionId);
+  if (!session) throw new Error("This chat no longer exists.");
+
+  const { skill, mode, warnings } = resolveTurnMode(session, deps.getSkills(), settings.provider);
+  warnings.forEach((w) => job.warn(w));
+
+  const activePath = app.workspace.getActiveFile()?.path ?? null;
+  const contextFile = contextFileFor(app, session, activePath);
+  const wantedPath = contextPathFor(session, activePath);
+  if (wantedPath && !contextFile) {
+    job.warn(`The note this chat is about (${wantedPath}) was not found, so it is answered without that note.`);
+  }
+
+  // Window budget: output reserve, base prompt and the newest turns come first.
+  const history = replayMessages(session);
+  const window = modelWindowFor(settings.provider, getModel(settings));
+  const outReserve = outputReserveFor(window, settings.maxOutputTokens);
+  const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
+  const windowRoom = window - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
+
+  const prompt = await buildTurnPrompt({
+    app,
+    settings,
+    sessionId: session.id,
+    skill,
+    contextFile,
+    liveText: liveEditorText(app, contextFile),
+    mentionedPaths: session.mentionedPaths ?? [],
+    windowRoom,
+    signal,
+  });
+  prompt.warnings.forEach((w) => job.warn(w));
+  if (prompt.mentions && prompt.mentions.skipped.length > 0) {
+    job.warn(`Some mentioned notes didn't fit the token budget: ${prompt.mentions.skipped.join(", ")}`);
+  }
+
+  const historyBudget = window - outReserve - estimateTokens(prompt.systemPrompt) - WINDOW_SAFETY_TOKENS;
+  const fit = fitHistoryToBudget(history, historyBudget);
+  if (fit.dropped > 0) {
+    job.warn(`${EARLIER_OMITTED_MARKER(fit.dropped)} Use Compact to summarize them.`);
+  }
+  if (signal.aborted) return finish(deps, job, req.sessionId, { kind: "stopped", text: "" });
+
+  job.update({ phase: "streaming", agent: mode === "agent-loop" });
+  const result =
+    mode === "agent-loop"
+      ? await streamAgent(deps, job, skill as Skill, prompt.systemPrompt, fit.messages, req.kickoff)
+      : await streamChat(deps, job, prompt.systemPrompt, fit.messages);
+  return finish(deps, job, req.sessionId, result);
+}
+
+async function streamChat(
+  deps: TurnDeps,
+  job: TurnJob,
+  systemPrompt: string,
+  messages: ReturnType<typeof replayMessages>
+): Promise<StreamResult> {
+  const { app, settings } = deps;
+  const signal = job.signal;
+  let text = "";
+  let stop: StopInfo | null = null;
+  try {
+    const provider = getProvider(settings, vaultBasePath(app));
+    const stream = provider.stream({
+      systemPrompt,
+      messages: toLLMMessages(messages),
+      signal,
+      maxOutputTokens: settings.maxOutputTokens,
+      onStop: (info) => {
+        stop = info;
+      },
+    });
+    for await (const token of stream) {
+      if (signal.aborted) break;
+      text += token;
+      job.update({ text });
+    }
+  } catch (err) {
+    if (signal.aborted) return { kind: "stopped", text };
+    if (isAbortError(err)) return { kind: text.trim() ? "partial" : "failed", text, errorText: "The request was cancelled before it finished." };
+    return { kind: text.trim() ? "partial" : "failed", text, errorText: describeProviderError(err) };
+  }
+  if (signal.aborted) return { kind: "stopped", text };
+  return classifyStream(text, stop);
+}
+
+async function streamAgent(
+  deps: TurnDeps,
+  job: TurnJob,
+  skill: Skill,
+  systemPrompt: string,
+  messages: ReturnType<typeof replayMessages>,
+  kickoff: string | undefined
+): Promise<StreamResult> {
+  const { app, settings } = deps;
+  const signal = job.signal;
+  const { prior, userMessage } = toAgentInput(messages);
+  const calls: Array<ToolCall & { done: boolean }> = [];
+  let text = "";
+  let done = false;
+  let maxTokens = false;
+  let errorText: string | undefined;
+  try {
+    const events = runClaudeAgent({
+      app,
+      apiKey: getApiKey(settings, "claude"),
+      model: getModel(settings, "claude") || DEFAULT_MODELS.claude,
+      systemPrompt,
+      userMessage: kickoff ?? kickoffFor(skill, userMessage),
+      priorMessages: prior,
+      allowedTools: skill.allowedTools,
+      signal,
+      allowWrites: settings.allowAgentWrites,
+      maxRounds: skill.maxRounds,
+      excludeFolders: settings.excludeFolders,
+      excludeFrontmatterKey: settings.excludeFrontmatterKey,
+      allowedWriteFolders: settings.allowedWriteFolders,
+      maxOutputTokens: settings.maxOutputTokens,
+    });
+    for await (const evt of events) {
+      if (signal.aborted) break;
+      if (evt.type === "text_delta") {
+        text += evt.text;
+        job.update({ text });
+      } else if (evt.type === "tool_call") {
+        calls.push({ id: evt.id, name: evt.name, input: evt.input, output: "", isError: false, done: false });
+        job.update({ toolCalls: [...calls] });
+      } else if (evt.type === "tool_result") {
+        const c = calls.find((x) => x.id === evt.id && !x.done);
+        if (c) {
+          c.output = evt.output;
+          c.isError = evt.isError;
+          c.done = true;
+          job.update({ toolCalls: [...calls] });
+        }
+      } else if (evt.type === "warning") {
+        if (evt.code === "max_tokens") maxTokens = true;
+        job.warn(evt.message);
+      } else if (evt.type === "error") {
+        errorText = evt.message;
+      } else if (evt.type === "done") {
+        done = true;
+      }
+    }
+  } catch (err) {
+    if (!signal.aborted) errorText = describeProviderError(err);
+  }
+  const toolCalls: ToolCall[] = calls.map(({ done: _d, ...c }) => c);
+  const content = text.trim() ? text : toolCalls.length > 0 ? AGENT_NO_TEXT : "";
+  const has = !!content;
+  if (signal.aborted) return { kind: "stopped", text: content, toolCalls };
+  if (errorText) return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls };
+  if (!done) {
+    return {
+      kind: has ? "partial" : "failed",
+      text: content,
+      errorText: "The agent stopped before finishing; the reply may be incomplete.",
+      toolCalls,
+    };
+  }
+  if (maxTokens) return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls };
+  if (!has) return { kind: "failed", text: "", errorText: "The model returned an empty reply." };
+  return { kind: "ok", text: content, toolCalls };
+}
+
+async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: StreamResult): Promise<TurnOutcome> {
+  const warnings = [...job.snapshot.warnings];
+  let status: TurnStatus;
+  let stored: { content: string; status: MessageStatus; errorText?: string } | null;
+  if (r.kind === "stopped") {
+    status = "stopped";
+    const errorText = job.stopReason === "unload" ? UNLOAD_NOTE : undefined;
+    stored = r.text.trim() ? { content: r.text, status: "stopped", errorText } : null;
+  } else if (r.kind === "failed") {
+    status = "error";
+    stored = { content: "", status: "error", errorText: r.errorText };
+  } else if (r.kind === "partial") {
+    status = "partial";
+    stored = { content: r.text, status: "partial", errorText: r.errorText };
+  } else {
+    status = "ok";
+    stored = { content: r.text, status: "ok" };
+  }
+
+  let persisted = false;
+  let errorText = r.errorText;
+  if (stored) {
+    try {
+      await appendAssistantMessage(deps.store, sessionId, { ...stored, toolCalls: r.toolCalls });
+      persisted = true;
+    } catch (err) {
+      errorText = `Couldn't save the reply: ${(err as Error)?.message ?? "unknown error"}`;
+      status = "error";
+    }
+  }
+  return { status, text: r.text, errorText, warnings, persisted };
+}
