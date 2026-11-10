@@ -77,3 +77,11 @@ Then W4: switch bar-chat to runAgent + resolveSkillRuntime, README/AGENTS/docs (
 Main wiring: BarChat `openSidebar` → sidebar `openSession`/`openForNote`; removed dead `openChatWithMessage`; status-bar click class; sidebar CSS appended to styles.css; notice prefix unified to `ogstack:`.
 Left open on purpose: per-run cost (no price table; tokens only), throttled streaming markdown, auto-insert-replies setting, skill update-from-GitHub diff, tag/folder-aware candidates, secure-keystore keep-keys-out mode, API fallback for CLI, CORS/requestUrl (blocked on A8).
 Next (W4): bar-chat → runAgent + resolveSkillRuntime + supportsNativeTools; docs (A88); test gaps (A90); final verify.
+
+### Wave 4 — running (109/125 ticked before it)
+| id | tier | owns | status |
+|---|---|---|---|
+| W4a chat: runAgent + resolveSkillRuntime + supportsNativeTools (A26 close-out), cost readout, throttled streaming markdown, auto-insert replies, tag/folder toggles | S | bar-chat.ts, src/chat/**, credentials.ts, styles.css (grant) + tests | running |
+| W4b context: tag- and folder-aware candidates | S | context-builder.ts + tests, docs context-engine | running |
+| W4c skills/settings: manifest + hash-verified pinned install, update-from-GitHub diff, auto-insert toggle, keep-keys-out-of-data.json mode | S | main.ts (grant), settings.ts, skill-loader, manage/import modals, src/skills/**, SECURITY.md | running |
+Then W5: docs (A88) + test-gap pass (A90) in parallel; final verification; owner handoff (A8, A89 tooling decisions, mobile CORS).
