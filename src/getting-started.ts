@@ -23,7 +23,7 @@ Open **Settings → ogstack** and pick a provider:
 | **Ollama** | Free, local | Privacy-first. Runs models on your machine. No key needed. |
 | **Claude CLI / Codex CLI** | Subscription | Uses your existing Claude Code or Codex CLI login. No API key. |
 
-Paste the key, pick your model (defaults are sensible), and you're done.
+Paste the key, pick your model (defaults are sensible), press **Test connection**, and you're done. Each provider keeps its own key and model, so switching providers never sends one vendor's key to another.
 
 ---
 
@@ -31,8 +31,8 @@ Paste the key, pick your model (defaults are sensible), and you're done.
 
 Three ways to open ogstack:
 
-- **Floating bar** — press **Ctrl/Cmd + Shift + Space** anywhere. The bar pops up centered. Drag the header to reposition; drag the corner to resize. Your geometry persists.
-- **Sidebar** — click the ✦ wand icon in the left ribbon. Full session history on one screen.
+- **Floating bar** — run the command **ogstack: Show AI bar** (default hotkey **Ctrl/Cmd + Shift + Space**; change it under **Settings → Hotkeys**). Drag the header to reposition; drag the corner to resize. Your geometry persists, and **Settings → ogstack → Reset bar position** puts it back.
+- **Sidebar** — click the wand icon in the left ribbon. Full session history on one screen.
 - **Per-note chat** — both surfaces auto-bind to the active note. Switch notes, the chat follows.
 
 In the input row:
@@ -89,7 +89,7 @@ Your system prompt goes here.
 The placeholder \`{{VAULT_CONTEXT}}\` gets replaced with the linked-note context.
 \`\`\`
 
-Save the file and it appears as \`/my-skill\` within 2 seconds — no restart.
+Save the file and it appears as \`/my-skill\` within 2 seconds — no restart. In the command palette your skills show up as **ogstack: gs: My Skill** (type \`gs:\` to list them).
 
 ### Import skills
 
@@ -98,6 +98,10 @@ Save the file and it appears as \`/my-skill\` within 2 seconds — no restart.
 - Paste a GitHub **repo URL** (e.g. \`https://github.com/owner/skills\`) → scans the repo, lets you pick which skills to install
 - Paste a **single file URL** (e.g. \`…/blob/main/skill.md\`) → imports that one skill
 - Click **Import local files** → file picker for SKILL.md files already on disk
+
+### Optional: community gstack skills
+
+Nothing is downloaded automatically. If you want the community gstack skill set, run **ogstack: Install gstack skills (optional)** (or use the button in the welcome dialog or in Settings → ogstack). You see the full list of files and the exact GitHub commit they come from before anything is written to \`_agent/gstack/\`.
 
 ---
 
@@ -126,9 +130,9 @@ Click **Save to note** in the toolbar to dump the entire transcript into the bou
 
 - \`_agent/\` — your custom skills
 - \`_agent/chats/\` — saved chat sessions (one file per session)
-- \`.obsidian/plugins/ogstack/data.json\` — your settings + API key
+- \`.obsidian/plugins/ogstack/data.json\` — your settings (and API keys, unless your Obsidian version keeps them in its secret storage)
 
-> **Privacy note:** API keys are stored plaintext at \`.obsidian/plugins/ogstack/data.json\`. Obsidian Sync excludes plugin data by default. Third-party sync (Git, Dropbox, iCloud) WILL carry the key — exclude this file if you sync your vault to a public location.
+> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. List folders to keep out under **Settings → ogstack → Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext at \`.obsidian/plugins/ogstack/data.json\`; third-party sync (Git, Dropbox, iCloud) WILL carry that file — exclude it if you sync your vault to a public location.
 
 ---
 

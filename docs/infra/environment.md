@@ -3,7 +3,7 @@
 > Scope: Environment variables, setting configurations, and secure credential storage.
 > Rendering context: N/A
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-12
 
 ## Overview
 ogstack has two distinct environment configurations: a build-time system configuration using environment variables for file mirroring, and a runtime user configuration managed through Obsidian settings and persistent storage.
@@ -15,9 +15,18 @@ The build system relies on a local .env configuration file placed in the reposit
 AGENT NOTE: If VAULT_PATH is not configured or is invalid, esbuild will output files to the local dist directory instead of mirroring them into Obsidian.
 
 ## Runtime Settings Storage
-All user-facing settings are stored in Obsidian's standard data.json configuration file. This file resides inside the plugin directory at the path: .obsidian/plugins/ogstack/data.json.
-- Credentials: API keys for Claude, OpenAI, Gemini, Grok, and Ollama hosts are saved in plaintext in this file.
-- Sync Behaviors: Obsidian Sync excludes plugin configurations from synchronization by default. However, third-party sync protocols (such as Git, iCloud, or Dropbox) will mirror this file across devices. Users sharing their vaults publicly must explicitly exclude data.json to prevent credential leaks.
+All user-facing settings are stored in Obsidian's standard data.json configuration file. This file resides inside the plugin directory at the path: .obsidian/plugins/ogstack/data.json. GStackPlugin (src/main.ts) is the only writer: every write goes through one serialized queue (see docs/state/app-state.md).
+- Credentials: API keys are kept per provider in apiKeys. When the running Obsidian has secret storage (app.secretStorage, feature-detected), keys are written there instead and data.json holds empty strings for them. Otherwise keys are saved in plaintext in data.json.
+- Sync Behaviors: Obsidian Sync excludes plugin configurations from synchronization by default. However, third-party sync protocols (such as Git, iCloud, or Dropbox) will mirror this file across devices. Users sharing their vaults publicly must explicitly exclude data.json to prevent credential leaks (only matters when secret storage is not in use).
+
+### Secret storage boundary
+- Detection: app.secretStorage with getSecret and setSecret functions. Absent on older Obsidian versions; the plugin then keeps the plaintext behaviour above. There is no separate "keep keys out of data.json" switch: without secret storage there is nowhere else to put them that survives a restart.
+- Slots: one secret per provider (ogstack-key-<providerId>, e.g. ogstack-key-claude) plus ogstack-key-scout for the ranking API key.
+- Load: secrets are read into the in-memory settings (apiKeys, scoutApiKey), so credentials.ts (getApiKey, hasCredentials) keeps working unchanged. A key found in data.json with no stored secret is moved into storage and the file is rewritten without it.
+- Save: changed keys are written to storage; keys that were stored successfully are blanked in the data.json copy. If setSecret throws for a key, that key stays in data.json rather than being lost.
+- Limits: secret storage is local to the device and not synced by this plugin; a user who disables or loses it must re-enter keys.
+- Legacy fields: the old single apiKey and model fields are never written any more (data.json carries empty strings). They are read once on load by migrateSettings to seed the saved provider.
+- Saves from the settings screen are debounced (about 500 ms) while typing or dragging sliders, and flushed when the tab closes or the plugin unloads.
 
 ## Safety Setting Defaults
 - Allow Agent File Writes: Stored as allowAgentWrites, this boolean controls whether agent skills can perform write_note and append_note tool operations. By default, it is false (disabled) to block malicious prompt injections from modifying vault notes.
@@ -29,15 +38,27 @@ New keys in GStackSettings (src/settings.ts), all defaulted in DEFAULT_SETTINGS.
 - allowedWriteFolders (default empty): When non-empty, agent write tools may only write inside these folders.
 - maxOutputTokens (default 8192): Output cap passed to providers via LLMRequest.maxOutputTokens.
 - hasSeenWelcome, gstackSkillsWritten, cloudDisclosureAccepted (default false): One-time flags for the welcome notice, bundled skill seeding, and the cloud-provider disclosure.
-- sendKey ("enter" or "mod-enter", default "enter"): Which key sends a message.
+- sendKey ("enter" or "mod-enter", default "enter"): Which key sends a message. Set in Settings -> ogstack -> Chat; consumers (bar-chat, sidebar-view) read it.
+- barGeometry (optional): Saved position and size of the floating bar. Settings -> Reset bar position deletes it; the bar must read the cleared value.
+- scoutModel (default "", was gemini-2.0-flash-lite): Empty means "use the cheap default model of the ranking provider", chosen by the providers (defaultScoutModel). On load, a saved gemini-2.0-flash-lite is cleared when the effective ranking provider is not Gemini (normalizeLegacyScout).
+- excludeFolders / excludeFrontmatterKey / allowedWriteFolders: editable under Settings -> ogstack -> Privacy and Agent safety (comma-separated folder lists).
+- outputMode: no longer shown in settings. Replies go to the chat window; only skills with auto_insert: true write into a note, and they use their own output: field. The stored value is still the fallback for those skills.
+- hasSeenWelcome is set when the welcome modal closes (button, Esc or X), and gstackSkillsWritten after an optional skill install. Both live in the settings object, so later saves never drop them.
 - disabledSkills (default empty): Skill names the user switched off.
 
-AGENT NOTE: apiKeys values are plaintext in data.json like the legacy apiKey; the same sync warning applies.
+AGENT NOTE: without secret storage, apiKeys values are plaintext in data.json; the same sync warning applies.
+AGENT NOTE: Never call saveData directly for settings. Use plugin.saveSettings() (immediate) or plugin.scheduleSaveSettings() (debounced).
+
+## Optional gstack skill install
+- Nothing is downloaded on startup. The install runs only from the command "Install gstack skills (optional)", the welcome-modal button, or the settings button.
+- Source is pinned to an exact commit (GSTACK_PINNED_SHA in src/main.ts, resolved from garrytan/gstack main on 2026-11-11). The owner should review upstream and bump it deliberately.
+- Limits: at most 80 skills, 64 KB per file, 2 MB total; folder and frontmatter names must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$; the five built-in names are skipped; existing files are never overwritten. A confirmation dialog lists the names and the commit first.
 
 ## Update Triggers
 - When a new environment variable is added to the esbuild pipeline.
 - When new API provider options or keys are added to settings.ts.
 - When the storage location or sync exclusion policy of keys changes.
+- When GSTACK_PINNED_SHA or the install caps change.
 
 AGENT UPDATE: update docs/infra/environment.md when settings keys or build environment variables change.
 
