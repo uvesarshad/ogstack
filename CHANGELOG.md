@@ -6,65 +6,116 @@ All notable changes to ogstack will be documented here. The format follows
 
 ## [Unreleased]
 
-### Security
+### Changed behaviour (read this first)
 
-- Agent file writes are gated: Markdown notes only, inside the folders you allow
-  (an empty allow-list refuses every write), with paths containing `..`,
-  absolute paths, dot-folders, `_agent/` and excluded notes rejected. A
-  snapshot is taken before any overwrite or append, and the write is refused
-  if the note changed while confirming
-- Privacy filtering: notes in excluded folders or marked private are skipped
-  by context, `@` mentions and agent read tools
-- CLI providers run read-only by default (explicit permission flags per CLI),
-  with a scrubbed child environment, process-group kill on stop or timeout,
-  redacted stderr in errors, and Windows `.cmd` shim handling
-- API keys use Obsidian's secret storage when the running Obsidian provides
-  it; otherwise they stay in the plugin's `data.json` as plain text
-- Cloud-provider disclosure in settings
-- Release and skill-sync tooling: TLS verification is no longer disabled in
-  the skill sync script, which now needs a pinned commit and verifies every
-  downloaded file
+- Replies now stay in the chat. Nothing is written into a note until you press
+  Insert at cursor, Append or Copy, or turn on **Auto-insert replies** (off by
+  default). Only skills with `auto_insert: true` write straight into a note, and
+  they follow their own `output:` field. The old "Default output mode" setting
+  is hidden
+- gstack skills are no longer installed automatically. **Install gstack skills
+  (optional)** (command, welcome dialog or settings) shows the list first and
+  installs from one pinned commit, verifying every file
+- Agent file writes are fail-closed: they need **Allow agent file writes** on, a
+  folder in **Folders agents may write to** (empty means nothing can be
+  written), and your approval of a diff for each write. An empty allow-list
+  after upgrading means agents cannot write until you add a folder
+- The token budget you set (or a skill's `max_tokens`) is now the real budget
+  for linked notes; the hidden 20% reduction is gone, and notes that do not fit
+  are truncated with a marker instead of dropped
+- The note-ranking (Scout) model now defaults per provider (for example
+  claude-haiku-4-5, gpt-4o-mini, gemini-2.0-flash-lite, grok-3-mini) instead of
+  one Gemini model for everyone; Ollama and the CLIs use your main model. A
+  saved old default on a non-Gemini provider is cleared
+- The bar hotkey (Ctrl/Cmd+Shift+Space) is now only Obsidian's command hotkey,
+  so rebinding it in Settings, Hotkeys works and open dialogs are not hijacked
+- Minimum Obsidian version raised to 1.4.4. Release tags are plain `X.Y.Z`
+  (no `v` prefix)
+- API keys stay in `data.json` unless you switch on **Keep API keys out of
+  data.json** (only offered when your Obsidian has secret storage)
 
-### Providers
+### Chat
 
-- One shared streaming core for Claude, OpenAI, Gemini, Grok and Ollama:
-  abort and idle timeouts, retries with backoff, stop-reason and token-usage
-  reporting, clearer typed error messages
-- Prompt caching for Claude
-- Per-provider API keys and models in settings, with migration of old
-  single-key settings
+- Chats are bound to their own session and note, so sending can no longer
+  jump into another conversation. The prompt is rebuilt every turn, so edits to
+  your note, `@` mentions and the editor selection are always current
+- Replies end as complete, incomplete (output limit or lost connection), failed
+  or stopped, and are kept accordingly. Retry, Regenerate and Edit-last-message
+  are available; Stop actually cancels; a reply keeps running if you leave the
+  chat
+- Compact backs up the chat first and refuses to replace history with an empty
+  or too-short summary; history that does not fit the model window is trimmed
+  oldest first with a warning
+- Context chip shows what was sent (notes, dropped, truncated, mentions,
+  selection, remaining budget) with a preview and optional backlink, tag and
+  same-folder notes; provider/model chip and a per-run token and approximate
+  cost readout
+- Sidebar chat history: search, pin, rename, grouped by note, delete with
+  Undo, export all, cleanup for deleted notes, and a first-run checklist.
+  Floating bar chat picker and Open in sidebar
+- `/skill arguments` pass the arguments to the skill; clarifying questions
+  (`<ASK>`) survive reloads and work in agent chats
+- Model output is rendered safely: remote images and links are neutralised so a
+  crafted note cannot leak text through a URL
+- Accessibility and layout: visible keyboard focus, hidden bar is not
+  focusable, 32 px targets, narrow sidebar, reduced motion, code-block Copy
+  buttons, scroll sticks to the bottom only when you are there
+- Chat files merge outside changes (sync, hand edits), escape their own markers
+  and truncate stored tool output; renamed or deleted notes no longer strand
+  their chats
 
-### Context
+### Agent skills and providers
 
-- Real token budget with truncation instead of silent drops
-- Lazy, mtime-cached note reads; the context scout can be cancelled
-  and refills freed budget; `@[[Note]]` mentions resolved more reliably
-- Framing hardening so note text cannot close its own context block
+- Agent skills (`agent: true`) now run on Claude, OpenAI, Gemini, Grok and
+  Ollama, not only Claude. The Claude and Gemini CLIs run their own agent;
+  Codex CLI answers as plain chat
+- Writes are snapshotted to `_agent/snapshots/` before any overwrite or append,
+  refused if the note changed while you were deciding, and limited to markdown
+  notes in allowed folders (no `..`, absolute, dot-folder or `_agent/` paths).
+  Optional per-run token limit
+- Tool allow-list enforced in the loop; inputs validated; new read tools
+  `get_backlinks`, `get_outgoing_links`, `get_tags`; `list_notes` and
+  `search_vault` return newest first with paging
+- One shared streaming core for every provider: abort and idle timeouts,
+  retries with backoff, stop-reason and usage reporting, plain-language errors.
+  Ollama is sized to the prompt (`num_ctx`) and streams. Claude uses prompt
+  caching; Gemini keys go in a header, not the URL
+- Per-provider API keys and models, model lists and a provider health panel in
+  settings, `provider` / `model` / `max_output_tokens` per skill
+- CLI providers start read-only with explicit permission flags, a scrubbed
+  environment, process-group kill on stop or timeout, redacted errors and Windows
+  `.cmd` handling. Turning on Allow agent file writes lets the CLI edit files;
+  ogstack's folder list, approval and snapshots do not apply to it
+- Skill manager lists nested skills with enable/disable; import previews and
+  confirms overwrites; **Check skills for problems** lints skills; reviewed
+  updates for installed gstack skills show a diff and change nothing until you
+  press Apply
 
-### Agent
+### Privacy
 
-- Tool allow-list enforced in the loop; tool inputs validated against their
-  schema
-- New read-only tools: `get_backlinks`, `get_outgoing_links`, `get_tags`
-- `list_notes` / `search_vault` return newest first with paging and early stop
-- Missing stop signals, in-stream errors and cut-off tool calls become clear
-  errors; a warning is shown when output hits the token limit
+- Excluded folders and a private-note frontmatter key keep notes out of context,
+  `@` mentions and agent tools; a one-time notice is shown before notes go to a
+  cloud provider
 
-### Settings and startup
+### Settings, startup and build
 
-- Settings writes are serialized (no lost updates), startup is deferred until
-  the workspace is ready, optional pinned install of gstack skills, safer and
-  lazier output routing, status-bar activity indicator
-
-### Build and release
-
-- `npm run typecheck`; `npm run build` now typechecks first
-- `obsidian` dev dependency pinned; `minAppVersion` raised to 1.4.4
-- `scripts/bump-version.mjs` and `scripts/check-version-sync.mjs`; release tags
-  are now plain `X.Y.Z` (no `v` prefix) and the release workflow checks that
-  manifest, package, versions and tag agree
+- Settings writes are serialized (no lost updates), startup waits for the
+  workspace, the status bar shows activity and opens the sidebar when clicked
+- `npm run typecheck`; `npm run build` typechecks first; `obsidian` dev
+  dependency pinned; `scripts/bump-version.mjs` and
+  `scripts/check-version-sync.mjs`; the release workflow checks that manifest,
+  package, versions and tag agree
+- Skill sync script no longer disables TLS verification; it needs a pinned
+  commit and verifies every downloaded file
 - A mistyped `VAULT_PATH` in `.env` no longer creates stray folders
 - Removed an unused 2.7 MB generated skills data file from the source tree
+- README, AGENTS.md and the docs rewritten to match the code
+
+### Known gaps
+
+- Not yet checked live: the Claude API from Obsidian's renderer (CORS), the
+  secret-storage API, the CLI permission flags on real CLIs and on Windows, and
+  the minimum Obsidian version. The plugin stays desktop only
 
 ## [0.2.2] — 2026-05-20
 

@@ -3,12 +3,12 @@
 > Scope: The vault tools an agent skill can call, the write gate, privacy filtering, output caps, and the Claude tool-use loop that runs them.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-12
+> Last updated: 2026-11-11
 
 ## Overview
-Agent skills (`mode: agent`) run a tool-use loop. `runAgent` (src/agent/run-agent.ts) picks the provider; `runClaudeAgent` (src/agent-loop.ts) is the Claude entry point it delegates to. Both drive one shared loop (src/agent/loop.ts) that streams each round, runs the tools the model asks for through `executeVaultTool` (src/tools/vault-tools.ts), and feeds the results back until the model stops. Tool input comes from the model, and the model may be steered by text inside notes (prompt injection). Every tool therefore treats its input as untrusted and fails closed.
+Agent skills (`agent: true` in the SKILL.md frontmatter) run a tool-use loop. `runAgent` (src/agent/run-agent.ts) picks the provider; `runClaudeAgent` (src/agent-loop.ts) is the Claude entry point it delegates to. Both drive one shared loop (src/agent/loop.ts) that streams each round, runs the tools the model asks for through `executeVaultTool` (src/tools/vault-tools.ts), and feeds the results back until the model stops. Tool input comes from the model, and the model may be steered by text inside notes (prompt injection). Every tool therefore treats its input as untrusted and fails closed.
 
-AGENT NOTE: native tool calling works for claude, openai, grok, gemini and ollama (`supportsNativeTools`). CLI providers do not go through these tools (see A51 in the audit); `runAgent` returns an `unsupported_provider` error event for them.
+AGENT NOTE: native tool calling works for claude, openai, grok, gemini and ollama (`supportsNativeTools`). CLI providers do not go through these tools (see A51 in the audit): `runAgent` returns an `unsupported_provider` error event for them. In chat, `claude-cli` and `gemini-cli` answer by plain streaming because the CLI is its own agent (no ogstack tools, no write gate, no approval dialog); `codex-cli` falls back to plain chat with a notice.
 
 ## Files
 - src/tools/vault-tools.ts: tool schemas (`VAULT_TOOLS`), `resolveTools`, `validateToolInput`, `executeVaultTool`, and the read tools.
@@ -77,7 +77,7 @@ The frontmatter flag applies even when the caller passes no privacy options.
 5. The path is not inside the snapshot folder.
 6. The note is not excluded by privacy rules (folder, or the existing note's frontmatter flag).
 7. The path is inside one of `allowedWriteFolders`, matched case-insensitively. **An empty list refuses every write** and asks the user to configure folders. `/` means the whole vault (rules 3-6 still apply).
-8. If `confirmWrite` was passed, it is called with `{ path, before, after, mode }`, where `before` is null for a new note. Resolving anything other than `true`, or throwing, refuses the write.
+8. If `confirmWrite` was passed, it is called with `{ path, before, after, mode }`, where `before` is null for a new note. Resolving anything other than `true`, or throwing, refuses the write. Chats always pass one: the diff dialog (`modalWriteConfirmer`, src/chat/write-approval.ts) shows path, create/overwrite/append and a line diff, and approves only on "Allow write"; Deny, Escape, closing it, or stopping the turn refuses. Callers that pass none (tests, scripts) get no approval step.
 9. If the note changed, appeared or disappeared while the confirmation was open, nothing is written.
 10. Before an overwrite or append of an existing note, the previous content is saved as `<snapshotFolder>/<ISO time>__<path with / as __>.snapshot.md`. If the snapshot fails, nothing is written.
 
@@ -154,7 +154,7 @@ AGENT NOTE: put security logic in `runToolCalls` (shared.ts) only; never in an a
 AGENT UPDATE: adding a provider = a WireMachine + adapter, a case in `runAgent`, and fixtures in src/__tests__/agent-adapters.test.ts.
 
 ## Skill overrides
-`resolveSkillRuntime(settings, skill)` (src/agent/runtime.ts) applies a skill's frontmatter `provider`, `model` and `max_output_tokens` over settings and returns `{provider, model, apiKey, ollamaHost, maxOutputTokens, maxRunTokens, overridden}`. The key and saved model come from the overridden provider, never the main one. An unknown provider throws a clear error. `runSkill` uses it; the chat path should pass its result to `runAgent`.
+`resolveSkillRuntime(settings, skill)` (src/agent/runtime.ts) applies a skill's frontmatter `provider`, `model` and `max_output_tokens` over settings and returns `{provider, model, apiKey, ollamaHost, maxOutputTokens, maxRunTokens, overridden}`. The key and saved model come from the overridden provider, never the main one. An unknown provider throws a clear error. The chat path (`streamAgent` in src/chat/turn-runner.ts) passes its result to `runAgent`; `runSkill` (auto-insert runner) uses it for plain streaming.
 
 ## Update Triggers
 - A tool is added, removed or re-parameterised in src/tools/vault-tools.ts.

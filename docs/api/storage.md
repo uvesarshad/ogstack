@@ -3,7 +3,7 @@
 > Scope: Persistent Markdown-sidecar storage, frontmatter syntax, message delimiters, and migrations.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-12
+> Last updated: 2026-11-11
 
 ## Overview
 ogstack stores user conversation histories entirely inside the active Obsidian vault, using a localized markdown-sidecar system managed by ChatStore. Instead of serializing chats into a single massive JSON file or external database, each chat session is written as an individual markdown file. This ensures rapid loading, search visibility, and seamless synchronization.

@@ -29,7 +29,11 @@ ogstack styles its interface through a single global styles.css file at the root
 - gstack-write-approval-*: the agent write diff dialog (A50).
 - gstack-bar2-popup: suggestion listbox.
 - gstack-statusbar-streaming / -done / -error / -clickable: status bar indicator states.
-- gstack-manage-skills-group, gstack-import-confirm: skill manager group headings and the inline import confirmation.
+- gstack-bar2-live-body / -live-tail: the streaming bubble's rendered markdown and the plain text that arrived since the last render.
+- gstack-chat-*, gstack-session-* (-search, -group, -title, -rename, -pin, -del), gstack-toasts / gstack-toast-*, gstack-orphan-*, gstack-onboarding-*, gstack-sidebar-bar-host, gstack-embedded, gstack-narrow: the sidebar shell, chat history list, undo toasts, deleted-note banner and first-run checklist.
+- gstack-welcome-*, gstack-import-*, gstack-manage-skills-* (group, update, diff), gstack-diff-line / -add / -del / -hunk / -meta, gstack-import-confirm: first-run, import and skill manager dialogs, including the update diff view.
+- gstack-test-connection-*, gstack-key-storage-note, gstack-hidden: settings screen helpers.
+- gstack-fi-*: the legacy progress overlay (floating-input.ts).
 
 ## Focus and hit targets (A41, A85)
 - One shared `:focus-visible` ring (2 px --interactive-accent) covers every control inside the bar, sidebar chat, write dialog, welcome, import and manage-skills modals. Many buttons use `all: unset`, so never rely on the browser outline.
@@ -37,7 +41,7 @@ ogstack styles its interface through a single global styles.css file at the root
 - Buttons in the bar are at least 2rem (32 px at default size) tall, sized in rem.
 
 ## Narrow layouts (A42)
-The card is a size container (`container-name: gstack-bar`). Below 460 px the toolbar buttons hide their text label (`.gstack-bar2-toolbar-label`) and show only the icon; the accessible name stays in aria-label.
+The card is a size container (`container-type: inline-size; container-name: gstack-bar`). Inside `@container gstack-bar (max-width: 460px)` the toolbar buttons hide their text label (`.gstack-bar2-toolbar-label`) and show only the icon; the accessible name stays in aria-label. The sidebar adds `gstack-narrow` to its host below 420 px (set from a ResizeObserver in sidebar-view.ts); the embedded card has no minimum width and no resize grip.
 
 ## Motion and Animation Safety
 `@media (prefers-reduced-motion: reduce)` at the end of styles.css turns off animations and transitions for the bar container, popups, buttons, the status-bar dots, the progress spinner and the streaming cursor (`.gstack-bar2-msg-streaming::after`).

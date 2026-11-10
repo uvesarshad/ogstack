@@ -3,7 +3,7 @@
 > Scope: Streaming APIs, Server-Sent Events (SSE), tool-use pipelines, and secure shell-less CLI executors.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-12
+> Last updated: 2026-11-11
 
 ## Overview
 ogstack does not load heavyweight external SDKs. Instead, it interacts directly with artificial intelligence APIs using native browser fetch. LLM integrations are divided into streaming HTTP providers (claude, openai, gemini, grok, ollama) and local command-line interface (CLI) process adapters.
@@ -56,10 +56,10 @@ OpenAI, Grok, Gemini and Ollama also run agent skills through adapters in src/ag
 Retried: HTTP 429, 500, 502, 503, 504, 529 and network failures, default 3 retries. Backoff doubles from 1 s (cap 10 s) with jitter. `Retry-After` (seconds or HTTP-date) wins, capped at 30 s. Never retried after the caller aborted. Exhausted network failures throw `ProviderNetworkError` (status 0); a final non-2xx throws `ProviderHttpError` (`status`, `body`).
 
 ## Errors (errors.ts)
-`ProviderHttpError`, `ProviderNetworkError`, `ProviderAbortError`, `ProviderTimeoutError`, `ProviderStreamError` keep the legacy shapes the UI inspects (`name === "AbortError"`, `message === "timeout"`, `status`, `body`). `describeProviderError(err)` returns a short plain-language message (context length, key, model, rate limit, overloaded, network, timeout, abort). The chat UI and skill runner have not adopted it yet.
+`ProviderHttpError`, `ProviderNetworkError`, `ProviderAbortError`, `ProviderTimeoutError`, `ProviderStreamError` keep the legacy shapes the UI inspects (`name === "AbortError"`, `message === "timeout"`, `status`, `body`). `describeProviderError(err)` (errors.ts) returns a short plain-language message (context length, key, model, rate limit, overloaded, network, timeout, abort). The chat turn runner, compaction and BarChat Notices use it. A second function with the same name in src/skill-runner.ts takes the settings too (`describeProviderError(err, settings, {timedOut})`, key rejected / rate limit / Ollama unreachable wording); the auto-insert skill runner and the settings "Test connection" use that one. AGENT NOTE: they are different functions; import the one you mean.
 
 ## Safe CLI Subprocess Executors
-- CLI providers (claude-cli, codex-cli, gemini-cli) run as read-only subprocesses with shell: false, scrubbed environment, timeouts and abort-kill. Full rules, flags and the trust boundary: docs/api/cli-providers.md.
+- CLI providers (claude-cli, codex-cli, gemini-cli) run as read-only subprocesses (writes only when the user enables "Allow agent file writes") with shell: false, scrubbed environment, timeouts and abort-kill. They are never given ogstack's tools or write gate: a CLI is its own agent. Full rules, flags and the trust boundary: docs/api/cli-providers.md.
 
 ## Update Triggers
 - When a new API provider class is introduced under src/providers.

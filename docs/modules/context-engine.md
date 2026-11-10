@@ -63,8 +63,9 @@ Files: `src/context-builder.ts` (graph, scoring, budget, format), `src/context-s
 ## Framing defence (A63)
 `escapeForFraming` rewrites the `<` of `context`, `active-note`, `mentioned-note`, `selection`, `omitted-notes` and `ask` tags, open or close, any case, with optional whitespace or zero-width characters (`< /context>`, `</ context>`, `<ASK>`). Lookalikes (`<contextual>`, `<asker>`), `<br>`, `<details>` and `<user@x.com>` are untouched. Attributes go through `escapeAttr` (`& " < >` and newlines). Every `<context>`, `<active-note>` and `<mentioned-note>` carries the vault-relative `path`.
 
-## Caller adoption (wired outside this module)
-Callers (bar-chat, skill-runner) should pass `liveText`/`selection`, `reservedTokens`, rebuild when `contextStalenessKey` changes, use `refillWithScoutResults` with `onFailure`, and `resolveMentionsDetailed` for chips and exclusions.
+## Callers
+- Chat turns (src/chat/prompt-builder.ts, run by turn-runner.ts): rebuild the context every turn with the budget limited by the model window, pass `liveText`, `selection` and the three include flags, reserve the mention tokens, run Scout only for skill chats (`refillWithScoutResults`, results cached per session by skill plus `staleKey`, failures surfaced as a warning), and call `resolveMentionsDetailed` for the session's remembered mention paths (half the note budget when a note is open). The context panel preview (`previewTurnContext`) runs the same builder without Scout.
+- The auto-insert skill runner (src/skill-runner.ts) builds context from the live editor text and selection and runs Scout; it does not resolve mentions.
 
 ## Update Triggers
 - BFS limits, scoring weights, token estimate or truncation constants change.

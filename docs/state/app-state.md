@@ -3,7 +3,7 @@
 > Scope: Client state machines, settings persistence, workspace listeners, and subscriber interfaces.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-12
+> Last updated: 2026-11-11
 
 ## Overview
 ogstack manages state completely inside the client application memory. State is divided into persistent settings (saved in a JSON file), a cache of chat conversations (synced from Markdown sidecars), active session trackers, and transient streaming variables.
@@ -19,7 +19,7 @@ ogstack manages state completely inside the client application memory. State is 
 - Flags: hasSeenWelcome (set in WelcomeModal.onClose), gstackSkillsWritten and cloudDisclosureAccepted live in the settings object.
 - Legacy: apiKey and model are never written back; chatSessions from old versions is held aside and kept in data.json only until ChatStore has migrated it to _agent/chats/, then dropped.
 - Secrets: with Obsidian secret storage, keys are loaded into the in-memory apiKeys and blanked in the file (see docs/infra/environment.md).
-- Properties: Holds the chosen API provider, per-provider keys and models, custom CLI paths, token budgets, Context Scout toggles, privacy exclusions and allowAgentWrites options.
+- Properties: the chosen provider, per-provider keys and models, CLI paths, Ollama host, token budgets, Context Scout settings, privacy exclusions, send key, auto-insert, write-gate settings, disabled skills and the saved bar geometry. The full key list is in docs/infra/environment.md.
 
 ### Startup Order
 - onload (fast): save guard, loadSettings, settings tab, view registration, ribbon, status bar item, BarChat, commands.
@@ -32,12 +32,13 @@ ogstack manages state completely inside the client application memory. State is 
 
 ### Chat Memory Cache
 - Class: ChatStore defined in chat-store.ts.
-- Lifetime: Kept in memory, synchronized with local Markdown sidecars on note modification, creation, or deletion.
-- Methods: manages session creation, adding user and assistant message records, persisting tool outputs, and directory purging.
+- Lifetime: kept in memory, synchronized with the chat markdown files through `registerChatStoreEvents` (registered after the first scan, so startup events do not flood the store).
+- Methods: session creation (lazy: a chat file appears on its first message), adding messages, replacing messages, titles, pin, search, soft delete with undo, orphan handling, backups, per-session write queue. See docs/api/storage.md.
+- Per-session, in memory only (module maps in src/chat/): the last context report, run info (provider, model, usage, cost basis) and tool-call round/duration. They vanish on reload and are never written to chat files.
 
 ### Workspace Session Tracking
-- Properties: Managed inside BarChat and OgstackSidebarView via currentSessionId.
-- Sync Rules: When the active editor sheet shifts, workspace event listeners capture the new note and look up its most recent session. If none exists, they call createSession to spawn a new one, updating currentSessionId.
+- Properties: each BarChat holds either `currentSessionId` or a draft (`{notePath, noteTitle}` with no file yet). The sidebar view's screen is `sessions`, `chat` (session id) or `draft`.
+- Sync Rules: the floating bar (follow mode) listens to `active-leaf-change` and on every show re-binds to the active note's latest chat, or a draft; it never re-binds while busy. The sidebar chat is bound only by its host. A draft becomes a session on its first message. See docs/modules/ui-system.md.
 
 ### Sidebar Sessions Screen State
 - Owner: OgstackSidebarView (src/sidebar-view.ts), in memory only: search query, collapsed groups, undo toasts, orphan-cleanup confirm step and the first-run connection-test result. None of it is persisted.
@@ -45,9 +46,10 @@ ogstack manages state completely inside the client application memory. State is 
 - Delete is a soft delete (ChatStore.trashSession) with an Undo toast; the toast outlives re-renders but not the view.
 - The first-run checklist is derived from settings (hasCredentials), the in-memory connection result and whether any chat exists. It polls settings every 3 s while the list is showing.
 
-### Transient Streaming State
-- Properties: Variables like state (idle, streaming, waiting-ask, done, error), streamingContent, currentSkill, currentSystemPrompt, and abortController.
-- Lifetime: Transient. Cleared when the active conversation completes or is stopped by the user.
+### Turn registry (in-flight replies)
+- Owner: `TurnRegistry` (src/chat/turn-registry.ts), one per ChatStore, shared by the floating bar and the sidebar. One `TurnJob` per session holds the abort controller, the live text, tool calls, warnings, context report and usage. The job's presence is the session lock.
+- Lifetime: from `begin()` to `end()` around one turn; a turn outlives the window that started it. On plugin unload `stopAll` stops every job, and partial text is saved as `stopped`.
+- The window keeps only view state: busy/idle and waiting-ask are derived from the registry and the last stored message; the prompt and skill are never held on the window (they are rebuilt from the session each turn). Window-local state is limited to the draft, the pending edit, context-panel toggles (`includeBacklinks`, `includeTags`, `includeFolderSiblings`), and a preview of the next context.
 
 ## State Listeners and Subscriptions
 - Event Notification: ChatStore maintains a listeners set containing callback handlers.
