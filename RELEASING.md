@@ -32,6 +32,7 @@ follow this style.
    ```
    npm run check-version     # versions + changelog agree
    npm run typecheck
+   npm run lint              # ESLint with the Obsidian rules; must exit 0
    npm test
    npm run build             # typechecks first, then emits main.js
    ```
@@ -45,7 +46,7 @@ follow this style.
    git push origin main --tags
    ```
 5. **CI does the rest.** On the tag push the workflow checks version sync,
-   typechecks, runs the tests, builds, attests `main.js`, `manifest.json` and
+   typechecks, lints, runs the tests, builds, attests `main.js`, `manifest.json` and
    `styles.css`, and publishes a GitHub Release titled `X.Y.Z` whose body is the
    `## [X.Y.Z]` section of the changelog and whose assets are the three files
    (as separate binary assets, not a zip). Check the Release page afterwards.
@@ -78,6 +79,7 @@ you move the floor, bump it in `manifest.json` before running
 - `obsidian` is pinned to an exact version in `package.json` (the version
   resolved in `package-lock.json`), not `latest`, so the type definitions the
   code is checked against only change on purpose.
+- Tooling: TypeScript 5 in `strict` mode, ESLint 9 with `eslint-plugin-obsidianmd` (the Obsidian community-plugin rules), esbuild 0.28 and vitest 5. CI and the release workflow run on Node 22 (vitest 5 needs 22.12 or newer). `npm run lint` and `npm run typecheck` gate both workflows.
 - The dev build can sync into a vault: set `VAULT_PATH` in `.env`. The folder
   must already exist and contain `.obsidian`; otherwise the sync is skipped
   with a warning and nothing is created.

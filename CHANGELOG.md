@@ -111,6 +111,19 @@ All notable changes to ogstack will be documented here. The format follows
 - Removed an unused 2.7 MB generated skills data file from the source tree
 - README, AGENTS.md and the docs rewritten to match the code
 
+### Tooling
+
+- TypeScript `strict` mode is on and `npm run lint` runs ESLint with the
+  Obsidian community-plugin rules (typescript-eslint plus
+  eslint-plugin-obsidianmd). CI and the release workflow run it next to the
+  typecheck. The code was cleaned up to pass (window timers, popout-safe
+  document access, stylesheet classes instead of inline styles, a real error
+  class for CLI provider failures) with no change in what the plugin does
+- esbuild upgraded to 0.28 and vitest to 5.1 (with `vite` 8 and `@types/node` 22
+  as its required peers); CI runs on Node 22
+- The settings Provider health panel shows each provider's connection mode
+  (streaming or compatibility) with a **Retry streaming** button
+
 ### Known gaps
 
 - Not yet checked live: the Claude API from Obsidian's renderer (CORS), the

@@ -67,6 +67,7 @@ ogstack is classified as Tier 3. It has no web backend, but it drives local work
 - Sidecar: a chat markdown file in `_agent/chats/` holding one conversation.
 - Manifest: `_agent/gstack/.ogstack-manifest.json`, recording the hashes of installed gstack skills for reviewed updates.
 - Scratch chat: a chat with no note (`SCRATCH_NOTE_PATH`).
+- Transport (`src/providers/transport.ts`): the one network door for every provider call. It streams with `fetch` and, when the renderer blocks that (CORS), falls back to non-streaming `requestUrl`; the mode is remembered per origin (`getTransportMode`, `resetTransportCache`) and shown in the settings health panel.
 
 ## Update Rules
 Run this after every change, then print a DOCS UPDATED summary.
@@ -77,10 +78,11 @@ Run this after every change, then print a DOCS UPDATED summary.
 - Agent tools, write gate, loop, adapters or events: docs/modules/agent-tools.md.
 - Chat file format, store behaviour: docs/api/storage.md. Settings keys or build env: docs/infra/environment.md and docs/state/app-state.md.
 - New or changed CSS, layout or modal: docs/ui/theming.md, layout-system.md or component-library.md.
-- Tests or helpers: docs/infra/testing.md. New or removed doc file or folder: this file and docs/architecture/folder-structure.md.
+- Tests, helpers, lint or tooling: docs/infra/testing.md and RELEASING.md. New or removed doc file or folder: this file and docs/architecture/folder-structure.md.
 - User-visible change: README.md and CHANGELOG.md (Unreleased).
 
 ## Recent Changes
+- [2026-11-11] Tooling: `strict` TypeScript plus ESLint with the Obsidian community-plugin rules (`npm run lint`, in CI and release), esbuild 0.28, vitest 5; transport mode and a Retry streaming button in the settings health panel.
 - [2026-11-11] Audit task-list run, chat: sessions are bound by id; every turn rebuilds its prompt from stored state with a real token budget, fresh mentions, live editor text and selection; replies end as ok/partial/error/stopped with Retry, Regenerate, Edit-last and safe Compact; turns survive closing their window.
 - [2026-11-11] Audit run, UI: context chip with per-note detail, provider/model and cost estimate, chat history in the sidebar (search, pin, rename, undo, orphan cleanup, first-run checklist), session picker and Open in sidebar, safe rendering of model output, accessibility and narrow layouts, hotkey left to Obsidian.
 - [2026-11-11] Audit run, providers and agents: one shared stream core with typed errors, retries and timeouts; per-provider keys and models, health panel, per-skill overrides; native tool calling for OpenAI, Grok, Gemini and Ollama so agent skills work beyond Claude; read-only CLI flags and a trust boundary doc.

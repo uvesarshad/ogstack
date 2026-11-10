@@ -32,7 +32,8 @@ ogstack styles its interface through a single global styles.css file at the root
 - gstack-bar2-live-body / -live-tail: the streaming bubble's rendered markdown and the plain text that arrived since the last render.
 - gstack-chat-*, gstack-session-* (-search, -group, -title, -rename, -pin, -del), gstack-toasts / gstack-toast-*, gstack-orphan-*, gstack-onboarding-*, gstack-sidebar-bar-host, gstack-embedded, gstack-narrow: the sidebar shell, chat history list, undo toasts, deleted-note banner and first-run checklist.
 - gstack-welcome-*, gstack-import-*, gstack-manage-skills-* (group, update, diff), gstack-diff-line / -add / -del / -hunk / -meta, gstack-import-confirm: first-run, import and skill manager dialogs, including the update diff view.
-- gstack-test-connection-*, gstack-key-storage-note, gstack-hidden: settings screen helpers.
+- gstack-test-connection-*, gstack-key-storage-note, gstack-setting-slider-value: settings screen helpers.
+- gstack-hidden (`display: none !important`): the one way code hides an element (toggled with classList; never set `style.display`). gstack-autosize-measure: transient `height: auto` while a textarea is measured (chat/autosize.ts). gstack-bar2-pinned: the dragged bar drops its bottom anchor and centring transform. The lint rule no-static-styles-assignment forbids fixed inline styles, so fixed styles belong in classes here; only computed values (left/top/height in px) stay inline.
 - gstack-fi-*: the legacy progress overlay (floating-input.ts).
 
 ## Focus and hit targets (A41, A85)

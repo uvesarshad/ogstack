@@ -27,6 +27,7 @@ Navigate from there. Do not rely on memory or assumptions.
 - Chat windows hold no prompt or skill state: everything a turn needs is read from the stored session (docs/modules/ui-system.md). Settings are written only through `plugin.saveSettings()` / `scheduleSaveSettings()`.
 - Never add a setting key without updating docs/infra/environment.md. Never change the chat file format without updating docs/api/storage.md. Never add a CSS class or animation without updating docs/ui/theming.md (and the reduced-motion block).
 - Never add a Node-only API to code that must also load without it (CLI providers are desktop only and feature-detected).
+- Run `npm run typecheck` (strict mode is on; no `any` shortcuts) and `npm run lint` (ESLint with the Obsidian community-plugin rules) before finishing; both must be clean. Fix lint errors in code. The Obsidian rule set forbids inline `eslint-disable` for its own rules, so a justified exception goes in eslint.config.mjs, scoped to one file, with its reason.
 - Do not edit docs/plan/** unless the task is explicitly about the plan files.
 - The native-Postgres rule in the global instructions does not apply here: this repo has no database.
 - If a docs/ file would exceed 200 lines after your update, split it and update docs/overview.md to list both parts.

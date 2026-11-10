@@ -34,13 +34,13 @@ Plugin shell and UI (top level):
 - agent-loop.ts: Claude agent entry point and re-exports.
 
 Folders:
-- src/chat/: window-independent chat logic: turn-runner, turn-registry, prompt-builder, history, compaction, session-ops, session-menu, context-report, pricing, tool-details, write-approval, note-writer, render-safety, asks, ask-ui, geometry.
+- src/chat/: window-independent chat logic: turn-runner, turn-registry, prompt-builder, history, compaction, session-ops, session-menu, context-report, pricing, tool-details, write-approval, note-writer, render-safety, asks, ask-ui, autosize, geometry.
 - src/sidebar/: sessions list rendering (session-list.ts) and the first-run checklist (onboarding.ts).
 - src/agent/: provider-neutral loop (loop.ts), types, shared guarded tool executor (shared.ts), runner (run-agent.ts), per-skill runtime (runtime.ts), and adapters/ (openai, gemini, ollama, schema, stream).
 - src/tools/: vault-tools.ts (tool schemas and executors), write-gate.ts, tool-paths.ts.
-- src/providers/: provider-interface, stream-core, retry, errors, claude, openai, gemini, grok, ollama, cli, models, scout-target, health, platform.
+- src/providers/: provider-interface, stream-core, transport (fetch with a requestUrl fallback for CORS-blocked renderers), retry, errors, claude, openai, gemini, grok, ollama, cli, models, scout-target, health, platform.
 - src/skills/: gstack install plan and writer, manifest, GitHub download helpers, hashing, line diff, update checks.
-- src/__mocks__/obsidian.ts: the Obsidian mock the tests alias to.
+- src/__mocks__/obsidian.ts: the Obsidian mock the tests alias to. src/__mocks__/obsidian-globals.ts: vitest setup that defines the Obsidian DOM globals jsdom lacks.
 - src/__tests__/: tests and helpers; see docs/infra/testing.md.
 
 ## Naming Conventions

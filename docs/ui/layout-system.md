@@ -34,7 +34,7 @@ ogstack registers multiple view spaces inside Obsidian's workspace framework. It
 - Location: Placed inside Obsidian's Settings dashboard, providing text fields, dropdown selectors, toggles, and verification triggers.
 
 ## Event Listeners and Bindings
-- Hotkey: the "Show AI bar" command (id `show-ai-bar`, shown as "ogstack: Show AI bar", default Mod+Shift+Space) registered in main.ts. The user can rebind it in Settings, Hotkeys. There is no window-level key handler, so open dialogs and user rebinding behave normally. Other commands: Import skill from GitHub, Manage installed skills, Check skills for problems, Install gstack skills (optional), and one `gs: <Name>` command per skill.
+- Hotkey: the "Show AI bar" command (id `show-ai-bar`, shown as "ogstack: Show AI bar", default Mod+Shift+Space) registered in main.ts. The default is kept on purpose (existing users rely on it; the lint rule against default hotkeys is switched off for main.ts in eslint.config.mjs). The user can rebind it in Settings, Hotkeys. There is no window-level key handler, so open dialogs and user rebinding behave normally. Other commands: Import skill from GitHub, Manage installed skills, Check skills for problems, Install gstack skills (optional), and one `gs: <Name>` command per skill.
 - Workspace note switch: the floating bar listens to `active-leaf-change` and re-binds to the active note's latest chat (never while busy). The sidebar is bound only by its host.
 - Escape inside the bar window (any element, not just the textarea): closes the chat picker, else stops a running reply, else cancels an edit, else closes the context panel, else hides the floating bar (A39).
 - Window/document listeners use the Component `register*` helpers so plugin unload removes them (A77).
