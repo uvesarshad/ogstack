@@ -176,6 +176,49 @@ describe("OgstackSidebarView chat binding (A1, A17, A57)", () => {
     expect(root.textContent).toContain("partial done");
   });
 
+  it("openSession(id) opens that chat in the view and focuses the input (A44)", async () => {
+    const s1 = await store.createSession("A.md", "A");
+    await store.addMessage(s1.id, "user", "hi");
+    await store.createSession("A.md", "A"); // newer, must not win
+    view.openSession(s1.id);
+    await flush();
+    expect(view.getScreen()).toEqual({ name: "chat", sessionId: s1.id });
+    expect(view.getEmbeddedBar()!.getCurrentSessionId()).toBe(s1.id);
+    const input = root.querySelector(".gstack-bar2-input") as HTMLTextAreaElement;
+    const focus = vi.spyOn(input, "focus");
+    await new Promise((r) => setTimeout(r, 80));
+    expect(focus).toHaveBeenCalled();
+  });
+
+  it("openSession with an unknown id falls back to the list", async () => {
+    view.openSession("nope");
+    await flush();
+    expect(view.getScreen()).toEqual({ name: "sessions" });
+  });
+
+  it("embedded chat host gets gstack-embedded and toggles gstack-narrow by width (A42)", async () => {
+    let trigger: ((w: number) => void) | null = null;
+    class FakeRO {
+      constructor(cb: (entries: unknown[]) => void) {
+        trigger = (w) => cb([{ contentRect: { width: w } }]);
+      }
+      observe(): void {}
+      disconnect(): void {}
+    }
+    (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = FakeRO;
+    try {
+      await view.openForNote("A.md", "A");
+      const host = root.querySelector(".gstack-sidebar-bar-host") as HTMLElement;
+      expect(host.classList.contains("gstack-embedded")).toBe(true);
+      trigger!(300);
+      expect(host.classList.contains("gstack-narrow")).toBe(true);
+      trigger!(600);
+      expect(host.classList.contains("gstack-narrow")).toBe(false);
+    } finally {
+      delete (globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver;
+    }
+  });
+
   it("openForNote with no chat yet opens a draft (no empty file is written)", async () => {
     await view.openForNote("B.md", "B");
     expect(view.getScreen()).toEqual({ name: "draft", notePath: "B.md", noteTitle: "B" });

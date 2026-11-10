@@ -39,6 +39,12 @@ ogstack manages state completely inside the client application memory. State is 
 - Properties: Managed inside BarChat and OgstackSidebarView via currentSessionId.
 - Sync Rules: When the active editor sheet shifts, workspace event listeners capture the new note and look up its most recent session. If none exists, they call createSession to spawn a new one, updating currentSessionId.
 
+### Sidebar Sessions Screen State
+- Owner: OgstackSidebarView (src/sidebar-view.ts), in memory only: search query, collapsed groups, undo toasts, orphan-cleanup confirm step and the first-run connection-test result. None of it is persisted.
+- Re-renders: store and turn-registry changes rebuild only the list area (the search box keeps focus); a list rebuild is held back while an inline rename is open and applied when it closes.
+- Delete is a soft delete (ChatStore.trashSession) with an Undo toast; the toast outlives re-renders but not the view.
+- The first-run checklist is derived from settings (hasCredentials), the in-memory connection result and whether any chat exists. It polls settings every 3 s while the list is showing.
+
 ### Transient Streaming State
 - Properties: Variables like state (idle, streaming, waiting-ask, done, error), streamingContent, currentSkill, currentSystemPrompt, and abortController.
 - Lifetime: Transient. Cleared when the active conversation completes or is stopped by the user.
