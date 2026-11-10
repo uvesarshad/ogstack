@@ -6,11 +6,13 @@ import {
   isLocalOrCliProvider,
   isCloudProvider,
   isAgentCapableProvider,
+  hasNativeToolAdapter,
   getApiKey,
   getModel,
   hasCredentials,
 } from "../credentials";
 import { isLocalOrCliProvider as barIsLocalOrCli } from "../bar-chat";
+import { supportsNativeTools } from "../agent/run-agent";
 
 function s(over: Partial<GStackSettings> = {}): GStackSettings {
   return { ...DEFAULT_SETTINGS, ...over };
@@ -27,7 +29,14 @@ describe("provider classification", () => {
     expect(PROVIDER_IDS.filter(isCliProvider)).toEqual(["claude-cli", "codex-cli", "gemini-cli"]);
     expect(PROVIDER_IDS.filter(isCloudProvider)).toEqual(["claude", "openai", "gemini", "grok"]);
     expect(PROVIDER_IDS.filter(isLocalOrCliProvider)).toEqual(["ollama", "claude-cli", "codex-cli", "gemini-cli"]);
-    expect(PROVIDER_IDS.filter(isAgentCapableProvider)).toEqual(["claude", "claude-cli", "gemini-cli"]);
+    expect(PROVIDER_IDS.filter(isAgentCapableProvider)).toEqual(["claude", "openai", "gemini", "grok", "ollama", "claude-cli", "gemini-cli"]);
+  });
+
+  it("agent capability: native adapters + claude/gemini CLIs, never codex-cli or unknown ids", () => {
+    expect(isAgentCapableProvider("codex-cli")).toBe(false);
+    expect(isAgentCapableProvider("nope")).toBe(false);
+    for (const p of PROVIDER_IDS) expect(hasNativeToolAdapter(p)).toBe(supportsNativeTools(p));
+    expect(hasNativeToolAdapter("claude-cli")).toBe(false);
   });
 
   it("every provider is exactly one of cloud or local/cli", () => {

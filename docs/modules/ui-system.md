@@ -3,7 +3,7 @@
 > Scope: Floating command overlays, sidebar panel views, chat window binding, turn lifecycle, and editor integrations.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11 (wave 3 UI)
+> Last updated: 2026-11-11 (wave 4 chat flow)
 
 ## Overview
 The UI System governs how users interact with ogstack inside Obsidian: text input, live reply rendering, the ASK answer form, autocomplete popups, and inserting replies back into notes. The same `BarChat` class runs in the floating bar and inside the sidebar.
@@ -22,6 +22,7 @@ The UI System governs how users interact with ogstack inside Obsidian: text inpu
   - compaction.ts: safe compaction.
   - render-safety.ts: defang + neutralize model output before/after markdown rendering (A49).
   - context-report.ts: what a turn sent (Context chip), per-session last report and run usage (A31).
+  - pricing.ts: approximate USD-per-million-tokens table by model-id prefix; always labelled "estimate".
   - tool-details.ts: expandable tool-call inspector.
   - write-approval.ts: diff-preview dialog for agent writes (A50).
   - note-writer.ts: Insert/Append without navigating, with undo (A78).
@@ -39,7 +40,7 @@ AGENT NOTE: never call `getSessionsForNote(...)[0]` on send. Binding happens on 
 ## Turn lifecycle (A9, A17, A28)
 1. Send/skill/ASK answer/Retry all go through one dispatcher (`submitUserText` / `rerunLastTurn`).
 2. The session lock is taken synchronously with `TurnRegistry.begin(sessionId)` before any await. A draft has no lock until its session exists; the window's own `sending` flag covers that gap.
-3. Credentials (`hasCredentials`) and the cloud disclosure (`ensureCloudDisclosure`) are checked; declining aborts the send.
+3. Credentials (`hasCredentials`) and the cloud disclosure (`ensureCloudDisclosure`) are checked for the provider that will really run (`turnRuntime`: the skill's `provider`/`model`/`max_output_tokens` over the settings, A26, with that provider's own key); declining aborts the send.
 4. Skill runs store `skillName`, `agentSkillName` and (for scratch chats) `boundNotePath` on the session before the user message is saved.
 5. `[[mentions]]` are resolved and their paths added to `session.mentionedPaths`; unresolved/excluded/too-large ones show as warning chips (A24).
 6. The user message is saved, then `executeTurn` runs (see docs/architecture/data-flow.md).
@@ -66,7 +67,7 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
   - latest reply with text: Insert at cursor / Append / Copy (+ Regenerate when it is the last message).
 - Retry/Regenerate drop the trailing assistant message and re-run from the stored user turn (`gstack-bar2-retry-btn`).
 - Edit puts the last user message in the input with a banner; sending removes that message and everything after it (earlier turns, partial/failed included, stay) right before the new text is saved. Only typed sends apply an edit, never ASK answers. Escape or Cancel drops it.
-- The live reply is a `gstack-bar2-msg-streaming` bubble updated in place from the TurnJob snapshot: text is appended as plain text (markdown renders once, when saved), tools/warnings redraw only when they change, half-written `<ASK` tags are hidden (`stripAsksForStreaming`). `aria-busy` is true on the log meanwhile.
+- The live reply is a `gstack-bar2-msg-streaming` bubble updated in place from the TurnJob snapshot. Markdown is rendered into its `gstack-bar2-live-body` at most every 250 ms (`LIVE_RENDER_MS`: first text immediately, then leading + trailing throttle) through the same defang/neutralize passes as stored replies; text that arrived since the last render shows as plain text in `gstack-bar2-live-tail`, so streaming never stalls. Only this bubble is re-rendered, and it becomes the saved message in place. Tools/warnings redraw only when they change, half-written `<ASK` tags are hidden (`stripAsksForStreaming`). `aria-busy` is true on the log meanwhile.
 - Tool calls render as `<details>` with full input, stored output, round, duration (kept in memory per tool id) and the snapshot path of a write.
 - The ASK form shows when the last stored assistant message has ASK tags and nothing is running. This works after reloads and in agent chats. Answers go through the normal dispatcher.
 - Re-renders are coalesced (one in flight) and skipped when the session's signature (id, message count, updatedAt, busy) is unchanged, so an open ASK form isn't wiped by unrelated store writes.
@@ -75,9 +76,11 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
 ## Context chip (A31, A32, A24, A60, A61)
 - A chip row under the toolbar: "Context: A + N linked, M dropped, K truncated, J mentions, selection", Refresh (↻), provider · model, the session's skill, mention warnings, and "Last run: tokens in/out · rounds · seconds" from provider usage events.
 - The chip shows the newer of the last sent report (built by turn-runner from the prompt builder's result) and a dry-run preview (`previewTurnContext`, no model call, no Scout). A preview runs 250 ms after a bind/show/note change and on Refresh.
-- Clicking it opens a panel: the notes sent (truncated/summary/backlink markers), dropped and omitted notes, failed mentions, privacy-withheld count, selection size and remaining budget, plus a backlinks toggle (window state, passed to the turn as `includeBacklinks`).
+- Clicking it opens a panel: the notes sent (truncated/summary/backlink markers), dropped and omitted notes, failed mentions, privacy-withheld count, selection size and remaining budget, plus three toggles: backlinks, "Tag-related notes" and "Same-folder notes" (window state, passed to the turn and the preview as `includeBacklinks` / `includeTags` / `includeFolderSiblings`; src/context-builder.ts implements them).
+- The provider · model chip shows the provider the next message will really use (a skill's override wins). Its tooltip, and the run chip's, state the per-million-token prices behind the estimate, or that Ollama is free / CLI providers and unknown models are tokens only.
+- Agent runs add "run total X of CAP" (from `done.totalTokens`) when a per-run cap is set; a run stopped by the cap ("run_cap") keeps its partial reply and the spend so far.
 - When the chat's note is the active editor, the turn sends its unsaved text and the current selection (a `<selection>` block), so "rewrite this" works on the selected text.
-- No cost estimate: there is no price table in the codebase.
+- The run chip reads "tokens · ~$x (estimate)" for priced API models (src/chat/pricing.ts, hand-kept list prices; update it with DEFAULT_MODELS). Unknown models, Ollama and CLI providers show tokens only.
 
 ## Input and keyboard
 - `settings.sendKey`: "enter" means Enter sends and Shift+Enter is a newline. "mod-enter" means Ctrl/Cmd+Enter sends.
@@ -96,6 +99,10 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
   - the chat changed while summarising.
 - On success the history is `[user: "**[Earlier conversation, compacted]**" + summary, ...recent]`.
 
+## Agent chats (A26)
+- A sticky agent skill runs `runAgent` (src/agent/run-agent.ts) on every provider with a native tool adapter (Claude, OpenAI, Gemini, Grok, Ollama); the Claude and Gemini CLIs keep their own agent path (plain stream); other providers (codex-cli) answer as plain chat with a notice. `isAgentCapableProvider` (src/credentials.ts) mirrors this.
+- Arguments come from `resolveSkillRuntime(settings, skill)`: provider, model, that provider's key, Ollama host, `maxOutputTokens`, `maxRunTokens` (settings.agentMaxRunTokens). Compaction always uses the main provider.
+
 ## Agent writes (A50)
 - Every agent write passes `confirmWrite` (default: `WriteApprovalModal`: path, create/overwrite/append, +/− line diff). Only "Allow write" approves; Deny, Escape or closing refuses; a stopped turn closes the dialog and refuses. Folder allow-list, path checks and snapshots stay in src/tools/write-gate.ts.
 
@@ -105,6 +112,7 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
   - not open: written through the vault API (cursor mode appends at the end), with an inline Undo that restores the old text only if the note is unchanged since;
   - scratch chat: the active editor, else the clipboard.
 - The outcome shows as an inline status line in the chat.
+- `settings.autoInsertReplies` (default off): after a finished `ok` reply the chat appends it to its bound note through the same writer (end mode, no navigation) and shows "Auto-inserted: …" with Undo (or the Ctrl/Cmd+Z hint). It never runs for error/partial/stopped replies, ASK replies, the tool-only placeholder, scratch chats, skills whose own `auto-insert` already writes at the cursor, or notes excluded by `excludeFolders` / the private frontmatter key. Retry and Regenerate insert the new reply again.
 - Save to note appends a transcript. Failed placeholders are skipped; partial/stopped replies are marked.
 
 ## Update Triggers

@@ -77,6 +77,10 @@ export interface PromptInput {
   selection?: string;
   /** Also consider notes that link to the open note (A60). */
   includeBacklinks?: boolean;
+  /** Also consider notes sharing a tag with the open note. */
+  includeTags?: boolean;
+  /** Also consider notes in the same folder as the open note. */
+  includeFolderSiblings?: boolean;
   mentionedPaths: string[];
   /** Tokens the notes may use at most once the window, output and history minimum are accounted for. */
   windowRoom: number;
@@ -153,6 +157,8 @@ export async function buildTurnPrompt(input: PromptInput): Promise<PromptResult>
           liveText: input.liveText,
           selection: input.selection,
           includeBacklinks: input.includeBacklinks,
+          includeTags: input.includeTags,
+          includeFolderSiblings: input.includeFolderSiblings,
           signal,
         }
       );

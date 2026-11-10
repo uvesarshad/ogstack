@@ -1,6 +1,7 @@
 import type { VaultContext } from "../context-builder";
 import type { MentionResult } from "../mention-resolver";
 import type { UsageInfo } from "../providers/provider-interface";
+import { costLabel } from "./pricing";
 
 // What a turn actually sent (audit A31/A32/A24): the open note, the linked
 // notes included / truncated / dropped, mentions (and the ones that failed),
@@ -41,6 +42,12 @@ export interface RunInfo {
   usage: UsageInfo | null;
   rounds?: number;
   durationMs: number;
+  /** Agent runs: input + output tokens across all rounds (done.totalTokens). */
+  totalTokens?: number;
+  /** The per-run token cap in force (0 / undefined = none). */
+  runCap?: number;
+  /** The run stopped because it reached the per-run token cap. */
+  capHit?: boolean;
 }
 
 function title(path: string): string {
@@ -138,10 +145,15 @@ export function runInfoLabel(info: RunInfo): string {
     const cached = (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
     if (cached > 0) tokens += ` (${formatTokens(u.cacheReadTokens ?? 0)} cache read)`;
     parts.push(tokens);
+    const cost = costLabel(info.provider, info.model, u);
+    if (cost) parts.push(cost);
   } else {
     parts.push("token usage not reported by this provider");
   }
   if (info.rounds && info.rounds > 1) parts.push(`${info.rounds} rounds`);
+  if (info.totalTokens !== undefined && info.runCap && info.runCap > 0) {
+    parts.push(`${info.capHit ? "hit the run cap: " : "run total "}${formatTokens(info.totalTokens)} of ${formatTokens(info.runCap)}`);
+  }
   parts.push(`${(info.durationMs / 1000).toFixed(1)} s`);
   return parts.join(" · ");
 }

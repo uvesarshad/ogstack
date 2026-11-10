@@ -1,9 +1,10 @@
 import { App, MarkdownView, TFile } from "obsidian";
 import type { ChatSession, ChatStore, MessageStatus, ToolCall } from "../chat-store";
 import { estimateTokens } from "../context-builder";
-import { getApiKey, getModel, isAgentCapableProvider } from "../credentials";
-import { runClaudeAgent } from "../agent-loop";
-import { getProvider, DEFAULT_MODELS, StopInfo, UsageInfo } from "../providers/provider-interface";
+import { isAgentCapableProvider } from "../credentials";
+import { runAgent, supportsNativeTools } from "../agent/run-agent";
+import { resolveSkillRuntime, SkillRuntime } from "../agent/runtime";
+import { getProvider, getProviderFor, StopInfo, UsageInfo } from "../providers/provider-interface";
 import { describeProviderError, isAbortError } from "../providers/errors";
 import type { GStackSettings } from "../settings";
 import type { Skill } from "../skill-loader";
@@ -50,6 +51,10 @@ export interface TurnRequest {
   kickoff?: string;
   /** Also send notes that link to the open note (A60). */
   includeBacklinks?: boolean;
+  /** Also send notes sharing a tag with the open note. */
+  includeTags?: boolean;
+  /** Also send notes from the open note's folder. */
+  includeFolderSiblings?: boolean;
 }
 
 export type TurnStatus = "ok" | "partial" | "error" | "stopped";
@@ -64,6 +69,13 @@ export interface TurnOutcome {
   usage?: UsageInfo | null;
   context?: ContextReport;
   rounds?: number;
+  /** The provider and model that actually ran (skill overrides applied). */
+  provider?: string;
+  model?: string;
+  /** Agent runs: input + output tokens across the run (done.totalTokens). */
+  totalTokens?: number;
+  /** The run stopped at the per-run token cap. */
+  capHit?: boolean;
 }
 
 export type TurnMode = "chat" | "agent-loop" | "cli-agent" | "agent-fallback";
@@ -86,14 +98,31 @@ export function resolveTurnMode(
     warnings.push(`The skill /${name} is no longer installed, so this turn is answered as plain chat.`);
   }
   if (agentName && skill && skill.agent) {
-    if (provider === "claude") return { skill, mode: "agent-loop", warnings };
+    // Native tool-calling adapters (Claude, OpenAI, Gemini, Grok, Ollama) run ogstack's own loop.
+    if (supportsNativeTools(provider)) return { skill, mode: "agent-loop", warnings };
+    // The Claude / Gemini CLIs run their own agent path (plain stream here).
     if (isAgentCapableProvider(provider)) return { skill, mode: "cli-agent", warnings };
     warnings.push(
-      `/${skill.name} is an agent skill, but the ${provider} provider can't run its tools. This turn is answered as plain chat; switch to the Claude API, Claude CLI or Gemini CLI provider for tool use.`
+      `/${skill.name} is an agent skill, but the ${provider} provider can't run its tools. This turn is answered as plain chat; switch to Claude, OpenAI, Gemini, Grok, Ollama, the Claude CLI or the Gemini CLI for tool use.`
     );
     return { skill, mode: "agent-fallback", warnings };
   }
   return { skill, mode: "chat", warnings };
+}
+
+/** The skill a stored session runs with, if it is still installed. */
+export function sessionSkill(session: ChatSession, skills: Map<string, Skill>): Skill | null {
+  const name = session.agentSkillName ?? session.skillName;
+  return name ? skills.get(name) ?? null : null;
+}
+
+/**
+ * Provider, model, key and caps for a turn: the skill's frontmatter overrides
+ * (provider / model / max_output_tokens) applied over the settings (A26).
+ * Throws a plain-English error for a provider id ogstack does not know.
+ */
+export function turnRuntime(settings: GStackSettings, skill: Skill | null): SkillRuntime {
+  return resolveSkillRuntime(settings, skill ?? {});
 }
 
 // The agent's kickoff for a stored "/skill rest…" user turn.
@@ -141,6 +170,8 @@ interface StreamResult {
   errorText?: string;
   toolCalls?: ToolCall[];
   rounds?: number;
+  totalTokens?: number;
+  capHit?: boolean;
 }
 
 // How a plain stream ended, from the text and the provider's onStop report.
@@ -172,11 +203,14 @@ export async function executeTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest
   try {
     outcome = await runTurn(deps, job, req);
     rememberRunInfo(req.sessionId, {
-      provider: deps.settings.provider,
-      model: getModel(deps.settings) || DEFAULT_MODELS[deps.settings.provider as keyof typeof DEFAULT_MODELS] || "default",
+      provider: outcome.provider ?? deps.settings.provider,
+      model: outcome.model || "default",
       usage: job.snapshot.usage ?? null,
       rounds: outcome.rounds,
       durationMs: Date.now() - started,
+      totalTokens: outcome.totalTokens,
+      runCap: outcome.totalTokens !== undefined ? deps.settings.agentMaxRunTokens : undefined,
+      capHit: outcome.capHit,
     });
   } catch (err) {
     // Preparation failed (or the session vanished). Nothing assistant-side is saved.
@@ -202,7 +236,8 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
   const session = store.getSession(req.sessionId);
   if (!session) throw new Error("This chat no longer exists.");
 
-  const { skill, mode, warnings } = resolveTurnMode(session, deps.getSkills(), settings.provider);
+  const runtime = turnRuntime(settings, sessionSkill(session, deps.getSkills()));
+  const { skill, mode, warnings } = resolveTurnMode(session, deps.getSkills(), runtime.provider);
   warnings.forEach((w) => job.warn(w));
 
   const activePath = app.workspace.getActiveFile()?.path ?? null;
@@ -214,8 +249,8 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
 
   // Window budget: output reserve, base prompt and the newest turns come first.
   const history = replayMessages(session);
-  const window = modelWindowFor(settings.provider, getModel(settings));
-  const outReserve = outputReserveFor(window, settings.maxOutputTokens);
+  const window = modelWindowFor(runtime.provider, runtime.model);
+  const outReserve = outputReserveFor(window, runtime.maxOutputTokens);
   const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
   const windowRoom = window - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
 
@@ -229,6 +264,8 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
     liveText: live.text,
     selection: live.selection,
     includeBacklinks: !!req.includeBacklinks,
+    includeTags: !!req.includeTags,
+    includeFolderSiblings: !!req.includeFolderSiblings,
     mentionedPaths: session.mentionedPaths ?? [],
     windowRoom,
     signal,
@@ -255,14 +292,17 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
   job.update({ phase: "streaming", agent: mode === "agent-loop" });
   const result =
     mode === "agent-loop"
-      ? await streamAgent(deps, job, skill as Skill, prompt.systemPrompt, fit.messages, req.kickoff)
-      : await streamChat(deps, job, prompt.systemPrompt, fit.messages);
-  return finish(deps, job, req.sessionId, result);
+      ? await streamAgent(deps, job, runtime, skill as Skill, prompt.systemPrompt, fit.messages, req.kickoff)
+      : await streamChat(deps, job, runtime, skill, prompt.systemPrompt, fit.messages);
+  const outcome = await finish(deps, job, req.sessionId, result);
+  return { ...outcome, provider: runtime.provider, model: runtime.model || "default" };
 }
 
 async function streamChat(
   deps: TurnDeps,
   job: TurnJob,
+  runtime: SkillRuntime,
+  skill: Skill | null,
   systemPrompt: string,
   messages: ReturnType<typeof replayMessages>
 ): Promise<StreamResult> {
@@ -271,12 +311,15 @@ async function streamChat(
   let text = "";
   let stop: StopInfo | null = null;
   try {
-    const provider = getProvider(settings, vaultBasePath(app));
+    // Only a skill that switches provider or model needs the override path.
+    const provider = runtime.overridden
+      ? getProviderFor(settings, { provider: runtime.provider, model: skill?.model }, vaultBasePath(app))
+      : getProvider(settings, vaultBasePath(app));
     const stream = provider.stream({
       systemPrompt,
       messages: toLLMMessages(messages),
       signal,
-      maxOutputTokens: settings.maxOutputTokens,
+      maxOutputTokens: runtime.maxOutputTokens,
       onStop: (info) => {
         stop = info;
       },
@@ -301,6 +344,7 @@ async function streamChat(
 async function streamAgent(
   deps: TurnDeps,
   job: TurnJob,
+  runtime: SkillRuntime,
   skill: Skill,
   systemPrompt: string,
   messages: ReturnType<typeof replayMessages>,
@@ -315,12 +359,16 @@ async function streamAgent(
   let rounds: number | undefined;
   let usage: UsageInfo | null = null;
   let maxTokens = false;
+  let capHit = false;
+  let totalTokens: number | undefined;
   let errorText: string | undefined;
   try {
-    const events = runClaudeAgent({
+    const events = runAgent({
       app,
-      apiKey: getApiKey(settings, "claude"),
-      model: getModel(settings, "claude") || DEFAULT_MODELS.claude,
+      provider: runtime.provider,
+      apiKey: runtime.apiKey,
+      ollamaHost: runtime.ollamaHost,
+      model: runtime.model,
       systemPrompt,
       userMessage: kickoff ?? kickoffFor(skill, userMessage),
       priorMessages: prior,
@@ -331,7 +379,8 @@ async function streamAgent(
       excludeFolders: settings.excludeFolders,
       excludeFrontmatterKey: settings.excludeFrontmatterKey,
       allowedWriteFolders: settings.allowedWriteFolders,
-      maxOutputTokens: settings.maxOutputTokens,
+      maxOutputTokens: runtime.maxOutputTokens,
+      maxRunTokens: runtime.maxRunTokens,
       confirmWrite: deps.confirmWrite ? (info) => deps.confirmWrite!(info, signal) : undefined,
     });
     for await (const evt of events) {
@@ -358,12 +407,25 @@ async function streamAgent(
         job.warn(evt.message);
       } else if (evt.type === "error") {
         errorText = evt.message;
+        if (evt.code === "run_cap") {
+          // Over the per-run token cap: keep what was spent so far visible.
+          capHit = true;
+          if (evt.usage) {
+            usage = addUsage(usage, evt.usage) ?? usage;
+            job.update({ usage: usage ? { ...usage } : null });
+            const spent = (evt.usage.inputTokens ?? 0) + (evt.usage.outputTokens ?? 0);
+            if (spent > 0) totalTokens = spent;
+          }
+        } else if (evt.code === "unsupported_provider") {
+          errorText = `${runtime.provider} can't run agent tools in ogstack. Use a plain chat, or switch to Claude, OpenAI, Gemini, Grok or Ollama.`;
+        }
       } else if (evt.type === "usage") {
         usage = addUsage(usage, evt.usage);
         job.update({ usage });
       } else if (evt.type === "done") {
         done = true;
         rounds = evt.rounds;
+        if (evt.totalTokens !== undefined) totalTokens = evt.totalTokens;
         if (evt.usage && Object.keys(evt.usage).length > 0) job.update({ usage: { ...evt.usage } });
       }
     }
@@ -373,19 +435,20 @@ async function streamAgent(
   const toolCalls: ToolCall[] = calls.map(({ done: _d, round: _r, durationMs: _ms, ...c }) => c);
   const content = text.trim() ? text : toolCalls.length > 0 ? AGENT_NO_TEXT : "";
   const has = !!content;
-  if (signal.aborted) return { kind: "stopped", text: content, toolCalls };
-  if (errorText) return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls };
+  if (signal.aborted) return { kind: "stopped", text: content, toolCalls, totalTokens };
+  if (errorText) return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls, totalTokens, capHit };
   if (!done) {
     return {
       kind: has ? "partial" : "failed",
       text: content,
       errorText: "The agent stopped before finishing; the reply may be incomplete.",
       toolCalls,
+      totalTokens,
     };
   }
-  if (maxTokens) return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls };
+  if (maxTokens) return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls, totalTokens };
   if (!has) return { kind: "failed", text: "", errorText: "The model returned an empty reply." };
-  return { kind: "ok", text: content, toolCalls, rounds };
+  return { kind: "ok", text: content, toolCalls, rounds, totalTokens };
 }
 
 async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: StreamResult): Promise<TurnOutcome> {
@@ -418,7 +481,18 @@ async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: Stream
       status = "error";
     }
   }
-  return { status, text: r.text, errorText, warnings, persisted, usage: job.snapshot.usage ?? null, context: job.snapshot.context, rounds: r.rounds };
+  return {
+    status,
+    text: r.text,
+    errorText,
+    warnings,
+    persisted,
+    usage: job.snapshot.usage ?? null,
+    context: job.snapshot.context,
+    rounds: r.rounds,
+    totalTokens: r.totalTokens,
+    capHit: r.capHit,
+  };
 }
 
 /**
@@ -429,15 +503,16 @@ async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: Stream
 export async function previewTurnContext(
   deps: Pick<TurnDeps, "app" | "settings" | "getSkills">,
   session: ChatSession,
-  opts: { includeBacklinks?: boolean; signal?: AbortSignal } = {}
+  opts: { includeBacklinks?: boolean; includeTags?: boolean; includeFolderSiblings?: boolean; signal?: AbortSignal } = {}
 ): Promise<ContextReport> {
   const { app, settings } = deps;
-  const { skill } = resolveTurnMode(session, deps.getSkills(), settings.provider);
+  const runtime = turnRuntime(settings, sessionSkill(session, deps.getSkills()));
+  const { skill } = resolveTurnMode(session, deps.getSkills(), runtime.provider);
   const activePath = app.workspace.getActiveFile()?.path ?? null;
   const contextFile = contextFileFor(app, session, activePath);
   const history = replayMessages(session);
-  const window = modelWindowFor(settings.provider, getModel(settings));
-  const outReserve = outputReserveFor(window, settings.maxOutputTokens);
+  const window = modelWindowFor(runtime.provider, runtime.model);
+  const outReserve = outputReserveFor(window, runtime.maxOutputTokens);
   const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
   const windowRoom = window - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
   const live = liveEditorState(app, contextFile);
@@ -450,6 +525,8 @@ export async function previewTurnContext(
     liveText: live.text,
     selection: live.selection,
     includeBacklinks: !!opts.includeBacklinks,
+    includeTags: !!opts.includeTags,
+    includeFolderSiblings: !!opts.includeFolderSiblings,
     mentionedPaths: session.mentionedPaths ?? [],
     windowRoom,
     signal: opts.signal,
