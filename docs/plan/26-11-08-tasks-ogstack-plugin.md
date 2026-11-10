@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 109/125 done
+> Updated: 26-11-11 · 112/125 done
 
 # Tasks: ogstack plugin
 
@@ -126,7 +126,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Stick-to-bottom scrolling with a "jump to latest" pill; finalize the streaming bubble in place; throttled incremental markdown.
 - [x] Per-provider API keys and model pickers.
 - [ ] Settings for send key (Enter vs Ctrl+Enter), hotkey display, bar position reset, and an "auto-insert replies" option.
-- [ ] Skill manager: recursive list, enable/disable, source/version, update-from-GitHub with a diff, collision prompts.
+- [x] Skill manager: recursive list, enable/disable, source/version, update-from-GitHub with a diff, collision prompts.
 - [x] Accessibility pass: focus-visible tokens, `inert` when hidden, combobox semantics, live regions, 32 px targets.
 - [x] Status-bar indicator that is clickable and signals done/error.
 - [x] Code-block copy buttons in replies.
@@ -135,9 +135,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Per-skill `provider` / `model` / `max_output_tokens` frontmatter (already promised in CHANGELOG), plus a real output-token setting.
 - [x] Prompt caching for the system prompt and tool definitions; per-run spend cap.
 - [x] Use Obsidian's search/metadata index for `search_vault`.
-- [ ] Pinned-commit, opt-in skill installs with a manifest and hash list; replace the silent first-run download.
+- [x] Pinned-commit, opt-in skill installs with a manifest and hash list; replace the silent first-run download.
 - [x] CLI providers: streaming JSON output modes, read-only permission presets, timeout/kill, Windows `.cmd` support, optional API fallback.
-- [ ] Secure key storage (Obsidian secret storage / OS keychain when available) and a sync-safe mode that keeps keys out of data.json.
+- [x] Secure key storage (Obsidian secret storage / OS keychain when available) and a sync-safe mode that keeps keys out of data.json.
 - [ ] Build/release: eslint with the Obsidian plugin rules, `typecheck` script, version-bump script covering manifest/package/versions/CHANGELOG, aligned tag style, pinned `obsidian` types, newer esbuild/vitest, removal of the 2.7 MB dead data file.
 - [ ] Integration tests with recorded SSE fixtures (chunk splits, error events, max_tokens), and chat-lifecycle tests (note switch, edit, reload, sidebar session select, stop/resend).
 - [ ] Mobile readiness: gate CLI providers behind `Platform.isDesktop` and make the HTTP providers CORS-safe (depends on A8).

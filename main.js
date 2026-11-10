@@ -42,7 +42,7 @@ __export(main_exports, {
   writeGstackSkills: () => writeGstackSkills
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian22 = require("obsidian");
+var import_obsidian23 = require("obsidian");
 
 // src/getting-started.ts
 var GETTING_STARTED_NOTE = `# Welcome to ogstack \u2726
@@ -1476,6 +1476,8 @@ var SELECTION_SHARE = 0.25;
 var OMITTED_LIST_MAX = 20;
 var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set(["md", "txt"]);
 var CACHE_MAX_ENTRIES = 400;
+var SIBLING_DEPTH_EQUIVALENT = 2;
+var MAX_SHARED_TAG_WEIGHT = 5;
 var EXCLUDED_ACTIVE_PLACEHOLDER = "[This note is excluded from AI context by the user's privacy settings (excluded folder or private frontmatter). Its content was not shared.]";
 function noteTitle(path) {
   var _a;
@@ -1648,20 +1650,86 @@ function collectSectionScopes(app, active) {
   }
   return out;
 }
-function discover(app, active, settings, maxDepth, includeBacklinks, now) {
-  var _a, _b, _c, _d, _e, _f, _g, _h;
+function noteTags(app, file) {
+  var _a, _b, _c;
+  const out = /* @__PURE__ */ new Set();
+  const cache = (_b = (_a = app.metadataCache).getFileCache) == null ? void 0 : _b.call(_a, file);
+  if (!cache)
+    return out;
+  const add = (raw) => {
+    if (typeof raw !== "string")
+      return;
+    const t = raw.trim().replace(/^#+/, "").toLowerCase();
+    if (t)
+      out.add(t);
+  };
+  for (const t of (_c = cache.tags) != null ? _c : [])
+    add(t == null ? void 0 : t.tag);
+  const fm = cache.frontmatter;
+  if (fm) {
+    for (const key of ["tags", "tag"]) {
+      const v = fm[key];
+      if (Array.isArray(v))
+        v.forEach(add);
+      else if (typeof v === "string")
+        v.split(/[\s,]+/).forEach(add);
+    }
+  }
+  return out;
+}
+function listMarkdownFiles(app) {
+  var _a, _b;
+  const files = (_b = (_a = app.vault).getMarkdownFiles) == null ? void 0 : _b.call(_a);
+  return Array.isArray(files) ? files : [];
+}
+function findTagRelated(app, active) {
+  const mine = noteTags(app, active);
+  if (mine.size === 0)
+    return [];
+  const out = [];
+  for (const f of listMarkdownFiles(app)) {
+    if (f.path === active.path)
+      continue;
+    let shared = 0;
+    for (const t of noteTags(app, f))
+      if (mine.has(t))
+        shared++;
+    if (shared > 0)
+      out.push({ file: f, sharedTags: shared });
+  }
+  out.sort(
+    (a, b) => {
+      var _a, _b, _c, _d;
+      return b.sharedTags - a.sharedTags || ((_b = (_a = b.file.stat) == null ? void 0 : _a.mtime) != null ? _b : 0) - ((_d = (_c = a.file.stat) == null ? void 0 : _c.mtime) != null ? _d : 0) || (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0);
+    }
+  );
+  return out;
+}
+function dirOf(path) {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? "" : path.slice(0, i);
+}
+function findFolderSiblings(app, active) {
+  const dir = dirOf(active.path);
+  return listMarkdownFiles(app).filter((f) => {
+    var _a;
+    return f.path !== active.path && dirOf(f.path) === dir && ((_a = f.extension) != null ? _a : "").toLowerCase() === "md";
+  }).sort(
+    (a, b) => {
+      var _a, _b, _c, _d;
+      return ((_b = (_a = b.stat) == null ? void 0 : _a.mtime) != null ? _b : 0) - ((_d = (_c = a.stat) == null ? void 0 : _c.mtime) != null ? _d : 0) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+    }
+  ).map((file) => ({ file }));
+}
+function discover(app, active, settings, maxDepth, includeBacklinks, now, extras = {}) {
+  var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j;
   const resolved = (_a = app.metadataCache.resolvedLinks) != null ? _a : {};
   const visited = /* @__PURE__ */ new Set([active.path]);
   const found = /* @__PURE__ */ new Map();
   let excludedCount = 0;
   let capped = false;
-  const accept = (path) => {
-    if (visited.has(path))
-      return null;
-    visited.add(path);
-    const f = app.vault.getAbstractFileByPath(path);
-    if (!f || !(f instanceof import_obsidian2.TFile))
-      return null;
+  const acceptFile = (f) => {
+    visited.add(f.path);
     if (!isContextFile(f))
       return null;
     if (isExcluded(app, f, settings)) {
@@ -1669,6 +1737,16 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now) {
       return null;
     }
     return f;
+  };
+  const accept = (path) => {
+    if (visited.has(path))
+      return null;
+    const f = app.vault.getAbstractFileByPath(path);
+    if (!f || !(f instanceof import_obsidian2.TFile)) {
+      visited.add(path);
+      return null;
+    }
+    return acceptFile(f);
   };
   let frontier = [];
   for (const p of Object.keys((_b = resolved[active.path]) != null ? _b : {}))
@@ -1692,7 +1770,7 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now) {
         capped = true;
         break;
       }
-      found.set(file.path, { file, depth, backlink });
+      found.set(file.path, { file, depth, backlink, via: backlink ? "backlink" : "link" });
       if (depth < maxDepth) {
         for (const p of Object.keys((_c = resolved[file.path]) != null ? _c : {})) {
           if (!visited.has(p))
@@ -1701,6 +1779,35 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now) {
       }
     }
     frontier = next;
+  }
+  if (extras.tags || extras.folder) {
+    const addExtras = (list, via) => {
+      for (const item of list) {
+        if (capped)
+          return;
+        if (visited.has(item.file.path))
+          continue;
+        const file = acceptFile(item.file);
+        if (!file)
+          continue;
+        if (found.size >= BFS_NODE_CAP) {
+          capped = true;
+          return;
+        }
+        found.set(file.path, {
+          file,
+          depth: 1,
+          backlink: false,
+          via,
+          sharedTags: item.sharedTags,
+          scoreDepth: via === "folder" ? SIBLING_DEPTH_EQUIVALENT : void 0
+        });
+      }
+    };
+    if (extras.tags)
+      addExtras(findTagRelated(app, active), "tag");
+    if (extras.folder)
+      addExtras(findFolderSiblings(app, active), "folder");
   }
   const sources = /* @__PURE__ */ new Set([active.path, ...found.keys()]);
   const inbound = /* @__PURE__ */ new Map();
@@ -1715,21 +1822,27 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now) {
     if (info.backlink && !inbound.has(path))
       inbound.set(path, 1);
   }
+  for (const [path, info] of found) {
+    if (info.via === "tag")
+      inbound.set(path, Math.min(MAX_SHARED_TAG_WEIGHT, Math.max(1, (_f = info.sharedTags) != null ? _f : 1)));
+  }
   const scopes = collectSectionScopes(app, active);
   const candidates = [];
   for (const [path, info] of found) {
-    const linkCount = (_f = inbound.get(path)) != null ? _f : 1;
+    const linkCount = (_g = inbound.get(path)) != null ? _g : 1;
     const scope = scopes.get(path);
     candidates.push({
       file: info.file,
       depth: info.depth,
       backlink: info.backlink || void 0,
+      via: info.via,
+      sharedTags: info.via === "tag" ? info.sharedTags : void 0,
       linkCount,
-      sections: info.depth === 1 && Array.isArray(scope) ? scope : void 0,
+      sections: info.depth === 1 && info.via !== "tag" && info.via !== "folder" && Array.isArray(scope) ? scope : void 0,
       score: scoreCandidate({
-        depth: info.depth,
+        depth: (_h = info.scoreDepth) != null ? _h : info.depth,
         linkCount,
-        mtime: (_h = (_g = info.file.stat) == null ? void 0 : _g.mtime) != null ? _h : 0,
+        mtime: (_j = (_i = info.file.stat) == null ? void 0 : _i.mtime) != null ? _j : 0,
         decayDays: settings.contextDecayDays,
         now
       })
@@ -1740,6 +1853,9 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now) {
 }
 function sortCandidates(c) {
   c.sort((a, b) => b.score - a.score || (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
+}
+function withVia(reason, via) {
+  return via === "tag" || via === "folder" ? `${reason}; via ${via}` : reason;
 }
 async function fillLinkedNotes(app, items, available, signal) {
   var _a, _b;
@@ -1760,9 +1876,10 @@ async function fillLinkedNotes(app, items, available, signal) {
       annotation: item.annotation,
       summaryOnly: true,
       tokens,
-      backlink: item.backlink || void 0
+      backlink: item.backlink || void 0,
+      via: item.via
     });
-    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)" });
+    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)", via: item.via });
     remaining -= tokens + FRAME_OVERHEAD_TOKENS;
     return true;
   };
@@ -1772,9 +1889,15 @@ async function fillLinkedNotes(app, items, available, signal) {
     const title2 = noteTitle(path);
     const size = (_b = (_a = item.file.stat) == null ? void 0 : _a.size) != null ? _b : 0;
     const lowerBound = Math.ceil(size / 4);
-    const budgetDrop = (tokens2) => res.dropped.push({ path, title: title2, tokens: tokens2, reason: "token budget exhausted" });
+    const budgetDrop = (tokens2) => res.dropped.push({ path, title: title2, tokens: tokens2, reason: withVia("token budget exhausted", item.via), via: item.via });
     if (size > MAX_NOTE_BYTES) {
-      res.omitted.push({ path, title: title2, tokens: lowerBound, reason: `file too large (${Math.round(size / 1024)} KB)` });
+      res.omitted.push({
+        path,
+        title: title2,
+        tokens: lowerBound,
+        reason: withVia(`file too large (${Math.round(size / 1024)} KB)`, item.via),
+        via: item.via
+      });
       continue;
     }
     if (remaining < FRAME_OVERHEAD_TOKENS + MIN_NOTE_TOKENS) {
@@ -1791,7 +1914,13 @@ async function fillLinkedNotes(app, items, available, signal) {
     try {
       text = await readNoteText(app, item.file);
     } catch (e) {
-      res.omitted.push({ path, title: title2, tokens: lowerBound, reason: "could not be read" });
+      res.omitted.push({
+        path,
+        title: title2,
+        tokens: lowerBound,
+        reason: withVia("could not be read", item.via),
+        via: item.via
+      });
       continue;
     }
     throwIfAborted(signal);
@@ -1818,11 +1947,12 @@ async function fillLinkedNotes(app, items, available, signal) {
       depth: item.depth,
       annotation: item.annotation,
       backlink: item.backlink || void 0,
+      via: item.via,
       section
     };
     if (tokens + FRAME_OVERHEAD_TOKENS <= remaining) {
       res.linked.push({ ...base, content: text, tokens });
-      res.included.push({ path, title: title2, tokens, reason: "included" });
+      res.included.push({ path, title: title2, tokens, reason: "included", via: item.via });
       remaining -= tokens + FRAME_OVERHEAD_TOKENS;
       continue;
     }
@@ -1841,8 +1971,8 @@ async function fillLinkedNotes(app, items, available, signal) {
     }
     const cut = truncateToTokens(text, allowance);
     res.linked.push({ ...base, content: cut.text, tokens: cut.tokens, truncated: true });
-    res.included.push({ path, title: title2, tokens: cut.tokens, reason: "truncated to fit budget" });
-    res.truncated.push({ path, title: title2, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens` });
+    res.included.push({ path, title: title2, tokens: cut.tokens, reason: "truncated to fit budget", via: item.via });
+    res.truncated.push({ path, title: title2, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens`, via: item.via });
     remaining -= cut.tokens + FRAME_OVERHEAD_TOKENS;
   }
   res.used = Math.max(0, available) - remaining;
@@ -1852,7 +1982,7 @@ var cappedNoticeShown = /* @__PURE__ */ new Set();
 async function buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride, options) {
   var _a, _b, _c, _d;
   if (!activeFile) {
-    new import_obsidian2.Notice("gstack: open a note first");
+    new import_obsidian2.Notice("ogstack: open a note first");
     return null;
   }
   const opts = options != null ? options : {};
@@ -1881,7 +2011,10 @@ async function buildVaultContext(app, activeFile, settings, maxDepthOverride = 3
   }
   const activeText = (_c = opts.liveText) != null ? _c : await app.vault.cachedRead(activeFile);
   throwIfAborted(opts.signal);
-  const discovery = maxDepth >= 1 ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now) : { candidates: [], excludedCount: 0, capped: false };
+  const discovery = maxDepth >= 1 ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now, {
+    tags: !!opts.includeTags,
+    folder: !!opts.includeFolderSiblings
+  }) : { candidates: [], excludedCount: 0, capped: false };
   const { candidates } = discovery;
   if (discovery.capped && !cappedNoticeShown.has(activeFile.path)) {
     cappedNoticeShown.add(activeFile.path);
@@ -1911,6 +2044,7 @@ async function buildVaultContext(app, activeFile, settings, maxDepthOverride = 3
       score: c.score,
       depth: c.depth,
       backlink: c.backlink,
+      via: c.via,
       sections: c.sections
     })),
     linkedBudget,
@@ -1959,7 +2093,7 @@ ${escapeForFraming(ctx.selection)}
     const title2 = noteTitle(note.path);
     const score = note.score.toFixed(2);
     const annotation = (_a = note.annotation) != null ? _a : "";
-    const common = `title="${escapeAttr(title2)}" path="${escapeAttr(note.path)}" score="${score}" depth="${note.depth}"` + (note.backlink ? ` backlink="true"` : "") + (note.section ? ` section="${escapeAttr(note.section)}"` : "") + (note.truncated ? ` truncated="true"` : "");
+    const common = `title="${escapeAttr(title2)}" path="${escapeAttr(note.path)}" score="${score}" depth="${note.depth}"` + (note.backlink ? ` backlink="true"` : "") + (note.via === "tag" || note.via === "folder" ? ` via="${note.via}"` : "") + (note.section ? ` section="${escapeAttr(note.section)}"` : "") + (note.truncated ? ` truncated="true"` : "");
     if (note.summaryOnly && annotation) {
       parts.push(
         `<context ${common} annotation="${escapeAttr(annotation)}" summary-only="true">${escapeForFraming(annotation)}</context>`
@@ -1986,7 +2120,7 @@ function formatOmittedNotes(ctx) {
   if (entries.length === 0 && excluded === 0 && !ctx.capped)
     return "";
   const lines = [
-    "These notes are linked to the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing."
+    "These notes are linked to, or related to (shared tag or same folder), the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing."
   ];
   for (const e of entries.slice(0, OMITTED_LIST_MAX)) {
     lines.push(`- ${escapeForFraming(oneLine(e.path))} \u2014 ${escapeForFraming(oneLine(e.reason))}`);
@@ -3590,7 +3724,7 @@ function abortError2() {
   e.name = "AbortError";
   return e;
 }
-function dirOf(file) {
+function dirOf2(file) {
   const i = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
   return i > 0 ? file.slice(0, i) : void 0;
 }
@@ -3669,7 +3803,7 @@ var CliProvider = class {
       detached: !isWin,
       env: buildChildEnv(this.kind, (_e = this.options.env) != null ? _e : typeof process !== "undefined" ? process.env : {}, {
         platform,
-        binaryDir: binary === requestedName && isBareName ? void 0 : dirOf(binary),
+        binaryDir: binary === requestedName && isBareName ? void 0 : dirOf2(binary),
         maxOutputTokens: request.maxOutputTokens
       })
     };
@@ -6431,6 +6565,7 @@ async function refillWithScoutResults(ctx, scoutResults, app, highScoreThreshold
       score: scout ? scout.score : c.score,
       depth: c.depth,
       backlink: c.backlink,
+      via: c.via,
       sections: c.sections,
       annotation: scout ? `Scout: ${scout.annotation}` : void 0,
       lowPriority: scout ? scout.score < highScoreThreshold : false
@@ -10201,7 +10336,9 @@ var DEFAULT_SETTINGS = {
   gstackSkillsWritten: false,
   cloudDisclosureAccepted: false,
   sendKey: "enter",
-  disabledSkills: []
+  autoInsertReplies: false,
+  disabledSkills: [],
+  keysInSecretStorage: false
 };
 function stringMap(v) {
   const out = {};
@@ -10221,6 +10358,7 @@ function migrateSettings(raw) {
   merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
   merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
   merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
+  merged.keysInSecretStorage = src.keysInSecretStorage === true;
   const cap = Number(merged.agentMaxRunTokens);
   merged.agentMaxRunTokens = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
   const provider = merged.provider;
@@ -10462,6 +10600,51 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     this.plugin = plugin;
   }
   // Immediate write: dropdowns and toggles.
+  // "Keep API keys out of data.json" (audit A70). Only offered when this Obsidian has
+  // secret storage; otherwise it says so plainly. The status line is always shown.
+  renderKeyStorage(containerEl) {
+    var _a, _b;
+    const plugin = this.plugin;
+    const available = ((_a = plugin.secretStorageAvailable) == null ? void 0 : _a.call(plugin)) === true;
+    const inUse = ((_b = plugin.usesSecretStorage) == null ? void 0 : _b.call(plugin)) === true;
+    const status = containerEl.createEl("p", { cls: "setting-item-description gstack-key-storage-status" });
+    const setStatus = (text) => {
+      status.textContent = text;
+    };
+    const statusText = () => {
+      var _a2, _b2;
+      if (!available) {
+        return plugin.settings.keysInSecretStorage ? "Stored in data.json (synced with your vault). Secure storage was turned on, but this Obsidian does not offer it, so keys saved here go to data.json and keys held only in secret storage on another device are not loaded." : "Stored in data.json (synced with your vault by Git, Dropbox, iCloud and similar tools).";
+      }
+      if (inUse) {
+        const left = (_b2 = (_a2 = plugin.keysLeftInFile) == null ? void 0 : _a2.call(plugin)) != null ? _b2 : 0;
+        return left > 0 ? `Stored in secret storage, except ${left} key${left === 1 ? "" : "s"} that could not be moved and still ${left === 1 ? "sits" : "sit"} in data.json.` : "Stored in secret storage (local to this device, not in data.json).";
+      }
+      return "Stored in data.json (synced with your vault by Git, Dropbox, iCloud and similar tools).";
+    };
+    setStatus(`Key storage: ${statusText()}`);
+    if (!available) {
+      containerEl.createEl("p", {
+        cls: "setting-item-description gstack-key-storage-note",
+        text: "Your version of Obsidian does not offer secret storage to plugins, so ogstack cannot keep keys anywhere else. Exclude data.json from any sync you use, or update Obsidian and come back."
+      });
+      return;
+    }
+    new import_obsidian15.Setting(containerEl).setName("Keep API keys out of data.json").setDesc(
+      "Stores your API keys in Obsidian's secret storage instead of the plugin's data.json, so they are not copied by tools that sync your vault. Keys stay on this device: on another device you enter them again. Turning it off writes the keys back into data.json."
+    ).addToggle((toggle) => {
+      toggle.setValue(plugin.settings.keysInSecretStorage === true).onChange(async (value) => {
+        var _a2;
+        const result = await ((_a2 = plugin.setKeysInSecretStorage) == null ? void 0 : _a2.call(plugin, value));
+        if (!result || !result.ok) {
+          toggle.setValue(plugin.settings.keysInSecretStorage === true);
+          setStatus("Key storage: could not change this setting.");
+          return;
+        }
+        this.display();
+      });
+    });
+  }
   saveNow() {
     void this.plugin.saveSettings();
   }
@@ -10645,6 +10828,7 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
       text: secure ? "Your API keys are kept in Obsidian's secret storage, not in data.json." : "\u26A0 Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key \u2014 exclude this file if you share the vault."
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
+    this.renderKeyStorage(containerEl);
     if (!isDesktop()) {
       containerEl.createEl("p", { cls: "setting-item-description gstack-cli-mobile-note", text: CLI_DESKTOP_NOTE });
     }
@@ -10909,6 +11093,14 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     containerEl.createEl("p", {
       cls: "setting-item-description",
       text: "Replies appear in the chat window. Use Insert at cursor, Append or Copy on a reply to move it into a note. Only skills that set auto_insert: true in their SKILL.md write straight into the note, and those follow their own output: setting (inline at the cursor, or a new note)."
+    });
+    new import_obsidian15.Setting(containerEl).setName("Auto-insert replies").setDesc(
+      "When ON, each finished reply is added to the note your chat is attached to without you pressing Insert or Append. When OFF (default), nothing is written to your notes until you choose Insert at cursor, Append or Copy on a reply."
+    ).addToggle((toggle) => {
+      toggle.setValue(settings.autoInsertReplies).onChange((value) => {
+        settings.autoInsertReplies = value;
+        this.saveNow();
+      });
     });
     new import_obsidian15.Setting(containerEl).setName("Skills").setHeading();
     new import_obsidian15.Setting(containerEl).setName("Install gstack skills (optional)").setDesc("Downloads a pinned set of community skills from github.com/garrytan/gstack after showing you the list. Nothing is installed automatically.").addButton((btn) => {
@@ -11887,12 +12079,12 @@ function parseSKILL(content, sourcePath) {
   var _a, _b, _c, _d;
   const parsed = parseFrontmatter(content);
   if (!parsed) {
-    console.warn(`gstack: malformed SKILL.md frontmatter at ${sourcePath}`);
+    console.warn(`ogstack: malformed SKILL.md frontmatter at ${sourcePath}`);
     return null;
   }
   const { fm, body } = parsed;
   if (!fm.name || !fm.description) {
-    console.warn(`gstack: SKILL.md at ${sourcePath} missing required fields (name, description)`);
+    console.warn(`ogstack: SKILL.md at ${sourcePath} missing required fields (name, description)`);
     return null;
   }
   const output = fm.output === "new-note" ? "new-note" : fm.output === "inline" ? "inline" : void 0;
@@ -12185,8 +12377,344 @@ async function discoverSkillFiles(app, folder, depth) {
   return out;
 }
 
-// src/import-skill-modal.ts
+// src/skills/github.ts
 var import_obsidian19 = require("obsidian");
+
+// src/skills/hash.ts
+function toHex(buf) {
+  const bytes = new Uint8Array(buf);
+  let out = "";
+  for (let i = 0; i < bytes.length; i++)
+    out += bytes[i].toString(16).padStart(2, "0");
+  return out;
+}
+function utf8Bytes(text) {
+  return new TextEncoder().encode(text);
+}
+function subtle() {
+  const s = typeof crypto !== "undefined" ? crypto.subtle : void 0;
+  if (!s)
+    throw new Error("Web Crypto is not available in this environment");
+  return s;
+}
+async function sha256Hex(data) {
+  const bytes = typeof data === "string" ? utf8Bytes(data) : data;
+  return toHex(await subtle().digest("SHA-256", bytes));
+}
+async function gitBlobSha(data) {
+  const bytes = typeof data === "string" ? utf8Bytes(data) : data;
+  const header = utf8Bytes(`blob ${bytes.length}\0`);
+  const all = new Uint8Array(header.length + bytes.length);
+  all.set(header, 0);
+  all.set(bytes, header.length);
+  return toHex(await subtle().digest("SHA-1", all));
+}
+function isFullSha(s) {
+  return typeof s === "string" && /^[0-9a-f]{40}$/.test(s);
+}
+
+// src/skills/manifest.ts
+var MANIFEST_FILE = ".ogstack-manifest.json";
+var MANIFEST_VERSION = 1;
+var AGENT_ROOT = "_agent";
+var REPO_RX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+var REPO_PATH_RX = /^[A-Za-z0-9._/-]+$/;
+var HEX64_RX = /^[0-9a-f]{64}$/;
+function isRepoSlug(s) {
+  return typeof s === "string" && REPO_RX.test(s) && s.split("/").every((p) => p !== "." && p !== "..");
+}
+function isSafeRepoPath(p) {
+  return typeof p === "string" && p.length > 0 && p.length <= 300 && REPO_PATH_RX.test(p) && !p.includes("..") && !p.startsWith("/");
+}
+function isSafeVaultPath(p) {
+  return typeof p === "string" && p.startsWith(`${AGENT_ROOT}/`) && p.length <= 400 && REPO_PATH_RX.test(p) && !p.includes("..");
+}
+function parseFile(raw) {
+  if (!raw || typeof raw !== "object")
+    return null;
+  const f = raw;
+  if (typeof f.name !== "string" || !isSafeRepoPath(f.path) || !isSafeVaultPath(f.installedPath))
+    return null;
+  if (typeof f.sha256 !== "string" || !HEX64_RX.test(f.sha256))
+    return null;
+  const blob = f.blobSha === null || f.blobSha === void 0 ? null : f.blobSha;
+  if (blob !== null && !isFullSha(blob))
+    return null;
+  if (!isFullSha(f.commit) || typeof f.installedAt !== "string")
+    return null;
+  return {
+    name: f.name,
+    path: f.path,
+    installedPath: f.installedPath,
+    sha256: f.sha256,
+    blobSha: blob,
+    size: typeof f.size === "number" && f.size >= 0 ? f.size : 0,
+    commit: f.commit,
+    installedAt: f.installedAt
+  };
+}
+function parseManifest(text) {
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    return null;
+  }
+  if (!raw || typeof raw !== "object")
+    return null;
+  const m = raw;
+  if (m.version !== MANIFEST_VERSION)
+    return null;
+  if (!isRepoSlug(m.repo))
+    return null;
+  if (!isFullSha(m.commit))
+    return null;
+  if (!Array.isArray(m.files))
+    return null;
+  const files = [];
+  for (const f of m.files) {
+    const parsed = parseFile(f);
+    if (parsed)
+      files.push(parsed);
+  }
+  return {
+    version: MANIFEST_VERSION,
+    repo: m.repo,
+    commit: m.commit,
+    installedAt: typeof m.installedAt === "string" ? m.installedAt : "",
+    files
+  };
+}
+function mergeManifest(prev, repo, commit, written, now) {
+  const keep = prev && prev.repo === repo ? prev.files : [];
+  const byPath = /* @__PURE__ */ new Map();
+  for (const f of keep)
+    byPath.set(f.installedPath, f);
+  for (const f of written)
+    byPath.set(f.installedPath, f);
+  const files = [...byPath.values()].sort((a, b) => a.installedPath.localeCompare(b.installedPath));
+  return { version: MANIFEST_VERSION, repo, commit, installedAt: now, files };
+}
+function serializeManifest(m) {
+  return JSON.stringify(m, null, 2) + "\n";
+}
+async function readManifest(adapter, manifestPath) {
+  try {
+    if (!await adapter.exists(manifestPath))
+      return null;
+    return parseManifest(await adapter.read(manifestPath));
+  } catch (e) {
+    return null;
+  }
+}
+async function writeManifest(adapter, manifestPath, m) {
+  await adapter.write(manifestPath, serializeManifest(m));
+}
+function dirname(p) {
+  const i = p.lastIndexOf("/");
+  return i < 0 ? "" : p.slice(0, i);
+}
+async function findManifestFor(adapter, filePath, cache) {
+  let dir = dirname(filePath);
+  while (dir && (dir === AGENT_ROOT || dir.startsWith(`${AGENT_ROOT}/`))) {
+    const manifestPath = `${dir}/${MANIFEST_FILE}`;
+    let manifest = cache == null ? void 0 : cache.get(manifestPath);
+    if (manifest === void 0) {
+      manifest = await readManifest(adapter, manifestPath);
+      cache == null ? void 0 : cache.set(manifestPath, manifest);
+    }
+    if (manifest) {
+      const entry2 = manifest.files.find((f) => f.installedPath === filePath);
+      if (entry2)
+        return { manifestPath, manifest, entry: entry2 };
+    }
+    if (dir === AGENT_ROOT)
+      break;
+    dir = dirname(dir);
+  }
+  return null;
+}
+function describeManifestPlan(opts) {
+  const { repo, commit, folder, fileCount, verifiableCount } = opts;
+  const lines = [
+    `Pinned commit: ${commit} (${repo}). Not a branch, so the files cannot change under you.`,
+    verifiableCount === fileCount ? `All ${fileCount} files are checked against git's own hash after download; any file that differs is refused.` : `${verifiableCount} of ${fileCount} files can be checked against git's own hash after download; a file that differs is refused.`,
+    `A manifest (${folder}/${MANIFEST_FILE}) will list each file with its SHA-256 and the install time, so later updates can show a diff.`
+  ];
+  return lines;
+}
+
+// src/skills/github.ts
+function assertRepo(repo, sha) {
+  if (!isRepoSlug(repo))
+    throw new Error("invalid repository name");
+  if (!isFullSha(sha))
+    throw new Error("a full 40-character commit SHA is required");
+}
+async function fetchRepoTree(repo, sha) {
+  assertRepo(repo, sha);
+  const res = await (0, import_obsidian19.requestUrl)({
+    url: `https://api.github.com/repos/${repo}/git/trees/${sha}?recursive=1`,
+    headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
+  });
+  const body = res.json;
+  if (!body || !Array.isArray(body.tree))
+    throw new Error("unexpected GitHub response");
+  return body.tree;
+}
+async function fetchRepoFile(repo, sha, path) {
+  assertRepo(repo, sha);
+  if (!isSafeRepoPath(path))
+    throw new Error("unsafe file path");
+  const res = await (0, import_obsidian19.requestUrl)({ url: `https://raw.githubusercontent.com/${repo}/${sha}/${path}` });
+  const buf = res.arrayBuffer;
+  if (buf && typeof buf.byteLength === "number") {
+    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(buf);
+  }
+  return res.text;
+}
+async function checkBlob(content, expected) {
+  if (!expected)
+    return "unverified";
+  return await gitBlobSha(content) === expected ? "ok" : "mismatch";
+}
+
+// src/skills/gstack.ts
+var GSTACK_REPO = { owner: "garrytan", repo: "gstack" };
+var GSTACK_REPO_SLUG = `${GSTACK_REPO.owner}/${GSTACK_REPO.repo}`;
+var GSTACK_PINNED_SHA = "f0cd9f8c4b453c1eadd714e4149174ee01179eae";
+var GSTACK_MAX_SKILLS = 80;
+var GSTACK_MAX_SKILL_BYTES = 64 * 1024;
+var GSTACK_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+var GSTACK_FOLDER = `${CUSTOM_SKILLS_FOLDER}/gstack`;
+var GSTACK_MANIFEST_PATH = `${GSTACK_FOLDER}/${MANIFEST_FILE}`;
+var GSTACK_RESERVED = /* @__PURE__ */ new Set(["research", "plan", "campaign", "outline", "review"]);
+var SKILL_NAME_RX2 = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
+var SAFE_PATH_RX = /^[A-Za-z0-9._/-]+$/;
+function planGstackInstall(tree) {
+  var _a;
+  const entries = [];
+  let skipped = 0;
+  let total = 0;
+  for (const e of tree) {
+    if (e.type !== "blob" || !e.path.endsWith("/SKILL.md") || e.path === "SKILL.md")
+      continue;
+    if (e.path.startsWith("test/"))
+      continue;
+    const parts = e.path.split("/");
+    const name = (_a = parts[parts.length - 2]) != null ? _a : "";
+    if (GSTACK_RESERVED.has(name))
+      continue;
+    const size = typeof e.size === "number" ? e.size : 0;
+    if (!SKILL_NAME_RX2.test(name) || !SAFE_PATH_RX.test(e.path) || e.path.includes("..") || size > GSTACK_MAX_SKILL_BYTES || entries.length >= GSTACK_MAX_SKILLS || total + size > GSTACK_MAX_TOTAL_BYTES) {
+      skipped++;
+      continue;
+    }
+    total += size;
+    const entry2 = { path: e.path, name, size };
+    if (typeof e.sha === "string" && /^[0-9a-f]{40}$/.test(e.sha))
+      entry2.sha = e.sha;
+    entries.push(entry2);
+  }
+  entries.sort((a, b) => a.path.localeCompare(b.path));
+  return { entries, skipped };
+}
+function parseSkillName(content) {
+  const m = content.match(/^---\r?\n[\s\S]*?^name:\s*(.+?)\s*$/m);
+  if (!m)
+    return null;
+  const name = m[1].trim().replace(/^["']|["']$/g, "");
+  if (GSTACK_RESERVED.has(name) || !SKILL_NAME_RX2.test(name))
+    return null;
+  return name;
+}
+async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
+  return planGstackInstall(await fetchRepoTree(GSTACK_REPO_SLUG, sha));
+}
+async function fetchGstackFile(path, sha = GSTACK_PINNED_SHA) {
+  return fetchRepoFile(GSTACK_REPO_SLUG, sha, path);
+}
+function describeGstackInstall(plan, commit = GSTACK_PINNED_SHA) {
+  return describeManifestPlan({
+    repo: GSTACK_REPO_SLUG,
+    commit,
+    folder: GSTACK_FOLDER,
+    fileCount: plan.entries.length,
+    verifiableCount: plan.entries.filter((e) => !!e.sha).length
+  });
+}
+async function writeGstackSkills(app, entries, fetchText = fetchGstackFile, opts = {}) {
+  var _a, _b;
+  const commit = (_a = opts.commit) != null ? _a : GSTACK_PINNED_SHA;
+  const now = (_b = opts.now) != null ? _b : () => (/* @__PURE__ */ new Date()).toISOString();
+  const adapter = app.vault.adapter;
+  if (!await adapter.exists(GSTACK_FOLDER)) {
+    try {
+      await adapter.mkdir(GSTACK_FOLDER);
+    } catch (e) {
+    }
+  }
+  let written = 0;
+  let skipped = 0;
+  const mismatched = [];
+  const files = [];
+  for (const entry2 of entries) {
+    try {
+      const content = await fetchText(entry2.path);
+      if (content.length > GSTACK_MAX_SKILL_BYTES) {
+        skipped++;
+        continue;
+      }
+      const name = parseSkillName(content);
+      if (!name) {
+        skipped++;
+        continue;
+      }
+      const check = await checkBlob(content, entry2.sha);
+      if (check === "mismatch") {
+        mismatched.push(entry2.path);
+        continue;
+      }
+      const dir = `${GSTACK_FOLDER}/${name}`;
+      const file = `${dir}/SKILL.md`;
+      if (await adapter.exists(file)) {
+        skipped++;
+        continue;
+      }
+      if (!await adapter.exists(dir)) {
+        try {
+          await adapter.mkdir(dir);
+        } catch (e) {
+        }
+      }
+      await adapter.write(file, content);
+      written++;
+      files.push({
+        name,
+        path: entry2.path,
+        installedPath: file,
+        sha256: await sha256Hex(content),
+        blobSha: check === "ok" ? entry2.sha : null,
+        size: new TextEncoder().encode(content).length,
+        commit,
+        installedAt: now()
+      });
+    } catch (e) {
+      skipped++;
+    }
+  }
+  return { written, skipped, mismatched, files };
+}
+async function saveGstackManifest(app, files, commit = GSTACK_PINNED_SHA, now = (/* @__PURE__ */ new Date()).toISOString()) {
+  if (files.length === 0)
+    return;
+  const adapter = app.vault.adapter;
+  const prev = await readManifest(adapter, GSTACK_MANIFEST_PATH);
+  await writeManifest(adapter, GSTACK_MANIFEST_PATH, mergeManifest(prev, GSTACK_REPO_SLUG, commit, files, now));
+}
+
+// src/import-skill-modal.ts
+var import_obsidian20 = require("obsidian");
 var AGENT_FOLDER2 = "_agent";
 var SKIP_BASENAMES = /* @__PURE__ */ new Set([
   "readme",
@@ -12240,7 +12768,7 @@ function encodePath(path) {
   return path.split("/").map(encodeURIComponent).join("/");
 }
 var WRITE_TOOLS = /* @__PURE__ */ new Set(["write_note", "append_note"]);
-var ImportSkillModal = class extends import_obsidian19.Modal {
+var ImportSkillModal = class extends import_obsidian20.Modal {
   constructor(app, onImported) {
     super(app);
     this.scanCancelled = false;
@@ -12624,7 +13152,7 @@ var ImportSkillModal = class extends import_obsidian19.Modal {
     const rawUrl = githubUrlToRaw(url);
     if (!rawUrl)
       throw new Error("Not a recognized GitHub URL");
-    const res = await (0, import_obsidian19.requestUrl)({ url: rawUrl });
+    const res = await (0, import_obsidian20.requestUrl)({ url: rawUrl });
     if (res.status !== 200)
       throw new Error(`HTTP ${res.status}`);
     const content = res.text;
@@ -12647,7 +13175,7 @@ var ImportSkillModal = class extends import_obsidian19.Modal {
     this.lastScanNote = "";
     let repoRes;
     try {
-      repoRes = await (0, import_obsidian19.requestUrl)({ url: `https://api.github.com/repos/${encRepo}` });
+      repoRes = await (0, import_obsidian20.requestUrl)({ url: `https://api.github.com/repos/${encRepo}` });
     } catch (e) {
       throw new Error(`Network error reaching GitHub \u2014 check your connection. (${e.message})`);
     }
@@ -12666,7 +13194,7 @@ var ImportSkillModal = class extends import_obsidian19.Modal {
     }
     const defaultBranch = (_b = repoRes.json.default_branch) != null ? _b : "main";
     const encBranch = encodeURIComponent(defaultBranch);
-    const treeRes = await (0, import_obsidian19.requestUrl)({
+    const treeRes = await (0, import_obsidian20.requestUrl)({
       url: `https://api.github.com/repos/${encRepo}/git/trees/${encBranch}?recursive=1`
     });
     if (treeRes.status !== 200) {
@@ -12688,7 +13216,7 @@ var ImportSkillModal = class extends import_obsidian19.Modal {
       setStatus(`Scanning ${i + 1}/${candidates.length} \xB7 ${discovered.length} skill${discovered.length === 1 ? "" : "s"} found: ${filePath}`);
       try {
         const rawUrl = `https://raw.githubusercontent.com/${encRepo}/${encBranch}/${encodePath(filePath)}`;
-        const res = await (0, import_obsidian19.requestUrl)({ url: rawUrl });
+        const res = await (0, import_obsidian20.requestUrl)({ url: rawUrl });
         if (res.status !== 200)
           continue;
         const skill = parseSKILL(res.text, filePath);
@@ -12718,25 +13246,253 @@ var ImportSkillModal = class extends import_obsidian19.Modal {
 };
 
 // src/manage-skills-modal.ts
-var import_obsidian20 = require("obsidian");
+var import_obsidian21 = require("obsidian");
+
+// src/skills/diff.ts
+var MAX_CELLS = 4e6;
+function splitLines(text) {
+  if (text === "")
+    return [];
+  const lines = text.split("\n");
+  if (lines[lines.length - 1] === "")
+    lines.pop();
+  return lines;
+}
+function diffLines(oldText, newText) {
+  const a = splitLines(oldText.replace(/\r\n/g, "\n"));
+  const b = splitLines(newText.replace(/\r\n/g, "\n"));
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start])
+    start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+  const ops = [];
+  for (let i = 0; i < start; i++)
+    ops.push({ type: "eq", line: a[i] });
+  const midA = a.slice(start, endA);
+  const midB = b.slice(start, endB);
+  const n = midA.length;
+  const m = midB.length;
+  if (n === 0 || m === 0 || (n + 1) * (m + 1) > MAX_CELLS) {
+    for (const l of midA)
+      ops.push({ type: "del", line: l });
+    for (const l of midB)
+      ops.push({ type: "add", line: l });
+  } else {
+    const w = m + 1;
+    const lcs = new Uint32Array((n + 1) * w);
+    for (let i2 = n - 1; i2 >= 0; i2--) {
+      for (let j2 = m - 1; j2 >= 0; j2--) {
+        lcs[i2 * w + j2] = midA[i2] === midB[j2] ? lcs[(i2 + 1) * w + j2 + 1] + 1 : Math.max(lcs[(i2 + 1) * w + j2], lcs[i2 * w + j2 + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (midA[i] === midB[j]) {
+        ops.push({ type: "eq", line: midA[i] });
+        i++;
+        j++;
+      } else if (lcs[(i + 1) * w + j] >= lcs[i * w + j + 1]) {
+        ops.push({ type: "del", line: midA[i] });
+        i++;
+      } else {
+        ops.push({ type: "add", line: midB[j] });
+        j++;
+      }
+    }
+    while (i < n)
+      ops.push({ type: "del", line: midA[i++] });
+    while (j < m)
+      ops.push({ type: "add", line: midB[j++] });
+  }
+  for (let i = endA; i < a.length; i++)
+    ops.push({ type: "eq", line: a[i] });
+  return ops;
+}
+function diffStats2(ops) {
+  let added = 0;
+  let removed = 0;
+  for (const o of ops) {
+    if (o.type === "add")
+      added++;
+    else if (o.type === "del")
+      removed++;
+  }
+  return { added, removed };
+}
+function unifiedDiff(oldText, newText, opts = {}) {
+  var _a, _b, _c;
+  const context = Math.max(0, (_a = opts.context) != null ? _a : 3);
+  const ops = diffLines(oldText, newText);
+  if (!ops.some((o2) => o2.type !== "eq"))
+    return "";
+  const keep = new Array(ops.length).fill(false);
+  for (let i2 = 0; i2 < ops.length; i2++) {
+    if (ops[i2].type === "eq")
+      continue;
+    for (let k = Math.max(0, i2 - context); k <= Math.min(ops.length - 1, i2 + context); k++)
+      keep[k] = true;
+  }
+  const oldNo = [];
+  const newNo = [];
+  let o = 1;
+  let n = 1;
+  for (const op of ops) {
+    oldNo.push(o);
+    newNo.push(n);
+    if (op.type !== "add")
+      o++;
+    if (op.type !== "del")
+      n++;
+  }
+  const out = [`--- ${(_b = opts.oldLabel) != null ? _b : "installed"}`, `+++ ${(_c = opts.newLabel) != null ? _c : "update"}`];
+  let i = 0;
+  while (i < ops.length) {
+    if (!keep[i]) {
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < ops.length && keep[j])
+      j++;
+    const hunk = ops.slice(i, j);
+    const oldCount = hunk.filter((x) => x.type !== "add").length;
+    const newCount = hunk.filter((x) => x.type !== "del").length;
+    const oldStart = oldCount === 0 ? oldNo[i] - 1 : oldNo[i];
+    const newStart = newCount === 0 ? newNo[i] - 1 : newNo[i];
+    out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
+    for (const x of hunk)
+      out.push((x.type === "add" ? "+" : x.type === "del" ? "-" : " ") + x.line);
+    i = j;
+  }
+  return out.join("\n");
+}
+
+// src/skills/update.ts
+var defaultUpdateDeps = {
+  // Only the commit this plugin release pins is ever offered. A branch head is a moving
+  // target nobody reviewed, so it is not used.
+  resolveTarget: (ref) => ref.manifest.repo === GSTACK_REPO_SLUG ? GSTACK_PINNED_SHA : null,
+  fetchTree: fetchRepoTree,
+  fetchFile: fetchRepoFile,
+  now: () => (/* @__PURE__ */ new Date()).toISOString()
+};
+async function checkSkillUpdate(app, ref, deps = defaultUpdateDeps) {
+  const { manifest, entry: entry2 } = ref;
+  const adapter = app.vault.adapter;
+  try {
+    const commit = deps.resolveTarget(ref);
+    if (!commit)
+      return { kind: "no-target" };
+    if (!isSafeRepoPath(entry2.path))
+      return { kind: "error", message: "the manifest lists an unsafe path" };
+    let local;
+    try {
+      local = await adapter.read(entry2.installedPath);
+    } catch (e) {
+      return { kind: "error", message: `could not read ${entry2.installedPath}` };
+    }
+    const localHash = await sha256Hex(local);
+    const locallyEdited = localHash !== entry2.sha256;
+    const tree = await deps.fetchTree(manifest.repo, commit);
+    const node = tree.find((t) => t.type === "blob" && t.path === entry2.path);
+    if (!node)
+      return { kind: "missing-upstream", commit };
+    if (typeof node.size === "number" && node.size > GSTACK_MAX_SKILL_BYTES) {
+      return { kind: "error", message: "the updated file is larger than the 64 KB limit" };
+    }
+    const remote = await deps.fetchFile(manifest.repo, commit, entry2.path);
+    if (remote.length > GSTACK_MAX_SKILL_BYTES) {
+      return { kind: "error", message: "the updated file is larger than the 64 KB limit" };
+    }
+    const check = await checkBlob(remote, node.sha);
+    if (check === "mismatch") {
+      return { kind: "error", message: "the downloaded file does not match GitHub's hash for that commit, so it was refused" };
+    }
+    const parsed = parseSKILL(remote, entry2.path);
+    if (!parsed || parsed.name !== entry2.name) {
+      return { kind: "error", message: "the updated file is not a valid skill with the same name, so it was refused" };
+    }
+    const remoteHash = await sha256Hex(remote);
+    if (remoteHash === localHash)
+      return { kind: "up-to-date", commit, locallyEdited };
+    const ops = diffLines(local, remote);
+    const { added, removed } = diffStats2(ops);
+    return {
+      kind: "available",
+      commit,
+      remote,
+      remoteHash,
+      blobSha: check === "ok" ? node.sha : null,
+      localHash,
+      locallyEdited,
+      newerCommit: commit !== entry2.commit,
+      diff: unifiedDiff(local, remote, {
+        oldLabel: `installed (${entry2.commit.slice(0, 7)})${locallyEdited ? ", edited" : ""}`,
+        newLabel: `update (${commit.slice(0, 7)})`
+      }),
+      added,
+      removed
+    };
+  } catch (e) {
+    return { kind: "error", message: e.message || "request failed" };
+  }
+}
+async function applySkillUpdate(app, ref, update, deps = defaultUpdateDeps) {
+  const adapter = app.vault.adapter;
+  const current = await adapter.read(ref.entry.installedPath);
+  if (await sha256Hex(current) !== update.localHash) {
+    throw new Error("the skill changed while you were reviewing. Check for updates again.");
+  }
+  await adapter.write(ref.entry.installedPath, update.remote);
+  const now = deps.now();
+  const next = {
+    ...ref.manifest,
+    files: ref.manifest.files.map(
+      (f) => f.installedPath === ref.entry.installedPath ? {
+        ...f,
+        sha256: update.remoteHash,
+        blobSha: update.blobSha,
+        size: new TextEncoder().encode(update.remote).length,
+        commit: update.commit,
+        installedAt: now
+      } : f
+    )
+  };
+  await writeManifest(adapter, ref.manifestPath, next);
+}
+
+// src/manage-skills-modal.ts
 var AGENT_FOLDER3 = CUSTOM_SKILLS_FOLDER;
-function dirname(path) {
+function dirname2(path) {
   const i = path.lastIndexOf("/");
   return i < 0 ? "" : path.slice(0, i);
 }
 function basename2(path) {
   return path.slice(path.lastIndexOf("/") + 1);
 }
-var ManageSkillsModal = class extends import_obsidian20.Modal {
-  constructor(app, onChanged, host) {
+var ManageSkillsModal = class extends import_obsidian21.Modal {
+  constructor(app, onChanged, host, updateDeps = {}) {
     super(app);
     this.confirmingPath = null;
     this.renderToken = 0;
+    this.closed = false;
+    // Skills that were installed with a manifest (source repo + path + hash), by file path.
+    this.manifestRefs = /* @__PURE__ */ new Map();
+    this.updateViews = /* @__PURE__ */ new Map();
     this.onChanged = onChanged;
     this.host = host;
+    this.updateDeps = { ...defaultUpdateDeps, ...updateDeps };
   }
   async onOpen() {
+    this.closed = false;
     this.confirmingPath = null;
+    this.updateViews.clear();
     await this.render();
   }
   // The only place the modal draws. Every state change (delete, enable/disable,
@@ -12745,8 +13501,10 @@ var ManageSkillsModal = class extends import_obsidian20.Modal {
     var _a, _b;
     const token = ++this.renderToken;
     const skills = await this.scan();
+    const refs = await this.loadManifestRefs(skills);
     if (token !== this.renderToken)
       return;
+    this.manifestRefs = refs;
     const { contentEl } = this;
     contentEl.empty();
     contentEl.addClass("gstack-manage-skills-modal");
@@ -12817,6 +13575,12 @@ var ManageSkillsModal = class extends import_obsidian20.Modal {
         cls: "gstack-manage-skills-path"
       });
     }
+    const ref = this.manifestRefs.get(skill.filePath);
+    const view = this.updateViews.get(skill.filePath);
+    if (ref && view && this.confirmingPath !== skill.filePath) {
+      this.renderUpdatePanel(row, info, skill, ref, view);
+      return;
+    }
     if (this.confirmingPath === skill.filePath) {
       const target = (_a = skill.folderPath) != null ? _a : skill.filePath;
       info.createEl("div", {
@@ -12852,6 +13616,13 @@ var ManageSkillsModal = class extends import_obsidian20.Modal {
         await this.render();
       });
     }
+    if (ref) {
+      const checkBtn = actions.createEl("button", { text: "Check for updates", cls: "gstack-manage-skills-btn" });
+      checkBtn.setAttribute("aria-label", `Check for updates to ${skill.name}`);
+      checkBtn.addEventListener("click", async () => {
+        await this.runCheck(skill, ref);
+      });
+    }
     const openBtn = actions.createEl("button", { text: "Open", cls: "gstack-manage-skills-btn" });
     openBtn.setAttribute("aria-label", `Open ${skill.name} SKILL.md`);
     openBtn.addEventListener("click", () => {
@@ -12864,6 +13635,116 @@ var ManageSkillsModal = class extends import_obsidian20.Modal {
       this.confirmingPath = skill.filePath;
       await this.render();
     });
+  }
+  // Which skills have a manifest entry. Manifests are read once per folder per render.
+  async loadManifestRefs(skills) {
+    const out = /* @__PURE__ */ new Map();
+    const cache = /* @__PURE__ */ new Map();
+    for (const s of skills) {
+      try {
+        const ref = await findManifestFor(this.app.vault.adapter, s.filePath, cache);
+        if (ref)
+          out.set(s.filePath, ref);
+      } catch (e) {
+      }
+    }
+    return out;
+  }
+  async runCheck(skill, ref) {
+    this.updateViews.set(skill.filePath, { kind: "checking" });
+    await this.render();
+    const result = await checkSkillUpdate(this.app, ref, this.updateDeps);
+    if (this.closed)
+      return;
+    this.updateViews.set(skill.filePath, { kind: "result", result });
+    await this.render();
+  }
+  async runApply(skill, ref, update) {
+    this.updateViews.set(skill.filePath, { kind: "applying" });
+    await this.render();
+    try {
+      await applySkillUpdate(this.app, ref, update, this.updateDeps);
+      if (this.closed)
+        return;
+      this.updateViews.set(skill.filePath, {
+        kind: "done",
+        message: `Updated to commit ${update.commit.slice(0, 7)}.`
+      });
+      this.onChanged();
+    } catch (err2) {
+      if (this.closed)
+        return;
+      this.updateViews.set(skill.filePath, {
+        kind: "result",
+        result: { kind: "error", message: `could not update: ${err2.message}` }
+      });
+    }
+    await this.render();
+  }
+  renderUpdatePanel(row, info, skill, ref, view) {
+    const panel = info.createDiv({ cls: "gstack-manage-skills-update" });
+    const actions = row.createDiv({ cls: "gstack-manage-skills-actions" });
+    const close = (label) => {
+      const b = actions.createEl("button", { text: label, cls: "gstack-manage-skills-btn" });
+      b.addEventListener("click", async () => {
+        this.updateViews.delete(skill.filePath);
+        await this.render();
+      });
+    };
+    if (view.kind === "checking") {
+      panel.createEl("div", { text: "Checking GitHub\u2026", cls: "gstack-manage-skills-desc-line" });
+      return;
+    }
+    if (view.kind === "applying") {
+      panel.createEl("div", { text: "Updating\u2026", cls: "gstack-manage-skills-desc-line" });
+      return;
+    }
+    if (view.kind === "done") {
+      panel.createEl("div", { text: view.message, cls: "gstack-manage-skills-desc-line" });
+      close("Done");
+      return;
+    }
+    const r = view.result;
+    if (r.kind === "available") {
+      panel.createEl("div", {
+        text: `Update available: commit ${ref.entry.commit.slice(0, 7)} to ${r.commit.slice(0, 7)} (+${r.added} -${r.removed} lines). Review the changes; nothing is written until you confirm.`,
+        cls: "gstack-manage-skills-desc-line"
+      });
+      if (r.locallyEdited) {
+        panel.createEl("div", {
+          text: "Warning: you have edited this skill since it was installed. Updating replaces your edits with the downloaded version.",
+          cls: "gstack-manage-skills-warning"
+        });
+      }
+      const pre = panel.createEl("pre", { cls: "gstack-manage-skills-diff" });
+      for (const line of r.diff.split("\n")) {
+        const kind = line.startsWith("@@") ? "hunk" : line.startsWith("+++") || line.startsWith("---") ? "meta" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
+        pre.createEl("div", { text: line, cls: `gstack-diff-line gstack-diff-${kind}` });
+      }
+      const apply = actions.createEl("button", {
+        text: r.locallyEdited ? "Overwrite my edits and update" : "Apply update",
+        cls: r.locallyEdited ? "gstack-manage-skills-btn mod-warning" : "gstack-manage-skills-btn mod-cta"
+      });
+      apply.setAttribute("aria-label", `Apply update to ${skill.name}`);
+      apply.addEventListener("click", async () => {
+        apply.disabled = true;
+        await this.runApply(skill, ref, r);
+      });
+      close("Cancel");
+      return;
+    }
+    let msg;
+    if (r.kind === "up-to-date") {
+      msg = `Up to date with commit ${r.commit.slice(0, 7)}.` + (r.locallyEdited ? " (Your copy has been edited, but it matches that version.)" : "");
+    } else if (r.kind === "no-target") {
+      msg = "This skill's source has no pinned version to compare against, so there is nothing to update to.";
+    } else if (r.kind === "missing-upstream") {
+      msg = `The skill no longer exists at commit ${r.commit.slice(0, 7)} upstream. Your copy was left alone.`;
+    } else {
+      msg = `Could not check: ${r.message}`;
+    }
+    panel.createEl("div", { text: msg, cls: "gstack-manage-skills-desc-line" });
+    close("Close");
   }
   disabledSet() {
     var _a, _b;
@@ -12883,7 +13764,7 @@ var ManageSkillsModal = class extends import_obsidian20.Modal {
     try {
       await ((_b = (_a = this.host).saveSettings) == null ? void 0 : _b.call(_a));
     } catch (err2) {
-      new import_obsidian20.Notice(`ogstack: could not save the skill setting \u2014 ${err2.message}`);
+      new import_obsidian21.Notice(`ogstack: could not save the skill setting \u2014 ${err2.message}`);
     }
     this.onChanged();
   }
@@ -12928,12 +13809,12 @@ var ManageSkillsModal = class extends import_obsidian20.Modal {
       const shadowedBy = conflictsBuiltin ? "a built-in skill" : shadowed ? winner : null;
       let folderPath = null;
       if (basename2(p.path).toLowerCase() === "skill.md") {
-        const dir = dirname(p.path);
+        const dir = dirname2(p.path);
         const sharesFolder = parsed.some((o) => o.path !== p.path && o.path.startsWith(dir + "/"));
         if (dir !== AGENT_FOLDER3 && dir.startsWith(AGENT_FOLDER3 + "/") && !sharesFolder)
           folderPath = dir;
       }
-      const container = dirname(folderPath != null ? folderPath : p.path);
+      const container = dirname2(folderPath != null ? folderPath : p.path);
       out.push({
         filePath: p.path,
         folderPath,
@@ -12959,20 +13840,21 @@ var ManageSkillsModal = class extends import_obsidian20.Modal {
       } else {
         await adapter.remove(skill.filePath);
       }
-      new import_obsidian20.Notice(`ogstack: deleted ${skill.name}`);
+      new import_obsidian21.Notice(`ogstack: deleted ${skill.name}`);
       this.onChanged();
     } catch (err2) {
-      new import_obsidian20.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
+      new import_obsidian21.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
     }
   }
   onClose() {
+    this.closed = true;
     this.renderToken++;
     this.contentEl.empty();
   }
 };
 
 // src/skill-lint.ts
-var import_obsidian21 = require("obsidian");
+var import_obsidian22 = require("obsidian");
 var PROBLEM_MESSAGES = {
   "no-frontmatter": {
     code: "no-frontmatter",
@@ -13093,7 +13975,7 @@ function formatLintReport(issues) {
   const head = `ogstack skill lint: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}, ${issues.length - errors - warnings} note${issues.length - errors - warnings === 1 ? "" : "s"}`;
   return [head, ...issues.map((i) => `${i.severity.toUpperCase()} ${i.path}: ${i.message}`)].join("\n");
 }
-var SkillLintModal = class extends import_obsidian21.Modal {
+var SkillLintModal = class extends import_obsidian22.Modal {
   constructor(app, issues) {
     super(app);
     this.issues = issues;
@@ -13132,117 +14014,16 @@ async function runSkillLint(target) {
   try {
     new SkillLintModal(app, issues).open();
   } catch (e) {
-    new import_obsidian21.Notice(formatLintReport(issues), 15e3);
+    new import_obsidian22.Notice(formatLintReport(issues), 15e3);
   }
   return issues;
 }
 
 // src/main.ts
-var GSTACK_REPO = { owner: "garrytan", repo: "gstack" };
-var GSTACK_PINNED_SHA = "f0cd9f8c4b453c1eadd714e4149174ee01179eae";
-var GSTACK_MAX_SKILLS = 80;
-var GSTACK_MAX_SKILL_BYTES = 64 * 1024;
-var GSTACK_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
-var GSTACK_RESERVED = /* @__PURE__ */ new Set(["research", "plan", "campaign", "outline", "review"]);
-var SKILL_NAME_RX2 = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
-var SAFE_PATH_RX = /^[A-Za-z0-9._/-]+$/;
-var GSTACK_FOLDER = `${CUSTOM_SKILLS_FOLDER}/gstack`;
-function planGstackInstall(tree) {
-  var _a;
-  const entries = [];
-  let skipped = 0;
-  let total = 0;
-  for (const e of tree) {
-    if (e.type !== "blob" || !e.path.endsWith("/SKILL.md") || e.path === "SKILL.md")
-      continue;
-    if (e.path.startsWith("test/"))
-      continue;
-    const parts = e.path.split("/");
-    const name = (_a = parts[parts.length - 2]) != null ? _a : "";
-    if (GSTACK_RESERVED.has(name))
-      continue;
-    const size = typeof e.size === "number" ? e.size : 0;
-    if (!SKILL_NAME_RX2.test(name) || !SAFE_PATH_RX.test(e.path) || e.path.includes("..") || size > GSTACK_MAX_SKILL_BYTES || entries.length >= GSTACK_MAX_SKILLS || total + size > GSTACK_MAX_TOTAL_BYTES) {
-      skipped++;
-      continue;
-    }
-    total += size;
-    entries.push({ path: e.path, name, size });
-  }
-  entries.sort((a, b) => a.path.localeCompare(b.path));
-  return { entries, skipped };
-}
-function parseSkillName(content) {
-  const m = content.match(/^---\r?\n[\s\S]*?^name:\s*(.+?)\s*$/m);
-  if (!m)
-    return null;
-  const name = m[1].trim().replace(/^["']|["']$/g, "");
-  if (GSTACK_RESERVED.has(name) || !SKILL_NAME_RX2.test(name))
-    return null;
-  return name;
-}
-async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian22.requestUrl)({
-    url: `https://api.github.com/repos/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/git/trees/${sha}?recursive=1`,
-    headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
-  });
-  const body = res.json;
-  if (!body.tree)
-    throw new Error("unexpected GitHub response");
-  return planGstackInstall(body.tree);
-}
-async function fetchGstackFile(path, sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian22.requestUrl)({
-    url: `https://raw.githubusercontent.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/${sha}/${path}`
-  });
-  return res.text;
-}
-async function writeGstackSkills(app, entries, fetchText = fetchGstackFile) {
-  const adapter = app.vault.adapter;
-  if (!await adapter.exists(GSTACK_FOLDER)) {
-    try {
-      await adapter.mkdir(GSTACK_FOLDER);
-    } catch (e) {
-    }
-  }
-  let written = 0;
-  let skipped = 0;
-  for (const entry2 of entries) {
-    try {
-      const content = await fetchText(entry2.path);
-      if (content.length > GSTACK_MAX_SKILL_BYTES) {
-        skipped++;
-        continue;
-      }
-      const name = parseSkillName(content);
-      if (!name) {
-        skipped++;
-        continue;
-      }
-      const dir = `${GSTACK_FOLDER}/${name}`;
-      if (!await adapter.exists(dir)) {
-        try {
-          await adapter.mkdir(dir);
-        } catch (e) {
-        }
-      }
-      const file = `${dir}/SKILL.md`;
-      if (await adapter.exists(file)) {
-        skipped++;
-        continue;
-      }
-      await adapter.write(file, content);
-      written++;
-    } catch (e) {
-      skipped++;
-    }
-  }
-  return { written, skipped };
-}
 var SECRET_PREFIX = "ogstack-key-";
 var SAVE_DEBOUNCE_MS = 500;
 var STATUS_FLASH_MS = { done: 2500, error: 4e3 };
-var GStackPlugin = class extends import_obsidian22.Plugin {
+var GStackPlugin = class extends import_obsidian23.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -13415,18 +14196,20 @@ var GStackPlugin = class extends import_obsidian22.Plugin {
     try {
       plan = await fetchGstackPlan();
     } catch (e) {
-      new import_obsidian22.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
+      new import_obsidian23.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
       return;
     }
     if (plan.entries.length === 0) {
-      new import_obsidian22.Notice("ogstack: no installable gstack skills were found.");
+      new import_obsidian23.Notice("ogstack: no installable gstack skills were found.");
       return;
     }
+    const summary = describeGstackInstall(plan);
     const preview = {
-      source: `github.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo} @ ${GSTACK_PINNED_SHA.slice(0, 7)}`,
+      source: `github.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo} @ ${GSTACK_PINNED_SHA.slice(0, 7)} (pinned commit; every file is checked against its hash and refused if it differs; a manifest of SHA-256 hashes is saved beside the skills)`,
       folder: GSTACK_FOLDER,
       names: plan.entries.map((e) => e.name),
-      skippedCount: plan.skipped
+      skippedCount: plan.skipped,
+      summary
     };
     new InstallSkillsModal(this.app, preview, (confirmed) => {
       if (confirmed)
@@ -13435,14 +14218,29 @@ var GStackPlugin = class extends import_obsidian22.Plugin {
   }
   async runGstackInstall(plan) {
     var _a;
-    new import_obsidian22.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
-    const { written, skipped } = await writeGstackSkills(this.app, plan.entries);
+    new import_obsidian23.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
+    const { written, skipped, mismatched, files } = await writeGstackSkills(this.app, plan.entries);
+    let manifestFailed = false;
+    try {
+      await saveGstackManifest(this.app, files);
+    } catch (e) {
+      manifestFailed = true;
+    }
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
     await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
-    new import_obsidian22.Notice(
+    new import_obsidian23.Notice(
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` + (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
     );
+    if (mismatched.length > 0) {
+      const many = mismatched.length === 1;
+      new import_obsidian23.Notice(
+        `ogstack: ${mismatched.length} file${many ? "" : "s"} did not match the expected hash and ${many ? "was" : "were"} not installed: ${mismatched.slice(0, 3).join(", ")}${mismatched.length > 3 ? "\u2026" : ""}`
+      );
+    }
+    if (manifestFailed) {
+      new import_obsidian23.Notice("ogstack: skills were installed but the manifest could not be written, so update checks will not be offered for them.");
+    }
   }
   onunload() {
     var _a, _b;
@@ -13546,16 +14344,76 @@ var GStackPlugin = class extends import_obsidian22.Plugin {
     this.legacyChatSessions = raw && Array.isArray(raw.chatSessions) && raw.chatSessions.length > 0 ? raw.chatSessions : null;
     this.settings = normalizeLegacyScout(migrateSettings(raw));
     delete this.settings.chatSessions;
+    if (raw && raw.keysInSecretStorage === void 0 && this.anySecretStored()) {
+      this.settings.keysInSecretStorage = true;
+    }
     if (this.hydrateSecrets())
       void this.saveSettings();
+  }
+  anySecretStored() {
+    const store = this.secretStorage();
+    if (!store)
+      return false;
+    return this.secretSlots().some((slot) => {
+      try {
+        const v = store.getSecret(slot.id);
+        return typeof v === "string" && v !== "";
+      } catch (e) {
+        return false;
+      }
+    });
   }
   // Obsidian's secret storage, when this runtime has it. Absent on older versions.
   secretStorage() {
     const s = this.app.secretStorage;
     return s && typeof s.getSecret === "function" && typeof s.setSecret === "function" ? s : null;
   }
-  usesSecretStorage() {
+  // True when this Obsidian offers secret storage to plugins at all.
+  secretStorageAvailable() {
     return this.secretStorage() !== null;
+  }
+  // True when keys are actually kept in secret storage: the user switched it on and the
+  // runtime has it. Otherwise keys are saved in data.json.
+  usesSecretStorage() {
+    return this.settings.keysInSecretStorage === true && this.secretStorage() !== null;
+  }
+  // With the switch on: how many keys could not be stored and so remain in data.json.
+  keysLeftInFile() {
+    if (!this.usesSecretStorage())
+      return 0;
+    return this.secretSlots().filter((slot) => slot.get() !== "" && !this.secretBacked.has(slot.id)).length;
+  }
+  // Turn secure key storage on or off, moving the keys both ways. Nothing is deleted
+  // before the other side holds it: on, keys go into storage first and data.json is
+  // rewritten without them; off, data.json is rewritten with the keys first and the
+  // stored copies are cleared after.
+  async setKeysInSecretStorage(on) {
+    const store = this.secretStorage();
+    if (on) {
+      if (!store)
+        return { ok: false, failed: 0 };
+      this.settings.keysInSecretStorage = true;
+      this.hydrateSecrets(true);
+      await this.saveSettings();
+      return { ok: true, failed: this.keysLeftInFile() };
+    }
+    this.settings.keysInSecretStorage = false;
+    await this.saveSettings();
+    let failed = 0;
+    if (store) {
+      for (const slot of this.secretSlots()) {
+        if (!this.secretBacked.has(slot.id) && !this.secretCache.has(slot.id))
+          continue;
+        try {
+          store.setSecret(slot.id, "");
+        } catch (e) {
+          failed++;
+        }
+      }
+    }
+    this.secretBacked.clear();
+    this.secretCache.clear();
+    return { ok: true, failed };
   }
   secretSlots() {
     const s = this.settings;
@@ -13583,15 +14441,17 @@ var GStackPlugin = class extends import_obsidian22.Plugin {
   }
   // Fill in-memory keys from secret storage. Returns true when keys found in
   // data.json were moved into storage, so the caller should save to scrub the file.
-  hydrateSecrets() {
-    const store = this.secretStorage();
+  // `preferMemory` (switching the mode on): a key already in memory wins over an older
+  // stored copy.
+  hydrateSecrets(preferMemory = false) {
+    const store = this.usesSecretStorage() ? this.secretStorage() : null;
     if (!store)
       return false;
     let migrated = false;
     for (const slot of this.secretSlots()) {
       try {
         const stored = store.getSecret(slot.id);
-        if (typeof stored === "string" && stored !== "") {
+        if (typeof stored === "string" && stored !== "" && !(preferMemory && slot.get() !== "" && slot.get() !== stored)) {
           slot.set(stored);
           this.secretCache.set(slot.id, stored);
           this.secretBacked.add(slot.id);
@@ -13610,7 +14470,7 @@ var GStackPlugin = class extends import_obsidian22.Plugin {
   // key that lives in secret storage.
   diskSnapshot() {
     const out = { ...this.settings, apiKey: "", model: "" };
-    const store = this.secretStorage();
+    const store = this.usesSecretStorage() ? this.secretStorage() : null;
     const apiKeys = { ...this.settings.apiKeys };
     let scoutApiKey = this.settings.scoutApiKey;
     if (store) {
