@@ -134,14 +134,14 @@ function parseFrontmatter(content: string): { fm: ParsedFrontmatter; body: strin
 export function parseSKILL(content: string, sourcePath: string): Skill | null {
   const parsed = parseFrontmatter(content);
   if (!parsed) {
-    console.warn(`gstack: malformed SKILL.md frontmatter at ${sourcePath}`);
+    console.warn(`ogstack: malformed SKILL.md frontmatter at ${sourcePath}`);
     return null;
   }
 
   const { fm, body } = parsed;
 
   if (!fm.name || !fm.description) {
-    console.warn(`gstack: SKILL.md at ${sourcePath} missing required fields (name, description)`);
+    console.warn(`ogstack: SKILL.md at ${sourcePath} missing required fields (name, description)`);
     return null;
   }
 

@@ -72,3 +72,8 @@ Known gaps carried on: skill-runner still on old Scout re-rank (W2e told to swit
 | W2e provider platform (still running) | S | providers/**, agent-loop, tools, settings, skill-runner, src/agent/** | running |
 Then W4: switch bar-chat to runAgent + resolveSkillRuntime, README/AGENTS/docs (A88), test backfill (A90), final verification, A8 handoff.
 - Flaky test noted: sidebar-view 'openSession ... focuses the input (A44)' failed once in a full run, passes alone and on re-run (timing). Revisit in final verification.
+
+### Wave 3 — merged (floating bar UI, sidebar, provider platform)
+Main wiring: BarChat `openSidebar` → sidebar `openSession`/`openForNote`; removed dead `openChatWithMessage`; status-bar click class; sidebar CSS appended to styles.css; notice prefix unified to `ogstack:`.
+Left open on purpose: per-run cost (no price table; tokens only), throttled streaming markdown, auto-insert-replies setting, skill update-from-GitHub diff, tag/folder-aware candidates, secure-keystore keep-keys-out mode, API fallback for CLI, CORS/requestUrl (blocked on A8).
+Next (W4): bar-chat → runAgent + resolveSkillRuntime + supportsNativeTools; docs (A88); test gaps (A90); final verify.

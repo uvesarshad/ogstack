@@ -1391,3 +1391,40 @@ span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
     transition: none;
   }
 }
+
+/* ── Sidebar: chat history list, orphan banner, onboarding, toasts (audit A45/A18/A42) ── */
+.gstack-session-search{padding:6px 6px 0}
+.gstack-session-search-input{width:100%;min-height:32px}
+.gstack-session-group-head{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:6px;width:100%;min-height:32px;padding:4px 10px;cursor:pointer;color:var(--text-muted);font-size:var(--font-ui-smaller);font-weight:600}
+.gstack-session-group-head:hover{color:var(--text-normal)}
+.gstack-session-group-head:focus-visible,.gstack-session-item:focus-visible{outline:2px solid var(--interactive-accent);outline-offset:-2px}
+.gstack-session-group-count{margin-left:auto;color:var(--text-faint)}
+.gstack-session-item{min-height:32px}
+.gstack-session-item.is-pinned{background:var(--background-secondary-alt)}
+.gstack-session-title-row{display:flex;align-items:center;gap:6px;min-width:0}
+.gstack-session-live{font-size:10px;color:var(--interactive-accent);flex-shrink:0}
+.gstack-session-rename-input{width:100%;min-height:28px}
+.gstack-session-actions{display:flex;gap:2px}
+.gstack-session-pin,.gstack-session-rename{all:unset;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;border-radius:6px;color:var(--text-muted);opacity:0;transition:opacity .12s,background .12s}
+.gstack-session-del{width:32px;height:32px}
+.gstack-session-pin.is-active{opacity:.9;color:var(--interactive-accent)}
+.gstack-session-item:hover .gstack-session-pin,.gstack-session-item:hover .gstack-session-rename,.gstack-session-item:focus-within .gstack-session-pin,.gstack-session-item:focus-within .gstack-session-rename,.gstack-session-item:focus-within .gstack-session-del{opacity:.8}
+.gstack-session-pin:hover,.gstack-session-rename:hover{background:var(--background-modifier-hover);opacity:1}
+.gstack-session-pin:focus-visible,.gstack-session-rename:focus-visible{opacity:1;outline:2px solid var(--interactive-accent);outline-offset:1px}
+.gstack-session-nomatch{padding:12px;color:var(--text-muted);font-size:var(--font-ui-smaller)}
+.gstack-orphan-banner,.gstack-onboarding{margin:8px 6px;padding:10px 12px;border:1px solid var(--background-modifier-border);border-radius:8px;background:var(--background-secondary)}
+.gstack-orphan-actions{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.gstack-orphan-btn,.gstack-onboarding-btn,.gstack-toast-btn{min-height:32px}
+.gstack-orphan-btn.mod-warning{color:var(--text-on-accent);background:var(--background-modifier-error)}
+.gstack-onboarding-title{font-weight:600}
+.gstack-onboarding-progress{font-size:var(--font-ui-smaller);color:var(--text-muted);margin-bottom:6px}
+.gstack-onboarding-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.gstack-onboarding-step{display:flex;gap:8px}
+.gstack-onboarding-mark{flex:0 0 20px;height:20px;border-radius:50%;text-align:center;line-height:20px;font-size:11px;background:var(--background-modifier-border);color:var(--text-muted)}
+.gstack-onboarding-step.is-done .gstack-onboarding-mark{background:var(--interactive-accent);color:var(--text-on-accent)}
+.gstack-onboarding-step.is-done .gstack-onboarding-step-title{color:var(--text-muted);text-decoration:line-through}
+.gstack-onboarding-hint,.gstack-onboarding-detail{font-size:var(--font-ui-smaller);color:var(--text-muted)}
+.gstack-toasts{position:sticky;bottom:8px;margin:0 8px;display:flex;flex-direction:column;gap:6px}
+.gstack-toast{display:flex;align-items:center;gap:8px;padding:6px 10px;border-radius:8px;background:var(--background-modifier-message);box-shadow:var(--shadow-s)}
+.gstack-toast-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gstack-toast-close{all:unset;cursor:pointer;min-width:32px;min-height:32px;text-align:center}

@@ -669,7 +669,7 @@ export async function buildVaultContext(
   options?: BuildContextOptions
 ): Promise<VaultContext | null> {
   if (!activeFile) {
-    new Notice("gstack: open a note first");
+    new Notice("ogstack: open a note first");
     return null;
   }
   const opts = options ?? {};

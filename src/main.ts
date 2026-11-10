@@ -197,7 +197,7 @@ export default class GStackPlugin extends Plugin {
     // Status bar indicator: streaming pulse, brief done/error flash, click opens the sidebar.
     this.statusIndicator = this.addStatusBarItem();
     this.statusIndicator.style.display = "none";
-    this.statusIndicator.style.cursor = "pointer";
+    this.statusIndicator.addClass("gstack-statusbar-clickable");
     this.statusIndicator.setAttribute?.("aria-label", "Open the ogstack chat");
     this.registerDomEvent(this.statusIndicator, "click", () => { void this.openSidebar(); });
 
@@ -213,6 +213,17 @@ export default class GStackPlugin extends Plugin {
           this.setActivity("streaming", label);
         } else if (!streaming && this.activityState === "streaming") {
           this.setActivity("idle");
+        }
+      },
+      openSidebar: async (id?: string) => {
+        await this.openSidebar();
+        const v = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE)[0]?.view as OgstackSidebarView | undefined;
+        if (!v) return;
+        if (id) {
+          await v.openSession(id);
+        } else {
+          const f = this.app.workspace.getActiveFile();
+          await v.openForNote(f?.path ?? "", f?.basename ?? "Chat");
         }
       },
       initialGeometry: this.settings.barGeometry,
@@ -445,29 +456,6 @@ export default class GStackPlugin extends Plugin {
       return;
     }
     await this.openSidebar();
-  }
-
-  async openChatWithMessage(message: string): Promise<void> {
-    const activeFile = this.app.workspace.getActiveFile();
-    const notePath = activeFile?.path ?? "";
-    const noteTitle = activeFile?.basename ?? "Chat";
-
-    let leaves = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE);
-    if (leaves.length === 0) {
-      const leaf = this.app.workspace.getRightLeaf(false);
-      if (leaf) {
-        await leaf.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
-        this.app.workspace.revealLeaf(leaf);
-        leaves = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE);
-      }
-    }
-
-    const view = leaves[0]?.view as OgstackSidebarView | undefined;
-    if (view) {
-      await view.openForNote(notePath, noteTitle);
-    }
-
-    void message;
   }
 
   // ── Settings persistence (audit A33, A70) ────────────────────────
