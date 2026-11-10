@@ -1,3 +1,4 @@
+"use strict";
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -3162,6 +3163,119 @@ function cliUnavailableOnMobile(provider) {
   );
 }
 
+// src/providers/transport.ts
+var obsidian2 = __toESM(require("obsidian"));
+var compatOrigins = /* @__PURE__ */ new Map();
+function originOf(urlOrOrigin) {
+  try {
+    return new URL(urlOrOrigin).origin;
+  } catch (e) {
+    return urlOrOrigin;
+  }
+}
+function getRequestUrl() {
+  try {
+    const fn = obsidian2.requestUrl;
+    return typeof fn === "function" ? fn : null;
+  } catch (e) {
+    return null;
+  }
+}
+function newAbortError() {
+  const err2 = new Error("aborted");
+  err2.name = "AbortError";
+  return err2;
+}
+function looksBlocked(err2, signal) {
+  if ((signal == null ? void 0 : signal.aborted) || isAbortError(err2))
+    return false;
+  return !!err2 && typeof err2 === "object" && err2.name === "TypeError";
+}
+function headerValue(headers, name) {
+  if (!headers)
+    return void 0;
+  const key = Object.keys(headers).find((k) => k.toLowerCase() === name);
+  return key ? headers[key] : void 0;
+}
+async function viaRequestUrl(requestUrl5, url, init) {
+  var _a;
+  const signal = init.signal;
+  if (signal == null ? void 0 : signal.aborted)
+    throw newAbortError();
+  const pending = requestUrl5({
+    url,
+    method: (_a = init.method) != null ? _a : "GET",
+    headers: init.headers,
+    body: init.body,
+    contentType: headerValue(init.headers, "content-type"),
+    throw: false
+    // an HTTP error status comes back as a normal result, like fetch
+  });
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(newAbortError());
+    signal == null ? void 0 : signal.addEventListener("abort", onAbort, { once: true });
+  });
+  aborted.catch(() => {
+  });
+  pending.catch(() => {
+  });
+  let res;
+  try {
+    res = await (signal ? Promise.race([pending, aborted]) : pending);
+  } finally {
+    if (onAbort)
+      signal == null ? void 0 : signal.removeEventListener("abort", onAbort);
+  }
+  if (signal == null ? void 0 : signal.aborted)
+    throw newAbortError();
+  const status = res.status;
+  if (!Number.isInteger(status) || status < 200 || status > 599) {
+    throw new TypeError(`Unexpected HTTP status ${String(status)} from requestUrl`);
+  }
+  let text = "";
+  try {
+    text = typeof res.text === "string" ? res.text : "";
+  } catch (e) {
+  }
+  const nullBody = status === 204 || status === 205 || status === 304;
+  return new Response(nullBody ? null : text, { status, headers: res.headers });
+}
+async function transportFetch(url, init = {}, hooks = {}) {
+  var _a, _b;
+  const signal = init.signal;
+  if (signal == null ? void 0 : signal.aborted)
+    throw newAbortError();
+  const origin = originOf(url);
+  const requestUrl5 = getRequestUrl();
+  if (requestUrl5 && compatOrigins.has(origin)) {
+    (_a = hooks.onCompatibility) == null ? void 0 : _a.call(hooks);
+    return viaRequestUrl(requestUrl5, url, init);
+  }
+  try {
+    return await fetch(url, {
+      method: init.method,
+      headers: init.headers,
+      body: init.body,
+      signal
+    });
+  } catch (err2) {
+    if (!requestUrl5 || !looksBlocked(err2, signal))
+      throw err2;
+    (_b = hooks.onCompatibility) == null ? void 0 : _b.call(hooks);
+    let response;
+    try {
+      response = await viaRequestUrl(requestUrl5, url, init);
+    } catch (second) {
+      if ((signal == null ? void 0 : signal.aborted) || isAbortError(second))
+        throw newAbortError();
+      throw err2;
+    }
+    compatOrigins.set(origin, true);
+    return response;
+  }
+}
+
 // src/providers/retry.ts
 var RETRYABLE_STATUSES = /* @__PURE__ */ new Set([429, 500, 502, 503, 504, 529]);
 async function retryLoop(attempt, options = {}) {
@@ -3211,7 +3325,15 @@ async function retryLoop(attempt, options = {}) {
 }
 async function fetchWithRetry(url, init, options = {}) {
   return retryLoop(
-    () => fetch(url, options.signal ? { ...init, signal: options.signal } : init),
+    () => {
+      var _a, _b;
+      return transportFetch(url, {
+        method: init.method,
+        headers: init.headers,
+        body: typeof init.body === "string" ? init.body : void 0,
+        signal: (_b = (_a = options.signal) != null ? _a : init.signal) != null ? _b : void 0
+      });
+    },
     options
   );
 }
@@ -3269,6 +3391,16 @@ var TimeoutGuard = class {
       clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => this.fire("idle"), this.idleMs);
   }
+  /**
+   * Pause the idle timer while a non-streaming (requestUrl) request is in
+   * flight: nothing can arrive until the whole reply is ready. The total cap
+   * still applies, and the next touch() re-arms the idle timer.
+   */
+  suspendIdle() {
+    if (this.idleTimer)
+      clearTimeout(this.idleTimer);
+    this.idleTimer = void 0;
+  }
   stop() {
     this.stopped = true;
     if (this.idleTimer)
@@ -3308,12 +3440,16 @@ async function openStream(spec) {
     if ((_b2 = spec.signal) == null ? void 0 : _b2.aborted)
       ctl.abort();
     try {
-      return await fetch(spec.url, {
-        method: "POST",
-        headers: spec.headers,
-        body: JSON.stringify(spec.body),
-        signal: ctl.signal
-      });
+      return await transportFetch(
+        spec.url,
+        {
+          method: "POST",
+          headers: spec.headers,
+          body: JSON.stringify(spec.body),
+          signal: ctl.signal
+        },
+        { onCompatibility: () => guard.suspendIdle() }
+      );
     } catch (err2) {
       dispose();
       const t = guard.error();
@@ -3860,9 +3996,13 @@ function nodeRequire() {
 }
 function getChildProcess() {
   const req = nodeRequire();
-  if (!req)
+  if (!req || !isDesktop())
     throw new Error("Node.js child_process is not available in this Obsidian build");
-  return req("child_process");
+  try {
+    return req("child_process");
+  } catch (e) {
+    throw new Error("Node.js child_process is not available in this Obsidian build");
+  }
 }
 function binaryExistsOnPath(name) {
   const req = nodeRequire();
@@ -11188,11 +11328,12 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
   const setActivity = (_c = options.plugin) == null ? void 0 : _c.setActivity;
   let stopNote = null;
   try {
-    let getEditor = function() {
+    let getEditor2 = function() {
       var _a2;
       const view = app.workspace.getActiveViewOfType(import_obsidian14.MarkdownView);
       return (_a2 = view == null ? void 0 : view.editor) != null ? _a2 : null;
     };
+    var getEditor = getEditor2;
     setActivity == null ? void 0 : setActivity("streaming");
     bar.setRunning("ogstack: building context\u2026");
     const liveView = app.workspace.getActiveViewOfType(import_obsidian14.MarkdownView);
@@ -11258,7 +11399,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
       tokenStream,
       { activeNotePath, activeNoteBasename, skill, outputMode },
       app,
-      getEditor,
+      getEditor2,
       { signal }
     );
     if (stopNote)

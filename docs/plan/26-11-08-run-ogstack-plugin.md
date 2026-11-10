@@ -101,3 +101,7 @@ Still open (not dispatchable):
 - A8 [live]: Claude/x.ai CORS needs a real-key check. A defensive header is in; unverified.
 - A89 + "Build/release: eslint…" enhancement: eslint with Obsidian rules, `strict`, esbuild/vitest upgrades are owner decisions (package changes).
 - "Mobile readiness": CLI gate done; CORS-safe HTTP providers depend on A8; manifest is `isDesktopOnly: true`.
+
+### Follow-up pass (after the Stop-hook check)
+- Mobile readiness ticked: CLI gate + `requestUrl` fallback transport (src/providers/transport.ts). Neither exercised live; manifest stays `isDesktopOnly: true` (owner decision to flip).
+- strict mode enabled (one source error fixed); ESLint + eslint-plugin-obsidianmd installed (285 findings at start) — cleanup agent next.
