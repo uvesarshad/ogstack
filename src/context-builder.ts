@@ -67,6 +67,10 @@ export interface BuildContextOptions {
   selection?: string;
   /** Also consider notes that link TO the open note (depth 1). */
   includeBacklinks?: boolean;
+  /** Also consider notes sharing a tag with the open note (wave-4 contract; builder implements). */
+  includeTags?: boolean;
+  /** Also consider notes in the same folder as the open note (wave-4 contract; builder implements). */
+  includeFolderSiblings?: boolean;
   /** Tokens the caller needs elsewhere (system prompt, history); subtracted from the budget. */
   reservedTokens?: number;
   signal?: AbortSignal;
