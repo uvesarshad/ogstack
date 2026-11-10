@@ -16,6 +16,7 @@ import {
   sortCandidates,
 } from "./context-builder";
 import { LLMProvider, getScoutProvider } from "./providers/provider-interface";
+import { isCliProvider } from "./credentials";
 
 export interface ScoutResult {
   path: string;
@@ -97,6 +98,10 @@ export async function scoutContext(
 
   const adapter = app.vault.adapter as { getBasePath?: () => string; basePath?: string };
   const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+  // CLI providers would spawn an extra process per run for ranking: only scout
+  // on a CLI when the user explicitly configured a scout model or provider.
+  const scoutProviderId = !settings.scoutProvider || settings.scoutProvider === "inherit" ? settings.provider : settings.scoutProvider;
+  if (isCliProvider(scoutProviderId) && !(settings.scoutModel ?? "").trim()) return null;
   let provider: LLMProvider | null | undefined;
   try {
     provider = getScoutProvider(settings, cwd) as LLMProvider | null | undefined;

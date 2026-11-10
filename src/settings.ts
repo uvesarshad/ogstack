@@ -28,7 +28,8 @@ export interface GStackSettings {
   // (e.g. `private: true`) that excludes a single note (A32).
   excludeFolders: string[];
   excludeFrontmatterKey: string;
-  // When non-empty, agent write tools may only touch these vault folders.
+  // Agent write tools may only touch these vault folders. Empty = writes refused
+  // (fail closed). "/" means the whole vault.
   allowedWriteFolders: string[];
   // Output token cap sent to providers that support one (A30).
   maxOutputTokens: number;
@@ -523,13 +524,13 @@ export class GStackSettingTab extends PluginSettingTab {
     });
 
     const cliHelp =
-      "Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. Spaces and shell metacharacters are not allowed.";
+      "Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. The path must be a single line (max 1024 characters).";
     const cliPathSetting = new Setting(containerEl).setName("CLI binary path").setDesc(cliHelp);
     cliPathSetting.addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(settings.cliPath).onChange((value) => {
         const trimmed = value.trim();
         if (!isSafeCliPath(trimmed)) {
-          cliPathSetting.setDesc("Path rejected — contains spaces or shell metacharacters. Move the binary somewhere safe, or use PATH.");
+          cliPathSetting.setDesc("Path rejected — it must be a single line (max 1024 characters). Use PATH instead.");
           cliPathSetting.settingEl.classList.add("mod-warning");
           return;
         }
@@ -652,7 +653,7 @@ export class GStackSettingTab extends PluginSettingTab {
 
     const scoutCliSetting = new Setting(containerEl)
       .setName("Ranking CLI path")
-      .setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. Spaces and shell metacharacters are not allowed.");
+      .setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. The path must be a single line (max 1024 characters).");
     scoutCliSetting.addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(settings.scoutCliPath).onChange((value) => {
         const trimmed = value.trim();
@@ -780,7 +781,7 @@ export class GStackSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Folders agents may write to")
-      .setDesc("When writes are allowed, restrict them to these folders (comma-separated). Leave blank to allow anywhere.")
+      .setDesc("Agent writes are limited to these folders (comma-separated). Leave blank and agents cannot write anywhere; use / to allow the whole vault.")
       .addText((text) => {
         text.setPlaceholder("Agent output, Drafts").setValue(formatFolderList(settings.allowedWriteFolders));
         text.onChange((value) => {

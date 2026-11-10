@@ -28,10 +28,16 @@ Filled per wave as it starts. Format: id · tier · wave · owns · status · st
 ### Wave 1 — running (worktrees)
 | id | tier | owns | status |
 |---|---|---|---|
-| W1a HTTP providers + stream core: A8(def.), A9p, A12, A13, A30p, A34p, A65p, A67, A68, A69, A71, A76 | S | src/providers/* except cli.ts, tests/providers except cli.test.ts, docs/api/llm-providers.md, external-services.md | running |
-| W1b CLI providers: A51, A52, A53, A59 | O (security) | src/providers/cli.ts, cli.test.ts, docs/api/cli-providers.md | running |
-| W1c context: A3b, A4b, A5b, A11/A22 tests, A20b, A21, A23, A24, A25, A32c, A60-A64 | S | context-builder/scout/mention-resolver + tests + docs/modules/context-engine.md | running |
-| W1d tools+agent loop: A10a, A30a, A32t, A49t, A50, A65a, A66, A72 | O (security) | src/tools/**, agent-loop.ts + tests, docs/modules/agent-tools.md | running |
-| W1e settings/startup: A32s, A33, A34s, A35, A36, A37, A43, A48, A70, A74, A80-A82, A86, A87 | S | main.ts (grant), settings, welcome, getting-started, skill-runner, output-router, builtin-skills + tests, docs infra/state/ui | running |
+| W1a HTTP providers + stream core: A8(def.), A9p, A12, A13, A30p, A34p, A65p, A67, A68, A69, A71, A76 | S | src/providers/* except cli.ts, tests/providers except cli.test.ts, docs/api/llm-providers.md, external-services.md | merged |
+| W1b CLI providers: A51, A52, A53, A59 | O (security) | src/providers/cli.ts, cli.test.ts, docs/api/cli-providers.md | merged |
+| W1c context: A3b, A4b, A5b, A11/A22 tests, A20b, A21, A23, A24, A25, A32c, A60-A64 | S | context-builder/scout/mention-resolver + tests + docs/modules/context-engine.md | merged |
+| W1d tools+agent loop: A10a, A30a, A32t, A49t, A50, A65a, A66, A72 | O (security) | src/tools/**, agent-loop.ts + tests, docs/modules/agent-tools.md | merged |
+| W1e settings/startup: A32s, A33, A34s, A35, A36, A37, A43, A48, A70, A74, A80-A82, A86, A87 | S | main.ts (grant), settings, welcome, getting-started, skill-runner, output-router, builtin-skills + tests, docs infra/state/ui | merged |
 
 Deferred to wave 2: skills (A46, A47, A54, A73, A75), chat core, chat-store, UI.
+
+### Wave 1 — merged (commits on ogstack-tasks), 710 tests, tsc + build green
+Main follow-ups applied: scout providers fail fast; CLI providers get `allowAgentWrites`; Scout skips CLI providers unless configured; settings wording for write folders and CLI path; vitest ignores `.claude/`.
+Owner decisions logged by agents: skills now get the full token budget (hidden 0.8 factor removed); gstack skills pinned to SHA f0cd9f8c (opt-in install); default command hotkey kept; secret storage API assumed (`app.secretStorage`), unverified.
+Carried into wave 2 (callers must adopt): refillWithScoutResults, resolveMentionsDetailed, buildVaultContext options (liveText/selection/reservedTokens), describeProviderError, ensureCloudDisclosure, setActivity, sendKey, barGeometry reset, runClaudeAgent options (excludeFolders, allowedWriteFolders, confirmWrite, toolCalls in priorMessages, warning/done events), ProviderTimeoutError/AbortError handling, onStop/onUsage/maxOutputTokens/signal in bar-chat requests.
+Docs to index in overview.md: docs/api/cli-providers.md, docs/modules/agent-tools.md. skill-system.md write-gating section is stale (skills agent updates).

@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 19/125 done
+> Updated: 26-11-11 · 34/125 done
 
 # Tasks: ogstack plugin
 
@@ -29,7 +29,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A17, P1)** Leaving the sidebar chat mid-reply kills and truncates it. Fix: let the turn finish in the background, or mark truncated messages.
 - [ ] **(A18, P1)** Renaming or deleting a note strands its chats. Fix: update `notePath`/`noteTitle` on vault rename, and offer cleanup on delete.
 - [ ] **(A19, P1)** Chat store never reloads; synced/edited chats get overwritten. Fix: watch `_agent/chats`, compare mtime before writing, and queue writes per session.
-- [ ] **(A20, P1)** Default Scout config fails silently on every skill run. Fix: pick a scout model per provider (or keep Scout off unless configured), cancel on timeout, show a one-time notice on failure.
+- [x] **(A20, P1)** Default Scout config fails silently on every skill run. Fix: pick a scout model per provider (or keep Scout off unless configured), cancel on timeout, show a one-time notice on failure.
 - [ ] **(A21, P1)** Scout can't rescue dropped notes and hides content it scores low. Fix: score candidates before the budget fill, then fill by final score. Hide content only when the budget requires it.
 - [ ] **(A22, P1)** `$` patterns in notes corrupt the skill prompt. Fix: use a function replacer `() => vaultStr`.
 - [x] **(A23, P1)** Images/PDFs are read as text into context. Fix: restrict to `.md` (optionally canvas/txt).
@@ -42,22 +42,22 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A30, P1)** Silent truncation: 4096 output cap, stop reasons and stream errors ignored. Fix: make output tokens configurable, and show a visible warning on `max_tokens`, `error` or missing stop.
 - [ ] **(A31, P1)** Nothing shows which notes, model or skill are in play. Fix: add a "Context: A + N linked, M dropped, K mentions" chip with a list and refresh, plus a provider/model chip and expandable tool details.
 - [ ] **(A32, P1)** Notes go to cloud providers with no notice or exclusions. Fix: add an exclude-folders/frontmatter setting (honoured by context, mentions and tools), a one-time disclosure for cloud providers, and a "sent" chip (A31).
-- [ ] **(A33, P1)** First-run settings race wipes flags and can erase the API key. Fix: keep the flags in the single settings object and route every write through one serialized `saveSettings`. Set the welcome flag in `onClose`.
-- [ ] **(A34, P1)** One API key and model shared across all providers. Fix: keep a key and model per provider, and warn on a model/provider mismatch.
-- [ ] **(A35, P1)** Inline output can be written into the wrong note. Fix: capture the file/view once, and stop (with a notice) if it changes.
-- [ ] **(A36, P1)** Auto-insert path reports provider errors as "done". Fix: catch only the editor-gone case, rethrow provider errors, and create the note lazily.
-- [ ] **(A37, P1)** Auto-insert skills reject CLI-provider users. Fix: share one credentials helper.
+- [x] **(A33, P1)** First-run settings race wipes flags and can erase the API key. Fix: keep the flags in the single settings object and route every write through one serialized `saveSettings`. Set the welcome flag in `onClose`.
+- [x] **(A34, P1)** One API key and model shared across all providers. Fix: keep a key and model per provider, and warn on a model/provider mismatch.
+- [x] **(A35, P1)** Inline output can be written into the wrong note. Fix: capture the file/view once, and stop (with a notice) if it changes.
+- [x] **(A36, P1)** Auto-insert path reports provider errors as "done". Fix: catch only the editor-gone case, rethrow provider errors, and create the note lazily.
+- [x] **(A37, P1)** Auto-insert skills reject CLI-provider users. Fix: share one credentials helper.
 - [ ] **(A38, P1)** Streaming forces scroll on every token, then flickers. Fix: stick to the bottom only when already near it, finalize the bubble in place, and append incrementally.
 - [ ] **(A39, P1)** Escape-to-stop unreachable; focus lost after every reply. Fix: use `readOnly`, add a container-level Escape handler, and refocus on done/error.
 - [ ] **(A40, P1)** Enter sends mid-IME composition. Fix: return early on `e.isComposing || keyCode === 229`.
 - [ ] **(A41, P1)** Focus is invisible; hidden bar stays focusable. Fix: add a shared `:focus-visible` rule, and apply `inert`/`visibility:hidden` when hidden.
 - [ ] **(A42, P1)** Sidebar chat forced to ≥360 px (clips controls). Fix: in the embedded override, set `min-width:0; resize:none`, and collapse toolbar labels when narrow.
-- [ ] **(A43, P1)** Output-mode setting ignored; README promises in-note streaming. Fix: either honour `output` in the chat flow, or fix the copy and hide the setting.
+- [x] **(A43, P1)** Output-mode setting ignored; README promises in-note streaming. Fix: either honour `output` in the chat flow, or fix the copy and hide the setting.
 - [ ] **(A44, P1)** "Open in sidebar" doesn't open the chat. Fix: reuse the existing leaf, open the session there, and hide the bar.
 - [ ] **(A45, P1)** Past-chat management is thin; floating bar has none. Fix: auto-title from the first user message (editable), add search/filter, strip tags in previews, and add an undo toast.
 - [ ] **(A46, P1)** Manage-skills can't see nested (incl. auto-installed) skills. Fix: recurse to the loader's depth, group by source, add enable/disable, and use a single render function.
 - [ ] **(A47, P1)** Import modal: silent overwrite, unbounded scan. Fix: confirm before overwrite, cap with a Cancel button, preview declared tools, and show a live count.
-- [ ] **(A48, P1)** First launch silently installs ~50 skills from unpinned GitHub. Fix: make install opt-in, pin to a commit SHA with a manifest, or drop it.
+- [x] **(A48, P1)** First launch silently installs ~50 skills from unpinned GitHub. Fix: make install opt-in, pin to a commit SHA with a manifest, or drop it.
 - [ ] **(A49, P1)** Prompt-injection exfiltration via rendered images. Fix: neutralize remote image/link targets in assistant output, and add excluded folders for tools and context.
 - [ ] **(A50, P1)** Agent write tools accept any path. Fix: allow writes only to configured folders and `.md` files; reject `..`, dot and `_agent` paths; add a diff confirmation and a snapshot.
 - [x] **(A51, P1)** CLI providers bypass the write gate. Fix: pass explicit read-only permission flags per CLI, scrub the environment, and document the boundary.
@@ -82,19 +82,19 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A67, P2)** Retry policy is narrow.
 - [ ] **(A68, P2)** Hard-coded, likely stale model defaults.
 - [x] **(A69, P2)** Gemini key in URL query string. Fix: use the `x-goog-api-key` header and `encodeURIComponent`.
-- [ ] **(A70, P2)** API keys stored in plaintext; saved per keystroke. Fix: use secret storage when available, and debounce saves.
+- [x] **(A70, P2)** API keys stored in plaintext; saved per keystroke. Fix: use secret storage when available, and debounce saves.
 - [x] **(A71, P2)** Stream-parser edge cases, copy-pasted five times. Fix: one shared reader with signal, idle timeout and error events.
 - [x] **(A72, P2)** `search_vault` / `list_notes` scale limits. Fix: use Obsidian's search/metadata index, sort by recency, paginate.
 - [ ] **(A73, P2)** Any vault rename reloads all skills.
-- [ ] **(A74, P2)** Startup does too much before layout is ready.
+- [x] **(A74, P2)** Startup does too much before layout is ready.
 - [ ] **(A75, P2)** Skill loader edge cases; `innerHTML` with skill names.
 - [x] **(A76, P2)** Unknown provider value crashes the chat.
 - [ ] **(A77, P2)** Markdown renderer component never loaded/unloaded.
 - [ ] **(A78, P2)** Insert/Append navigates away from what you were reading.
 - [ ] **(A79, P2)** Floating bar geometry and z-index problems.
-- [ ] **(A80, P2)** Global shortcut listener overrides user hotkeys.
-- [ ] **(A81, P2)** Settings validation and wording gaps.
-- [ ] **(A82, P2)** Onboarding copy is inaccurate.
+- [x] **(A80, P2)** Global shortcut listener overrides user hotkeys.
+- [x] **(A81, P2)** Settings validation and wording gaps.
+- [x] **(A82, P2)** Onboarding copy is inaccurate.
 - [ ] **(A83, P2)** Dead code, stale CSS and a 2.7 MB unused data file.
 - [ ] **(A84, P2)** Skill sync script disables TLS verification.
 - [ ] **(A85, P2)** Accessibility semantics, reduced motion, hit targets.
@@ -122,9 +122,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Truncate long notes with markers instead of dropping them whole; show remaining budget.
 - [ ] Re-inject mentioned notes every turn within budget.
 - [ ] Automatic history budgeting (summarize or drop the oldest turns), with a backup before any compaction.
-- [ ] Scout: per-provider default model, scoring before the budget fill, visible failure state, real cancellation.
+- [x] Scout: per-provider default model, scoring before the budget fill, visible failure state, real cancellation.
 - [ ] Stick-to-bottom scrolling with a "jump to latest" pill; finalize the streaming bubble in place; throttled incremental markdown.
-- [ ] Per-provider API keys and model pickers.
+- [x] Per-provider API keys and model pickers.
 - [ ] Settings for send key (Enter vs Ctrl+Enter), hotkey display, bar position reset, and an "auto-insert replies" option.
 - [ ] Skill manager: recursive list, enable/disable, source/version, update-from-GitHub with a diff, collision prompts.
 - [ ] Accessibility pass: focus-visible tokens, `inert` when hidden, combobox semantics, live regions, 32 px targets.
