@@ -1,5 +1,5 @@
 import { TFile, TFolder } from "obsidian";
-import type { EventRef } from "obsidian";
+import type { EventRef, TAbstractFile, Vault } from "obsidian";
 import type GStackPlugin from "./main";
 import { parseYamlFrontmatter } from "./yaml-mini";
 
@@ -736,7 +736,7 @@ export class ChatStore {
 //  - renamed notes/folders update their chats; deleted ones flag them orphaned
 // Call once from onload; the work happens when events fire.
 export function registerChatStoreEvents(plugin: {
-  app: { vault: { on: (name: string, cb: (...args: any[]) => unknown) => EventRef } };
+  app: { vault: Pick<Vault, "on"> };
   chatStore: ChatStore;
   registerEvent: (ref: EventRef) => void;
 }): void {
@@ -747,24 +747,24 @@ export function registerChatStoreEvents(plugin: {
   const isNote = (f: unknown): f is TFile => f instanceof TFile && f.extension === "md";
   const guard = (p: Promise<unknown>) => { p.catch((e) => console.warn("ogstack: chat store event failed", e)); };
 
-  plugin.registerEvent(vault.on("create", (file: TFile | TFolder) => {
+  plugin.registerEvent(vault.on("create", (file: TAbstractFile) => {
     if (isChatsArea(file.path)) {
       if (store().isChatFilePath(file.path)) guard(store().reloadFromDisk(file.path));
     } else if (isNote(file)) {
       guard(store().handleNoteCreate(file.path));
     }
   }));
-  plugin.registerEvent(vault.on("modify", (file: TFile) => {
+  plugin.registerEvent(vault.on("modify", (file: TAbstractFile) => {
     if (store().isChatFilePath(file.path)) guard(store().reloadFromDisk(file.path));
   }));
-  plugin.registerEvent(vault.on("delete", (file: TFile | TFolder) => {
+  plugin.registerEvent(vault.on("delete", (file: TAbstractFile) => {
     if (isChatsArea(file.path)) {
       if (!inBackups(file.path)) guard(store().reloadFromDisk());
     } else if (isNote(file) || file instanceof TFolder) {
       guard(store().handleNoteDelete(file.path));
     }
   }));
-  plugin.registerEvent(vault.on("rename", (file: TFile | TFolder, oldPath: string) => {
+  plugin.registerEvent(vault.on("rename", (file: TAbstractFile, oldPath: string) => {
     if (isChatsArea(file.path) || isChatsArea(oldPath)) {
       if (!(inBackups(file.path) && inBackups(oldPath))) guard(store().reloadFromDisk());
     } else if (isNote(file)) {
