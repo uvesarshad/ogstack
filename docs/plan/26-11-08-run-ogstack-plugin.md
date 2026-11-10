@@ -90,3 +90,14 @@ Then W5: docs (A88) + test-gap pass (A90) in parallel; final verification; owner
 Chat now runs agent skills on every provider with native adapters; cost estimate in run chip; throttled streaming markdown; auto-insert replies; tag/folder-aware candidates with chip toggles; hash-verified pinned installs with manifest; update-from-GitHub diff; opt-in secret-storage key mode (API assumed `app.secretStorage.getSecret/setSecret`, unverified).
 Known small gaps: compaction and Scout ignore a skill's provider override; context-report labels don't yet name tag/folder `via`; Opus not in the price table (tokens only).
 Next: W5 docs (A88) + test gaps (A90) in parallel, then final verification and owner handoff.
+
+### Wave 5 + close-out — 121/125 ticked
+- Docs (A88): README, AGENTS.md, CHANGELOG, docs/** rewritten against the code; SECURITY.md updated by Main.
+- Tests (A90): +205 tests (chat e2e, provider stream fixtures, security property tests, settings race), shared obsidian mock fixed. 3 real bugs found and fixed by Main (NFC path matching, backtick-in-tag render defang, bar not following note after a turn crossing a note switch); their pinned `it.fails` tests converted to normal tests.
+- Final verification (Main, integrated tree): `tsc --noEmit` clean, `vitest run` 65 files / 1470 tests green twice, `npm run build` OK.
+- Bundle size: main.js is ~589 KB (baseline ~340 KB); docs/overview.md states a <500 KB goal. Needs an owner decision (what to trim or whether to relax the goal).
+
+Still open (not dispatchable):
+- A8 [live]: Claude/x.ai CORS needs a real-key check. A defensive header is in; unverified.
+- A89 + "Build/release: eslint…" enhancement: eslint with Obsidian rules, `strict`, esbuild/vitest upgrades are owner decisions (package changes).
+- "Mobile readiness": CLI gate done; CORS-safe HTTP providers depend on A8; manifest is `isDesktopOnly: true`.

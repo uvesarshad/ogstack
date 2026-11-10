@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 118/125 done
+> Updated: 26-11-11 · 121/125 done
 
 # Tasks: ogstack plugin
 
@@ -100,9 +100,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A85, P2)** Accessibility semantics, reduced motion, hit targets.
 - [x] **(A86, P2)** Background streaming feedback is thin.
 - [x] **(A87, P2)** Native `confirm()` and inconsistent error text.
-- [ ] **(A88, P2)** README, AGENTS.md and UI docs out of date.
+- [x] **(A88, P2)** README, AGENTS.md and UI docs out of date.
 - [ ] **(A89, P2)** Build/config hygiene.
-- [ ] **(A90, P2)** Test coverage misses every P0 path.
+- [x] **(A90, P2)** Test coverage misses every P0 path.
 
 ## Suggested enhancements
 
@@ -139,5 +139,5 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] CLI providers: streaming JSON output modes, read-only permission presets, timeout/kill, Windows `.cmd` support, optional API fallback.
 - [x] Secure key storage (Obsidian secret storage / OS keychain when available) and a sync-safe mode that keeps keys out of data.json.
 - [ ] Build/release: eslint with the Obsidian plugin rules, `typecheck` script, version-bump script covering manifest/package/versions/CHANGELOG, aligned tag style, pinned `obsidian` types, newer esbuild/vitest, removal of the 2.7 MB dead data file.
-- [ ] Integration tests with recorded SSE fixtures (chunk splits, error events, max_tokens), and chat-lifecycle tests (note switch, edit, reload, sidebar session select, stop/resend).
+- [x] Integration tests with recorded SSE fixtures (chunk splits, error events, max_tokens), and chat-lifecycle tests (note switch, edit, reload, sidebar session select, stop/resend).
 - [ ] Mobile readiness: gate CLI providers behind `Platform.isDesktop` and make the HTTP providers CORS-safe (depends on A8).

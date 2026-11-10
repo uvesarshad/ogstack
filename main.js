@@ -1364,7 +1364,7 @@ var import_obsidian2 = require("obsidian");
 
 // src/privacy.ts
 function normalise(p) {
-  return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
+  return p.normalize("NFC").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
 }
 function isExcludedPath(path, excludeFolders) {
   if (!excludeFolders || excludeFolders.length === 0)
@@ -2828,7 +2828,23 @@ function mapOutsideCode(md, fn) {
 }
 function mapOutsideInlineCode(text, fn) {
   const parts = text.split(/(`+[^`]*?`+)/g);
-  return parts.map((p, i) => i % 2 === 1 ? p : fn(p)).join("");
+  const out = [];
+  let prose = "";
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (i % 2 === 0) {
+      prose += p;
+      continue;
+    }
+    if (/<\/?[a-zA-Z][^>]*$/.test(prose)) {
+      prose += p;
+      continue;
+    }
+    out.push(fn(prose), p);
+    prose = "";
+  }
+  out.push(fn(prose));
+  return out.join("");
 }
 function defangProse(text) {
   let t = text.replace(
@@ -9352,6 +9368,10 @@ var BarChat = class extends import_obsidian12.Component {
     if (this.destroyed || sessionId !== this.currentSessionId)
       return;
     this.attachJob();
+    if (this.followLeaf && !this.isBusy() && this.isVisible()) {
+      void this.syncToActiveNote();
+      return;
+    }
     void this.renderConversation();
   }
   attachJob() {
