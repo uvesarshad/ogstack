@@ -19,18 +19,18 @@ ogstack connects directly to remote artificial intelligence model servers and co
 - Rates and Limits: Subject to Anthropic tier token limits. 429/5xx/529 responses are retried with backoff (see llm-providers.md).
 
 ### Google AI Studio Gemini API
-- Purpose: Primary completions and Context Scout relevance scoring (default scout model gemini-2.0-flash-lite).
+- Purpose: Primary completions, agent tool calling (src/agent/adapters/gemini.ts) and, when chosen, Context Scout relevance scoring (Gemini's default scout model is gemini-2.0-flash-lite; other providers have their own, see src/providers/models.ts).
 - Owner: GeminiProvider in src/providers/gemini.ts and Context Scout.
 - Credentials: `apiKeys.gemini`, or `scoutApiKey` when the scout runs on its own provider. Sent in the `x-goog-api-key` header, never in the URL.
 - Rates and Limits: Highly cost-effective; free tier available. Fails gracefully if limits are exhausted.
 
 ### OpenAI API
-- Purpose: Primary completions.
+- Purpose: Primary completions and agent tool calling (chat completions; adapter in src/agent/adapters/openai.ts).
 - Owner: OpenAIProvider in src/providers/openai.ts.
 - Credentials: `apiKeys.openai`.
 
 ### x.ai Grok API
-- Purpose: Primary completions.
+- Purpose: Primary completions and agent tool calling (same OpenAI-compatible adapter).
 - Owner: GrokProvider in src/providers/grok.ts.
 - Credentials: `apiKeys.grok`.
 - CORS risk (A8): no special browser-access header is documented for api.x.ai, so none is sent. Not verified live; if Obsidian's renderer is blocked, a non-streaming `requestUrl` fallback is the likely fix.
@@ -43,14 +43,16 @@ ogstack connects directly to remote artificial intelligence model servers and co
 - `listOllamaModels(host)` (GET /api/tags) lists installed models.
 
 ### GitHub API and Raw CDN
-- Purpose: Downloading and importing custom skill definitions.
-- Owner: ImportSkillModal in src/import-skill-modal.ts.
-- API Endpoints: Requests folder listings from api.github.com and pulls skill files from raw.githubusercontent.com.
-- Rate Limits: Subject to GitHub's unauthenticated IP rate limits.
+Used only on a user action, never at startup. Unauthenticated; no token is sent.
+- Skill import (ImportSkillModal, src/import-skill-modal.ts): repo metadata and the default branch's file tree from api.github.com (scan capped at 100 markdown files), files from raw.githubusercontent.com. This path follows a branch, not a pinned commit, so the user reviews the preview before anything is written.
+- Pinned gstack install ("Install gstack skills (optional)", src/skills/gstack.ts): the git tree of garrytan/gstack at the commit in `GSTACK_PINNED_SHA` from api.github.com (`/git/trees/<sha>?recursive=1`), then each file from raw.githubusercontent.com at that same SHA. Branch names are refused; each file is checked against the blob hash the tree reports.
+- Update checks ("Check for updates" in the skill manager, src/skills/update.ts): the same tree and file fetches (src/skills/github.ts), only for skills listed in the manifest, only at the commit this plugin release pins; nothing is written until the user applies it.
+- Rate Limits: GitHub's unauthenticated per-IP limits; a failure shows a plain Notice.
+- Outbound requests use Obsidian's `requestUrl` (not subject to browser CORS rules); a User-Agent of `ogstack-plugin` is sent to the API.
 
 ## Fallback Behaviors
-- Context Scout Outages: If the scout provider is unreachable, returns 429 throttles, or times out (8 seconds ceiling), scoutContext catches the exception, yields control, and lets the pipeline execute with metadata-only BFS scoring.
-- Cloud API Failures: Provider errors are typed (HTTP status, timeout idle/total, abort, in-stream error). `describeProviderError` (src/providers/errors.ts) turns any of them into a short plain-language message; the UI has not adopted it yet and still formats errors itself.
+- Context Scout Outages: If the scout provider is unreachable, returns 429 throttles, or times out (8 seconds ceiling), scoutContext reports the failure once (a warning in the chat) and the pipeline continues with metadata-only BFS scoring. Scout retries are off (`maxRetries: 0`).
+- Cloud API Failures: Provider errors are typed (HTTP status, timeout idle/total, abort, in-stream error). `describeProviderError` (src/providers/errors.ts) turns any of them into a short plain-language message, which the chat shows with the partial reply kept when there is one. See docs/api/llm-providers.md.
 - Stream timeouts: an idle timeout (60 s with no data) plus a 10 minute total cap replace the old fixed 120 s wall clock.
 
 ## Update Triggers

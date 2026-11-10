@@ -1,12 +1,12 @@
 # Skill and Agent Tool System
 
-> Scope: Skill parsing, the folder loader and hot-reload, the manage/import/lint dialogs, and the Claude tool-use agent loop.
+> Scope: Skill parsing, the folder loader and hot-reload, the manage/import/lint dialogs, the pinned install and updates, and how skills reach the agent loop.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-12
+> Last updated: 2026-11-11
 
 ## Overview
-The skill system loads, parses and runs AI skills. It registers built-in and custom skills as commands, keeps them in sync with the `_agent/` folder, and drives multi-turn agentic loops on Claude's tool-use API. Vault tools and the write gate are documented in docs/modules/agent-tools.md.
+The skill system loads, parses and runs AI skills. It registers built-in and custom skills as commands (`ogstack: gs: <Name>` in the palette; Obsidian adds the plugin prefix) and keeps them in sync with the `_agent/` folder. The five built-ins are research, campaign, plan, outline and review (src/builtin-skills.ts, generated from skills/). In the chat a skill is selected with `/name rest`; it is stored on the session (`skillName`, and `agentSkillName` for agent skills) and each turn rebuilds its prompt from it. Agent skills drive a tool-use loop on every provider with a native adapter. Vault tools and the write gate are documented in docs/modules/agent-tools.md.
 
 ## Key Modules
 - skill-loader.ts: `parseSKILL`, `createSkillLoader`, `listSkillFiles`, `resolveDuplicates`, `isSafeSkillName`, tool-name helpers.
@@ -15,7 +15,8 @@ The skill system loads, parses and runs AI skills. It registers built-in and cus
 - import-skill-modal.ts: `ImportSkillModal`, the GitHub and local-file importer.
 - skill-lint.ts: `lintSkills`, `SkillLintModal`, `runSkillLint`.
 - floating-input.ts: the progress panel used by skill-runner (progress mode only).
-- agent-loop.ts: `runClaudeAgent`, the multi-round Claude tool loop.
+- skill-runner.ts: `runSkill`, the one-shot runner for `auto_insert` skills run from the palette (no agent loop).
+- agent-loop.ts, src/agent/: the agent loop and adapters; see docs/modules/agent-tools.md.
 - skills/: the pinned-install and update helpers (see Pinned install, manifest and updates): `gstack.ts` (plan, download, verify, write), `manifest.ts`, `github.ts`, `hash.ts`, `diff.ts`, `update.ts`.
 
 AGENT SEE: docs/modules/agent-tools.md for the tool list, `allowAgentWrites`, write-folder gating and caps.
@@ -24,11 +25,11 @@ AGENT SEE: docs/modules/agent-tools.md for the tool list, `allowAgentWrites`, wr
 A skill is a markdown file that starts with a `---` block. A leading BOM, CRLF line endings and an empty `---`/`---` block are tolerated (an empty block fails the required-fields check, it does not swallow the body).
 
 Required: `name`, `description`. Optional keys (hyphenated aliases such as `allowed-tools` also work):
-- `output` (inline | new-note), `mode` (oneshot | interactive), `auto_insert`, `agent` (true | false).
+- `output` (inline | new-note), `mode` (oneshot | interactive), `auto_insert`, `agent` (true | false). `output` and `auto_insert` matter only for skills that write into a note: everything else answers in the chat (settings.outputMode is a hidden fallback for those skills).
 - `max_depth`: clamped to 0..5 (the BFS ceiling). `max_tokens`: values <= 0 are ignored, capped at 200000.
 - `allowed_tools`: allow-list of ogstack tool names (VAULT_TOOLS keys, e.g. `read_note`). Other names such as `Bash` or `Read` are not tools here and are dropped when tools are resolved.
 - `max_rounds`: agent round ceiling, hard cap 40.
-- `provider`, `model`, `max_output_tokens` (clamped to 64000): parsed onto the Skill as optional fields. The runners do not read them yet.
+- `provider`, `model`, `max_output_tokens` (clamped to 64000): per-skill overrides, applied by `resolveSkillRuntime` (src/agent/runtime.ts) in chat turns and in `runSkill`. The key and saved model come from the overridden provider, never the main one; an unknown provider is a plain-language error.
 - `version`, `source`: free text shown in the manager when present.
 - `Skill.sourcePath` records the file the skill came from ("built-in" for embedded skills).
 
@@ -75,11 +76,10 @@ AGENT NOTE: only skills with a manifest entry get update checks. Skills imported
 ## Skill lint
 `lintSkills(appOrPlugin)` checks every file under `_agent/` without loading anything and returns issues (error, warning, info): no frontmatter, invalid YAML, missing name or description, unsafe name, missing `{{VAULT_CONTEXT}}` (info: context is appended instead), unknown tools (warning), empty tool set (error), duplicate names, built-in conflicts, unreadable files. `SkillLintModal` shows them; `runSkillLint` lints and opens the modal.
 
-## The Claude Agent Loop
-- Streaming Turns: implemented in agent-loop.ts over Claude's streamWithTools SSE.
-- Phase 1 streams text and collects tool calls; Phase 2 runs `executeVaultTool` for each; Phase 3 sends results back and starts another turn.
-- Conversational state: once an agent skill runs in a session, follow-up messages carry `agentSkillName`, continuing the loop across turns.
-- Round capping: `maxRounds` (default 10, frontmatter configurable) with an absolute limit of 40.
+## Agent skills in chat
+- A skill with `agent: true` run in a chat sets `agentSkillName` on the session, so follow-up messages continue the loop with the same prompt and tools (the toolbar title and skill chip show `agent /name`).
+- `resolveTurnMode` (src/chat/turn-runner.ts) picks the path: native adapters (Claude, OpenAI, Grok, Gemini, Ollama) run `runAgent`; `claude-cli` and `gemini-cli` stream plainly because the CLI is its own agent; `codex-cli` answers as plain chat with a notice.
+- Rounds: `maxRounds` (default 10, frontmatter configurable, hard cap 40). Full loop, events and caps: docs/modules/agent-tools.md.
 
 ## Vault Tools and Write Gating
 See docs/modules/agent-tools.md. It is the source of truth for the tool list, caps, the `allowAgentWrites` gate and allowed write folders.
@@ -87,8 +87,7 @@ See docs/modules/agent-tools.md. It is the source of truth for the tool list, ca
 ## Update Triggers
 - When loader behaviour, reload events or frontmatter keys change in skill-loader.ts or yaml-mini.ts.
 - When the manage, import or lint dialogs change.
-- When agent generator steps or round ceilings change in agent-loop.ts.
-
+- When how skills select a runtime or agent path changes (src/agent/runtime.ts, src/chat/turn-runner.ts).
 - When the install, manifest or update flow in src/skills/ changes.
 
 AGENT UPDATE: update docs/modules/skill-system.md when the loader, frontmatter, dialogs or agent loop change.

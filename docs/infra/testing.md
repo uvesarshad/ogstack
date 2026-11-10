@@ -1,40 +1,55 @@
 # Testing Strategy
 
-> Scope: Test organization, frameworks, and verification commands.
+> Scope: Test organization, frameworks, helpers, and verification commands.
 > Rendering context: N/A
 > Project tier: 3
-> Last updated: 2026-05-17
+> Last updated: 2026-11-11
 
 ## Overview
-ogstack has a comprehensive test suite of 225 unit and integration tests driven by the Vitest testing framework. Because the plugin runs inside Obsidian's closed Electron environment, testing uses a mocked DOM container (JSDOM) and mock interfaces to validate core logic, state shifts, and parsing rules without opening a physical editor.
+Tests run on Vitest with the jsdom environment (`globals: true`). The plugin runs inside Obsidian's closed Electron app, so tests use a mock of the `obsidian` module plus small purpose-built fakes. They check logic, parsing, state changes and DOM output without opening Obsidian. Do not hard-code test or file counts in docs; run the suite to see them.
 
-## Test Commands
-- Run all tests once: npm run test
-- Run tests in watch mode: npm run test:watch
-These scripts are defined in package.json and execute the Vitest test runner.
+## Commands
+- `npm test`: run everything once (`vitest run`).
+- `npm run test:watch`: watch mode.
+- `npm run typecheck`: `tsc --noEmit` over src/ (tests and mocks are excluded from the typecheck; vitest compiles them itself).
+- `npm run build`: typechecks, then bundles.
+- `npm run check-version`: version files and changelog agree (also covered by src/__tests__/build/).
+- CI (.github/workflows/ci.yml): `npm ci`, typecheck, tests, build.
 
-## Frameworks and Setup
-- Test Runner: Vitest
-- DOM Mocking: JSDOM via jsdom and types package
-- Configurations: vitest.config.ts registers JSDOM and handles TypeScript compiling
+## Configuration
+vitest.config.ts excludes `node_modules` and `.claude/` (agent worktrees), uses jsdom, and aliases `obsidian` to src/__mocks__/obsidian.ts. The `obsidian` npm package is types only at runtime.
 
-## Test Layout and Mocks
-Tests live in the src/__tests__ folder.
-- src/__tests__/__mocks__: Contains mock objects and implementations for Obsidian API classes. This includes mock Obsidian App, Vault, Workspace, Leaf, and Component implementations to isolate test logic from runtime internals.
-- Logic Test Boundaries: Full visual operations (such as actual editor layouts in bar-chat.ts or sidebar-view.ts) are deferred from active unit testing as they require a browser-driven Playwright harness. Mocks focus instead on pure logic helpers, string extractors, prompts builders, and model parsing.
+## Mocks and helpers
+- src/__mocks__/obsidian.ts: shared mock of `Plugin`, `App`, `Vault`, `Workspace`, `MetadataCache`, `TFile`, `Modal`, `ItemView`, `Notice`, `Component`, `Setting`, `PluginSettingTab`, `MarkdownRenderer`, `requestUrl` and friends. It is deliberately thin.
+- Known limits of that mock: `Modal` and `PluginSettingTab`/`Setting` cannot be constructed usefully (their element helper recurses forever) and cannot fire `onChange` callbacks. Tests that need them use `vi.mock("obsidian", ...)` with the fakes below.
+- src/__tests__/obsidian-fakes.ts: working `Modal`, `PluginSettingTab` and `Setting` fakes (text, dropdown, toggle, slider, button) that can fire change callbacks.
+- src/__tests__/obsidian-dom-shim.ts: `installObsidianDom()` adds `createEl`, `createDiv`, `createSpan`, `addClass`, `empty` and friends to jsdom elements so views run `onOpen` and render against real DOM.
+- src/__tests__/chat/harness.ts: chat lifecycle harness: a real `ChatStore` on a fake vault (`FakeVault`: files, contents, active note, edits), a scriptable provider, and DOM setup.
+- src/__tests__/providers/helpers.ts: `streamResponse` and friends to build fake streaming `Response` objects (chunk splits, hangs, cancel hooks) for provider and stream-core tests.
+- src/__tests__/skill-test-utils.ts: an in-memory vault adapter and event bus (`makeFakeApp`, `skillMd`) for the loader, manager, importer and linter.
+- CLI provider tests inject fake `childProcess`, `platform`, `env` and binary resolution through the `CliProvider` options; no real CLI is run.
 
-## Coverage Areas
-- Providers: src/__tests__/providers contains dedicated unit tests covering Claude, OpenAI, Gemini, Grok, Ollama, CLI, retry handlers, and interfaces.
-- Core Utilities: Test files like yaml-mini.test.ts and mention-resolver.test.ts cover specific parsing functions.
-- State: chat-store.test.ts validates sidecar loading, migrations, additions, updates, and deletes.
-- Context and Agent: context-builder.test.ts and agent-loop.test.ts assert correct scoring, caps, timeouts, and sequential rounds.
+## Layout
+Tests live in src/__tests__/, named after the module (`context-builder.test.ts`), in subfolders when the source has one:
+- chat/: turn lifecycle, agent chat, streaming insert, pricing, render safety, UI units and UI.
+- providers/: each provider, the stream core, retry, errors, the factory, the interface contract and CLI.
+- build/: release scripts and the gstack sync script (pure helpers in scripts/lib/).
+- top level: chat store (format, manage, sync), context builder and scout, mentions, privacy, credentials, settings (providers, migration), sidebar, skills (loader, runner, runtime, lint, install, update, diff), vault tools (and their security cases), agent loop and adapters, welcome, yaml-mini, output router, floating input.
+
+## What is not tested
+- No test drives real Obsidian, a real editor or a real network. Provider tests replay recorded-shape streams; CLI tests use mocked child processes (flags and escaping are unit-tested, not run against live CLIs or on Windows); secret storage is tested against a fake.
+- Visual layout and CSS (containers, focus rings, reduced motion) are not exercised by tests.
+- Whether the Claude API is reachable from Obsidian's renderer (CORS) needs a manual check with a real key.
+
+AGENT NOTE: when you add a feature, add its tests next to the module's existing test file. Turn every bug you fix into a regression test.
+AGENT NOTE: reuse the fakes above rather than extending the shared obsidian mock's Modal or Setting.
 
 ## Update Triggers
-- When the testing framework changes from Vitest to another library.
-- When new mock objects are added to src/__tests__/__mocks__.
-- When directories or test filenames are restructured.
+- The test framework, config or aliases change.
+- Helpers or fakes are added, removed or renamed.
+- Test folders are restructured.
 
-AGENT UPDATE: update docs/infra/testing.md when test configurations or test structures change.
+AGENT UPDATE: update docs/infra/testing.md when test configuration, helpers or structure change.
 
 ## Related Docs
 - docs/overview.md — General tech stack.
