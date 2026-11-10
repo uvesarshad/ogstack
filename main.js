@@ -174,9 +174,9 @@ Click **Save to note** in the toolbar to dump the entire transcript into the bou
 
 - \`_agent/\` \u2014 your custom skills
 - \`_agent/chats/\` \u2014 saved chat sessions (one file per session)
-- \`.obsidian/plugins/ogstack/data.json\` \u2014 your settings (and API keys, unless your Obsidian version keeps them in its secret storage)
+- \`plugins/ogstack/data.json\` inside your vault's config folder \u2014 your settings (and API keys, unless your Obsidian version keeps them in its secret storage)
 
-> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. List folders to keep out under **Settings \u2192 ogstack \u2192 Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext at \`.obsidian/plugins/ogstack/data.json\`; third-party sync (Git, Dropbox, iCloud) WILL carry that file \u2014 exclude it if you sync your vault to a public location.
+> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. List folders to keep out under **Settings \u2192 ogstack \u2192 Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext in the plugin's \`data.json\` file (inside your vault's config folder); third-party sync (Git, Dropbox, iCloud) WILL carry that file \u2014 exclude it if you sync your vault to a public location.
 
 ---
 
@@ -217,13 +217,10 @@ function parseYamlFrontmatter(input) {
       continue;
     }
     const colonIdx = findKeyColon(trimmedFull);
-    if (colonIdx <= 0)
-      return null;
+    if (colonIdx <= 0) return null;
     const key = trimmedFull.slice(0, colonIdx).trim();
-    if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(key))
-      return null;
-    if (Object.prototype.hasOwnProperty.call(out, key))
-      return null;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(key)) return null;
+    if (Object.prototype.hasOwnProperty.call(out, key)) return null;
     const rawValue = trimmedFull.slice(colonIdx + 1).trim();
     const header = parseBlockHeader(rawValue);
     if (header) {
@@ -239,12 +236,9 @@ function parseYamlFrontmatter(input) {
           continue;
         }
         const indent = (_b = (_a = ln.match(/^(\s*)/)) == null ? void 0 : _a[1].length) != null ? _b : 0;
-        if (indent === 0)
-          break;
-        if (baseIndent === -1)
-          baseIndent = indent;
-        if (indent < baseIndent)
-          break;
+        if (indent === 0) break;
+        if (baseIndent === -1) baseIndent = indent;
+        if (indent < baseIndent) break;
         collected.push(ln.slice(baseIndent));
         i++;
       }
@@ -254,8 +248,7 @@ function parseYamlFrontmatter(input) {
         trailing++;
       }
       let text = folded ? collected.join(" ").replace(/\s+/g, " ").trim() : collected.join("\n");
-      if (header.chomp === "keep" && collected.length > 0)
-        text += "\n".repeat(trailing + 1);
+      if (header.chomp === "keep" && collected.length > 0) text += "\n".repeat(trailing + 1);
       out[key] = text;
       continue;
     }
@@ -266,16 +259,14 @@ function parseYamlFrontmatter(input) {
       while (i < lines.length) {
         const piece = stripTrailingComment(lines[i]).trim();
         i++;
-        if (piece === "")
-          continue;
+        if (piece === "") continue;
         acc += " " + piece;
         if (flowClosed(acc)) {
           closed = true;
           break;
         }
       }
-      if (!closed)
-        return null;
+      if (!closed) return null;
       out[key] = normalizeFlowList(acc);
       continue;
     }
@@ -289,8 +280,7 @@ function parseYamlFrontmatter(input) {
           i++;
           continue;
         }
-        if (!/^\s/.test(ln))
-          break;
+        if (!/^\s/.test(ln)) break;
         const m = stripTrailingComment(ln).trim().match(/^-\s*(.*)$/);
         if (m) {
           let v = m[1].trim();
@@ -308,8 +298,7 @@ function parseYamlFrontmatter(input) {
       continue;
     }
     const parsed = parseScalar(rawValue);
-    if (parsed === null)
-      return null;
+    if (parsed === null) return null;
     out[key] = parsed;
     i++;
   }
@@ -329,40 +318,31 @@ function stripTrailingComment(line) {
       escape = true;
       continue;
     }
-    if (c === "'" && !inDouble)
-      inSingle = !inSingle;
-    else if (c === '"' && !inSingle)
-      inDouble = !inDouble;
+    if (c === "'" && !inDouble) inSingle = !inSingle;
+    else if (c === '"' && !inSingle) inDouble = !inDouble;
     else if (c === "#" && !inSingle && !inDouble) {
-      if (i === 0 || /\s/.test(line[i - 1]))
-        return line.slice(0, i);
+      if (i === 0 || /\s/.test(line[i - 1])) return line.slice(0, i);
     }
   }
   return line;
 }
 function findKeyColon(line) {
   for (let i = 0; i < line.length; i++) {
-    if (line[i] !== ":")
-      continue;
-    if (i + 1 === line.length)
-      return i;
+    if (line[i] !== ":") continue;
+    if (i + 1 === line.length) return i;
     const next = line[i + 1];
-    if (next === " " || next === "	")
-      return i;
+    if (next === " " || next === "	") return i;
   }
   return -1;
 }
 function parseScalar(s) {
-  if (s === "")
-    return "";
+  if (s === "") return "";
   const c = s[0];
-  if (c === '"' || c === "'")
-    return parseQuoted(s, c);
+  if (c === '"' || c === "'") return parseQuoted(s, c);
   return s;
 }
 function parseQuoted(s, quote) {
-  if (s.length < 2 || s[s.length - 1] !== quote)
-    return null;
+  if (s.length < 2 || s[s.length - 1] !== quote) return null;
   const body = s.slice(1, -1);
   if (quote === "'") {
     return body.replace(/''/g, "'");
@@ -373,14 +353,10 @@ function parseQuoted(s, quote) {
     const ch = body[i];
     if (ch === "\\" && i + 1 < body.length) {
       const next = body[i + 1];
-      if (next === "n")
-        out += "\n";
-      else if (next === "t")
-        out += "	";
-      else if (next === "r")
-        out += "\r";
-      else
-        out += next;
+      if (next === "n") out += "\n";
+      else if (next === "t") out += "	";
+      else if (next === "r") out += "\r";
+      else out += next;
       i += 2;
     } else {
       out += ch;
@@ -392,8 +368,7 @@ function parseQuoted(s, quote) {
 function parseBlockHeader(raw) {
   var _a, _b;
   const m = raw.match(/^([|>])(?:([+-])(\d?)|(\d)([+-]?))?$/);
-  if (!m)
-    return null;
+  if (!m) return null;
   const chompCh = (_b = (_a = m[2]) != null ? _a : m[5]) != null ? _b : "";
   const digit = m[3] || m[4] || "";
   return {
@@ -412,17 +387,13 @@ function flowClosed(text) {
       i++;
       continue;
     }
-    if (c === "'" && !inDouble)
-      inSingle = !inSingle;
-    else if (c === '"' && !inSingle)
-      inDouble = !inDouble;
+    if (c === "'" && !inDouble) inSingle = !inSingle;
+    else if (c === '"' && !inSingle) inDouble = !inDouble;
     else if (!inSingle && !inDouble) {
-      if (c === "[")
-        depth++;
+      if (c === "[") depth++;
       else if (c === "]") {
         depth--;
-        if (depth === 0)
-          return true;
+        if (depth === 0) return true;
       }
     }
   }
@@ -509,8 +480,7 @@ var ChatStore = class {
   async getOrCreateSessionForFirstMessage(notePath, noteTitle2, existingId) {
     if (existingId) {
       const found = this.getSession(existingId);
-      if (found)
-        return found;
+      if (found) return found;
     }
     return this.createSession(notePath, noteTitle2);
   }
@@ -522,14 +492,12 @@ var ChatStore = class {
   // Never called automatically. `exceptId` keeps the one currently on screen.
   async deleteEmptySessions(exceptId) {
     const empties = this.sessions.filter((s) => s.messages.length === 0 && s.id !== exceptId);
-    for (const s of empties)
-      await this.deleteSession(s.id);
+    for (const s of empties) await this.deleteSession(s.id);
     return empties.length;
   }
   async addMessage(sessionId, role, content, toolCalls, extra) {
     const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      throw new Error(`Session ${sessionId} not found`);
+    if (!session) throw new Error(`Session ${sessionId} not found`);
     const msg = {
       role,
       content,
@@ -546,8 +514,7 @@ var ChatStore = class {
   }
   async updateLastAssistantMessage(sessionId, content) {
     const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      return;
+    if (!session) return;
     const last = session.messages[session.messages.length - 1];
     if ((last == null ? void 0 : last.role) === "assistant") {
       last.content = content;
@@ -566,22 +533,17 @@ var ChatStore = class {
   // skill is run.
   async setAgentSkill(sessionId, skillName) {
     const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      return;
-    if (session.agentSkillName === skillName)
-      return;
-    if (skillName)
-      session.agentSkillName = skillName;
-    else
-      delete session.agentSkillName;
+    if (!session) return;
+    if (session.agentSkillName === skillName) return;
+    if (skillName) session.agentSkillName = skillName;
+    else delete session.agentSkillName;
     session.updatedAt = Date.now();
     await this.writeSessionFile(session);
     this.notify();
   }
   async replaceSessionMessages(sessionId, messages) {
     const session = this.sessions.find((s) => s.id === sessionId);
-    if (!session)
-      return;
+    if (!session) return;
     session.messages = messages;
     session.updatedAt = Date.now();
     await this.writeSessionFile(session, { replace: true });
@@ -594,8 +556,7 @@ var ChatStore = class {
     var _a;
     const session = this.getSession(id);
     const path = this.sessionPaths.get(id);
-    if (!session || !path)
-      return null;
+    if (!session || !path) return null;
     try {
       await ((_a = this.queues.get(id)) == null ? void 0 : _a.catch(() => void 0));
       const adapter = this.plugin.app.vault.adapter;
@@ -619,8 +580,7 @@ var ChatStore = class {
       this.known.delete(path);
       try {
         const adapter = this.plugin.app.vault.adapter;
-        if (await adapter.exists(path))
-          await adapter.remove(path);
+        if (await adapter.exists(path)) await adapter.remove(path);
       } catch (err2) {
         console.warn(`ogstack: could not delete chat file ${path}`, err2);
       }
@@ -632,13 +592,10 @@ var ChatStore = class {
   // auto title). Does not change updatedAt, so the list order stays put.
   async setTitle(id, title2) {
     const session = this.getSession(id);
-    if (!session)
-      return;
+    if (!session) return;
     const t = title2.trim();
-    if (t)
-      session.title = t;
-    else
-      delete session.title;
+    if (t) session.title = t;
+    else delete session.title;
     await this.writeSessionFile(session);
     this.notify();
   }
@@ -650,12 +607,9 @@ var ChatStore = class {
   // Flips the pin flag and returns the new state (undefined when no such chat).
   async togglePin(id) {
     const session = this.getSession(id);
-    if (!session)
-      return void 0;
-    if (session.pinned)
-      delete session.pinned;
-    else
-      session.pinned = true;
+    if (!session) return void 0;
+    if (session.pinned) delete session.pinned;
+    else session.pinned = true;
     await this.writeSessionFile(session);
     this.notify();
     return !!session.pinned;
@@ -665,8 +619,7 @@ var ChatStore = class {
   searchSessions(query) {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     const all = this.getSessions();
-    if (terms.length === 0)
-      return all;
+    if (terms.length === 0) return all;
     return all.filter((s) => {
       var _a;
       const hay = [(_a = s.title) != null ? _a : "", displayTitleOf(s), s.noteTitle, ...s.messages.map((m) => m.content)].join("\n").toLowerCase();
@@ -682,8 +635,7 @@ var ChatStore = class {
   async trashSession(id) {
     var _a, _b;
     const session = this.getSession(id);
-    if (!session)
-      return null;
+    if (!session) return null;
     this.purgeTrash();
     const path = (_a = this.sessionPaths.get(id)) != null ? _a : this.buildFilePath(session);
     await ((_b = this.queues.get(id)) == null ? void 0 : _b.catch(() => void 0));
@@ -695,13 +647,11 @@ var ChatStore = class {
   async restoreSession(token) {
     this.purgeTrash();
     const entry2 = this.trash.get(token);
-    if (!entry2)
-      return null;
+    if (!entry2) return null;
     this.trash.delete(token);
     const { session, path } = entry2;
     const existing = this.getSession(session.id);
-    if (existing)
-      return existing;
+    if (existing) return existing;
     this.sessions.push(session);
     this.sessionPaths.set(session.id, path);
     await this.writeSessionFile(session, { path, replace: true });
@@ -710,9 +660,7 @@ var ChatStore = class {
   }
   purgeTrash() {
     const now = Date.now();
-    for (const [t, e] of this.trash)
-      if (e.expires <= now)
-        this.trash.delete(t);
+    for (const [t, e] of this.trash) if (e.expires <= now) this.trash.delete(t);
   }
   // One markdown document containing every chat, newest first.
   exportAll() {
@@ -728,8 +676,7 @@ var ChatStore = class {
       );
       for (const m of s.messages) {
         out.push(`**${m.role}** (${new Date(m.timestamp).toISOString()})`, "", m.content, "");
-        if ((_a = m.toolCalls) == null ? void 0 : _a.length)
-          out.push(`_tools: ${m.toolCalls.map((t) => t.name).join(", ")}_`, "");
+        if ((_a = m.toolCalls) == null ? void 0 : _a.length) out.push(`_tools: ${m.toolCalls.map((t) => t.name).join(", ")}_`, "");
       }
     }
     return out.join("\n");
@@ -742,12 +689,9 @@ var ChatStore = class {
   async handleNoteRename(oldPath, newPath, newTitle) {
     var _a;
     const remap = (p) => {
-      if (!p)
-        return p;
-      if (p === oldPath)
-        return newPath;
-      if (p.startsWith(oldPath + "/"))
-        return newPath + p.slice(oldPath.length);
+      if (!p) return p;
+      if (p === oldPath) return newPath;
+      if (p.startsWith(oldPath + "/")) return newPath + p.slice(oldPath.length);
       return p;
     };
     const changed = [];
@@ -771,13 +715,10 @@ var ChatStore = class {
         s.mentionedPaths = s.mentionedPaths.map((p) => remap(p));
         dirty = true;
       }
-      if (dirty)
-        changed.push(s);
+      if (dirty) changed.push(s);
     }
-    for (const s of changed)
-      await this.writeSessionFile(s);
-    if (changed.length > 0)
-      this.notify();
+    for (const s of changed) await this.writeSessionFile(s);
+    if (changed.length > 0) this.notify();
     return changed.length;
   }
   // A note (or folder) was deleted: flag its chats as orphaned. Never deletes.
@@ -789,8 +730,7 @@ var ChatStore = class {
       s.orphaned = true;
       await this.writeSessionFile(s);
     }
-    if (changed.length > 0)
-      this.notify();
+    if (changed.length > 0) this.notify();
     return changed.length;
   }
   // A note appeared at a path (e.g. restored from trash): its chats are no longer orphans.
@@ -800,8 +740,7 @@ var ChatStore = class {
       delete s.orphaned;
       await this.writeSessionFile(s);
     }
-    if (changed.length > 0)
-      this.notify();
+    if (changed.length > 0) this.notify();
     return changed.length;
   }
   getOrphanedSessions() {
@@ -810,8 +749,7 @@ var ChatStore = class {
   // Explicit cleanup, only ever called from a user action. Returns how many were removed.
   async deleteOrphans() {
     const orphans = this.getOrphanedSessions();
-    for (const s of orphans)
-      await this.deleteSession(s.id);
+    for (const s of orphans) await this.deleteSession(s.id);
     return orphans.length;
   }
   // ── Outside changes (A19) ───────────────────────────────────────
@@ -829,19 +767,16 @@ var ChatStore = class {
         this.notify();
         return;
       }
-      if (!this.isChatFilePath(path))
-        return;
+      if (!this.isChatFilePath(path)) return;
       const adapter = this.plugin.app.vault.adapter;
       if (!await adapter.exists(path)) {
         await this.reloadFromDisk();
         return;
       }
       const content = await adapter.read(path);
-      if (((_a = this.known.get(path)) == null ? void 0 : _a.content) === content)
-        return;
+      if (((_a = this.known.get(path)) == null ? void 0 : _a.content) === content) return;
       const parsed = parseChatFile(content);
-      if (!parsed)
-        return;
+      if (!parsed) return;
       const existing = this.getSession(parsed.id);
       if (existing && this.sessionPaths.get(parsed.id) === path && !this.duplicatePaths.has(parsed.id)) {
         await this.rememberFile(path, content);
@@ -881,8 +816,7 @@ var ChatStore = class {
   async scanFolder() {
     var _a, _b, _c;
     const adapter = this.plugin.app.vault.adapter;
-    if (!await adapter.exists(CHATS_FOLDER))
-      return;
+    if (!await adapter.exists(CHATS_FOLDER)) return;
     const listing = await adapter.list(CHATS_FOLDER);
     const mdFiles = listing.files.filter((f) => this.isChatFilePath(f)).sort();
     const results = await Promise.allSettled(
@@ -897,8 +831,7 @@ var ChatStore = class {
       const { filePath, content } = r.value;
       try {
         const session = parseChatFile(content);
-        if (!session)
-          continue;
+        if (!session) continue;
         const list = (_a = byId.get(session.id)) != null ? _a : [];
         list.push({ filePath, content, session });
         byId.set(session.id, list);
@@ -914,10 +847,8 @@ var ChatStore = class {
       );
       const winner = entries[0];
       let resolved = winner.session;
-      for (const loser of entries.slice(1))
-        resolved = mergeSessions(resolved, loser.session);
-      if (entries.length > 1)
-        this.duplicatePaths.set(id, entries.slice(1).map((e) => e.filePath));
+      for (const loser of entries.slice(1)) resolved = mergeSessions(resolved, loser.session);
+      if (entries.length > 1) this.duplicatePaths.set(id, entries.slice(1).map((e) => e.filePath));
       const existing = this.getSession(id);
       const pending = ((_b = this.pendingWrites.get(id)) != null ? _b : 0) > 0;
       if (existing) {
@@ -930,15 +861,13 @@ var ChatStore = class {
       await this.rememberFile(winner.filePath, winner.content);
     }
     for (const s of this.sessions) {
-      if (!byId.has(s.id) && ((_c = this.pendingWrites.get(s.id)) != null ? _c : 0) > 0)
-        loaded.push(s);
+      if (!byId.has(s.id) && ((_c = this.pendingWrites.get(s.id)) != null ? _c : 0) > 0) loaded.push(s);
     }
     for (const id of [...this.sessionPaths.keys()]) {
       if (!loaded.some((s) => s.id === id)) {
         const p = this.sessionPaths.get(id);
         this.sessionPaths.delete(id);
-        if (p)
-          this.known.delete(p);
+        if (p) this.known.delete(p);
       }
     }
     this.sessions = loaded;
@@ -949,8 +878,7 @@ var ChatStore = class {
   }
   async statMtime(path) {
     const adapter = this.plugin.app.vault.adapter;
-    if (typeof adapter.stat !== "function")
-      return void 0;
+    if (typeof adapter.stat !== "function") return void 0;
     try {
       const st = await adapter.stat(path);
       return st ? st.mtime : null;
@@ -968,16 +896,12 @@ var ChatStore = class {
     const adapter = this.plugin.app.vault.adapter;
     const known = this.known.get(path);
     const mtime = await this.statMtime(path);
-    if (mtime === null)
-      return null;
-    if (known && typeof mtime === "number" && known.mtime === mtime)
-      return null;
-    if (!await adapter.exists(path))
-      return null;
+    if (mtime === null) return null;
+    if (known && typeof mtime === "number" && known.mtime === mtime) return null;
+    if (!await adapter.exists(path)) return null;
     const disk = await adapter.read(path);
     if (known && disk === known.content) {
-      if (typeof mtime === "number")
-        this.known.set(path, { content: disk, mtime });
+      if (typeof mtime === "number") this.known.set(path, { content: disk, mtime });
       return null;
     }
     return disk;
@@ -994,12 +918,9 @@ var ChatStore = class {
     const done = () => {
       var _a2;
       const n = ((_a2 = this.pendingWrites.get(id)) != null ? _a2 : 1) - 1;
-      if (n <= 0)
-        this.pendingWrites.delete(id);
-      else
-        this.pendingWrites.set(id, n);
-      if (this.queues.get(id) === run)
-        this.queues.delete(id);
+      if (n <= 0) this.pendingWrites.delete(id);
+      else this.pendingWrites.set(id, n);
+      if (this.queues.get(id) === run) this.queues.delete(id);
     };
     run.then(done, done);
     return run;
@@ -1028,8 +949,7 @@ var ChatStore = class {
     const content = serializeChat(session);
     await adapter.write(path, content);
     await this.rememberFile(path, content);
-    if (merged)
-      this.notify();
+    if (merged) this.notify();
   }
   async writeBackupFile(sourcePath, content, kind) {
     var _a;
@@ -1057,18 +977,15 @@ var ChatStore = class {
   async migrateFromDataJsonIfNeeded() {
     const data = await this.plugin.loadData();
     const old = data == null ? void 0 : data.chatSessions;
-    if (!old || !Array.isArray(old) || old.length === 0)
-      return;
+    if (!old || !Array.isArray(old) || old.length === 0) return;
     await this.ensureChatsFolder();
     const adapter = this.plugin.app.vault.adapter;
     let migrated = 0;
     for (const session of old) {
-      if (!(session == null ? void 0 : session.id))
-        continue;
+      if (!(session == null ? void 0 : session.id)) continue;
       const path = `${CHATS_FOLDER}/${session.notePath === SCRATCH_NOTE_PATH || !session.notePath ? "_scratch" : slugify(session.noteTitle || basename(session.notePath))}__${session.id}.md`;
       try {
-        if (await adapter.exists(path))
-          continue;
+        if (await adapter.exists(path)) continue;
         await adapter.write(path, serializeChat(session));
         migrated++;
       } catch (err2) {
@@ -1079,7 +996,7 @@ var ChatStore = class {
     delete rest.chatSessions;
     await this.plugin.saveData(rest);
     if (migrated > 0) {
-      console.log(`ogstack: migrated ${migrated} chat session(s) to ${CHATS_FOLDER}/`);
+      console.debug(`ogstack: migrated ${migrated} chat session(s) to ${CHATS_FOLDER}/`);
     }
   }
 };
@@ -1094,28 +1011,24 @@ function registerChatStoreEvents(plugin) {
   };
   plugin.registerEvent(vault.on("create", (file) => {
     if (isChatsArea(file.path)) {
-      if (store().isChatFilePath(file.path))
-        guard(store().reloadFromDisk(file.path));
+      if (store().isChatFilePath(file.path)) guard(store().reloadFromDisk(file.path));
     } else if (isNote(file)) {
       guard(store().handleNoteCreate(file.path));
     }
   }));
   plugin.registerEvent(vault.on("modify", (file) => {
-    if (store().isChatFilePath(file.path))
-      guard(store().reloadFromDisk(file.path));
+    if (store().isChatFilePath(file.path)) guard(store().reloadFromDisk(file.path));
   }));
   plugin.registerEvent(vault.on("delete", (file) => {
     if (isChatsArea(file.path)) {
-      if (!inBackups(file.path))
-        guard(store().reloadFromDisk());
+      if (!inBackups(file.path)) guard(store().reloadFromDisk());
     } else if (isNote(file) || file instanceof import_obsidian.TFolder) {
       guard(store().handleNoteDelete(file.path));
     }
   }));
   plugin.registerEvent(vault.on("rename", (file, oldPath) => {
     if (isChatsArea(file.path) || isChatsArea(oldPath)) {
-      if (!(inBackups(file.path) && inBackups(oldPath)))
-        guard(store().reloadFromDisk());
+      if (!(inBackups(file.path) && inBackups(oldPath))) guard(store().reloadFromDisk());
     } else if (isNote(file)) {
       guard(store().handleNoteRename(oldPath, file.path, file.basename));
     } else if (file instanceof import_obsidian.TFolder) {
@@ -1137,8 +1050,7 @@ function mergeSessions(local, remote) {
   const have = new Set(messageKeys(local.messages));
   const extra = [];
   messageKeys(remote.messages).forEach((k, i) => {
-    if (!have.has(k))
-      extra.push(remote.messages[i]);
+    if (!have.has(k)) extra.push(remote.messages[i]);
   });
   const messages = [...local.messages, ...extra].map((m, i) => ({ m, i })).sort((a, b) => a.m.timestamp - b.m.timestamp || a.i - b.i).map((x) => x.m);
   const base = remote.updatedAt > local.updatedAt ? remote : local;
@@ -1150,12 +1062,10 @@ function mergeSessions(local, remote) {
   };
 }
 function adoptSession(target, src) {
-  if (target === src)
-    return;
+  if (target === src) return;
   const t = target;
   for (const k of Object.keys(t)) {
-    if (!(k in src))
-      delete t[k];
+    if (!(k in src)) delete t[k];
   }
   Object.assign(target, src);
 }
@@ -1175,20 +1085,16 @@ function displayTitleOf(session) {
 function previewOf(session, maxLen = 100) {
   for (let i = session.messages.length - 1; i >= 0; i--) {
     const t = stripMarkup(session.messages[i].content);
-    if (t)
-      return clip(t, maxLen);
+    if (t) return clip(t, maxLen);
   }
   return "";
 }
 function getMessagesForReplay(session) {
   return session.messages.filter((m) => {
     const empty = !m.content || m.content.trim() === "";
-    if (m.status === "error")
-      return false;
-    if (m.status === "partial" && empty)
-      return false;
-    if (m.role === "assistant" && empty)
-      return false;
+    if (m.status === "error") return false;
+    if (m.status === "partial" && empty) return false;
+    if (m.role === "assistant" && empty) return false;
     return true;
   });
 }
@@ -1200,9 +1106,8 @@ function unescapeContent(text) {
   return text.replace(/<!--\u200b(\u200b*)(\s*)ogstack:/g, "<!--$1$2ogstack:");
 }
 function truncateToolOutput(output) {
-  const text = typeof output === "string" ? output : String(output != null ? output : "");
-  if (text.length <= MAX_STORED_TOOL_OUTPUT)
-    return text;
+  const text = typeof output === "string" ? output : output === null || output === void 0 ? "" : JSON.stringify(output);
+  if (text.length <= MAX_STORED_TOOL_OUTPUT) return text;
   const marker = `
 \u2026[truncated ${text.length} chars]`;
   return text.slice(0, MAX_STORED_TOOL_OUTPUT - marker.length) + marker;
@@ -1216,12 +1121,9 @@ ${json}
 }
 function encodeMeta(m) {
   const meta = {};
-  if (m.status)
-    meta.status = m.status;
-  if (m.errorText)
-    meta.errorText = m.errorText;
-  if (Object.keys(meta).length === 0)
-    return "";
+  if (m.status) meta.status = m.status;
+  if (m.errorText) meta.errorText = m.errorText;
+  if (Object.keys(meta).length === 0) return "";
   const json = JSON.stringify(meta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
   return `<!-- ogstack:meta ${json} -->
 `;
@@ -1258,15 +1160,12 @@ function serializeChat(session) {
 function parseChatFile(content) {
   var _a, _b, _c;
   const fmMatch = content.match(FM_RX);
-  if (!fmMatch)
-    return null;
+  if (!fmMatch) return null;
   const fmText = fmMatch[1];
   const body = fmMatch[2];
-  if (!/^\s*ogstack:\s*chat\s*$/m.test(fmText))
-    return null;
+  if (!/^\s*ogstack:\s*chat\s*$/m.test(fmText)) return null;
   const fm = parseYamlFrontmatter(fmText);
-  if (!fm || !fm.id)
-    return null;
+  if (!fm || !fm.id) return null;
   const parts = body.split(MSG_DELIM_RX);
   const messages = [];
   for (let i = 1; i + 2 < parts.length || i + 1 < parts.length; i += 3) {
@@ -1274,8 +1173,7 @@ function parseChatFile(content) {
     const role = parts[i];
     const time = parseInt(parts[i + 1], 10);
     let msgBody = ((_a = parts[i + 2]) != null ? _a : "").replace(isLast ? /(?:\r?\n)?$/ : /(?:\r?\n){0,2}$/, "");
-    if (role !== "user" && role !== "assistant")
-      continue;
+    if (role !== "user" && role !== "assistant") continue;
     let status;
     let errorText;
     const metaMatch = msgBody.match(META_BLOCK_RX);
@@ -1285,8 +1183,7 @@ function parseChatFile(content) {
         if (typeof parsed.status === "string" && MESSAGE_STATUSES.includes(parsed.status)) {
           status = parsed.status;
         }
-        if (typeof parsed.errorText === "string")
-          errorText = parsed.errorText;
+        if (typeof parsed.errorText === "string") errorText = parsed.errorText;
       } catch (e) {
       }
       msgBody = msgBody.slice(metaMatch[0].length);
@@ -1296,8 +1193,7 @@ function parseChatFile(content) {
     if (toolsMatch) {
       try {
         const parsed = JSON.parse(toolsMatch[1]);
-        if (Array.isArray(parsed))
-          toolCalls = parsed;
+        if (Array.isArray(parsed)) toolCalls = parsed;
       } catch (e) {
       }
       msgBody = msgBody.slice(toolsMatch[0].length);
@@ -1310,15 +1206,13 @@ function parseChatFile(content) {
       ...status ? { status } : {},
       ...errorText ? { errorText } : {}
     });
-    if (i + 2 >= parts.length)
-      break;
+    if (i + 2 >= parts.length) break;
   }
   let mentionedPaths;
   if (fm.mentionedPaths) {
     try {
       const parsed = JSON.parse(fm.mentionedPaths);
-      if (Array.isArray(parsed))
-        mentionedPaths = parsed.filter((x) => typeof x === "string");
+      if (Array.isArray(parsed)) mentionedPaths = parsed.filter((x) => typeof x === "string");
     } catch (e) {
     }
   }
@@ -1340,8 +1234,7 @@ function parseChatFile(content) {
   };
 }
 function yamlScalar(s) {
-  if (s === "")
-    return '""';
+  if (s === "") return '""';
   if (/[:#"'\n\r]|^[\s\-?!&*|>%@`]|\s$/.test(s)) {
     return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t")}"`;
   }
@@ -1368,26 +1261,21 @@ function normalise(p) {
   return p.normalize("NFC").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
 }
 function isExcludedPath(path, excludeFolders) {
-  if (!excludeFolders || excludeFolders.length === 0)
-    return false;
+  if (!excludeFolders || excludeFolders.length === 0) return false;
   const target = normalise(path);
   for (const raw of excludeFolders) {
     const folder = normalise(raw != null ? raw : "");
-    if (!folder)
-      continue;
-    if (target === folder || target.startsWith(folder + "/"))
-      return true;
+    if (!folder) continue;
+    if (target === folder || target.startsWith(folder + "/")) return true;
   }
   return false;
 }
 function isPrivateByFrontmatter(app, file, key) {
   var _a, _b, _c;
   const k = (key != null ? key : "private").trim();
-  if (!k)
-    return false;
+  if (!k) return false;
   const fm = (_c = (_b = (_a = app.metadataCache) == null ? void 0 : _a.getFileCache) == null ? void 0 : _b.call(_a, file)) == null ? void 0 : _c.frontmatter;
-  if (!fm)
-    return false;
+  if (!fm) return false;
   const v = fm[k];
   return v === true || typeof v === "string" && v.trim().toLowerCase() === "true";
 }
@@ -1397,12 +1285,9 @@ function isExcluded(app, file, settings) {
 
 // src/context-builder.ts
 function unitCost(c) {
-  if (c < 128)
-    return 1;
-  if (c >= 55296 && c <= 56319)
-    return 8;
-  if (c >= 56320 && c <= 57343)
-    return 0;
+  if (c < 128) return 1;
+  if (c >= 55296 && c <= 56319) return 8;
+  if (c >= 56320 && c <= 57343) return 0;
   if (c >= 11904 && c <= 40959 || // CJK radicals, kana, ideographs
   c >= 44032 && c <= 55215 || // Hangul
   c >= 63744 && c <= 64255 || // CJK compatibility
@@ -1412,39 +1297,31 @@ function unitCost(c) {
   return 2;
 }
 function estimateTokens(text) {
-  if (!text)
-    return 0;
+  if (!text) return 0;
   let q = 0;
-  for (let i = 0; i < text.length; i++)
-    q += unitCost(text.charCodeAt(i));
+  for (let i = 0; i < text.length; i++) q += unitCost(text.charCodeAt(i));
   return Math.ceil(q / 4);
 }
 function sliceToTokens(text, maxTokens) {
-  if (maxTokens <= 0)
-    return "";
+  if (maxTokens <= 0) return "";
   const maxQ = maxTokens * 4;
   let q = 0;
   let i = 0;
   for (; i < text.length; i++) {
     q += unitCost(text.charCodeAt(i));
-    if (q > maxQ)
-      break;
+    if (q > maxQ) break;
   }
-  if (i >= text.length)
-    return text;
+  if (i >= text.length) return text;
   const prev = text.charCodeAt(i - 1);
-  if (prev >= 55296 && prev <= 56319)
-    i -= 1;
+  if (prev >= 55296 && prev <= 56319) i -= 1;
   let cut = i;
   const nl = text.lastIndexOf("\n", i - 1);
-  if (nl > i * 0.85)
-    cut = nl;
+  if (nl > i * 0.85) cut = nl;
   return text.slice(0, cut);
 }
 function truncateToTokens(text, maxTokens) {
   const total = estimateTokens(text);
-  if (total <= maxTokens)
-    return { text, truncated: false, tokens: total };
+  if (total <= maxTokens) return { text, truncated: false, tokens: total };
   const probe = `
 
 [\u2026 truncated: ~${total} of ~${total} tokens shown \u2026]`;
@@ -1494,8 +1371,7 @@ function abortError() {
   return e;
 }
 function throwIfAborted(signal) {
-  if (signal == null ? void 0 : signal.aborted)
-    throw abortError();
+  if (signal == null ? void 0 : signal.aborted) throw abortError();
 }
 var readCaches = /* @__PURE__ */ new WeakMap();
 async function readNoteText(app, file) {
@@ -1519,8 +1395,7 @@ async function readNoteText(app, file) {
     cache.set(file.path, { mtime, size, text });
     if (cache.size > CACHE_MAX_ENTRIES) {
       const oldest = cache.keys().next().value;
-      if (oldest !== void 0)
-        cache.delete(oldest);
+      if (oldest !== void 0) cache.delete(oldest);
     }
   }
   return text;
@@ -1545,7 +1420,7 @@ function contextStalenessKey(app, file) {
   return `${file.path}|${(_d = (_c = file.stat) == null ? void 0 : _c.mtime) != null ? _d : 0}|${(_f = (_e = file.stat) == null ? void 0 : _e.size) != null ? _f : 0}|${fnv1a(parts.join(","))}`;
 }
 function normHeading(s) {
-  return s.replace(/\[\[|\]\]|[*_`~]/g, "").replace(/[:#|^\[\]%]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  return s.replace(/\[\[|\]\]|[*_`~]/g, "").replace(/[:#|^[\]%]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
 }
 function parseHeadings(lines) {
   const out = [];
@@ -1554,17 +1429,13 @@ function parseHeadings(lines) {
     const l = lines[i];
     const f = /^\s*(```|~~~)/.exec(l);
     if (f) {
-      if (fence === null)
-        fence = f[1];
-      else if (fence === f[1])
-        fence = null;
+      if (fence === null) fence = f[1];
+      else if (fence === f[1]) fence = null;
       continue;
     }
-    if (fence)
-      continue;
+    if (fence) continue;
     const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
-    if (m)
-      out.push({ line: i, level: m[1].length, text: normHeading(m[2]) });
+    if (m) out.push({ line: i, level: m[1].length, text: normHeading(m[2]) });
   }
   return out;
 }
@@ -1576,8 +1447,7 @@ function extractHeading(lines, parts) {
   for (const raw of parts) {
     const want = normHeading(raw);
     const idx = headings.findIndex((h) => h.line >= start && h.line < end && h.text === want);
-    if (idx < 0)
-      return null;
+    if (idx < 0) return null;
     found = headings[idx];
     start = found.line;
     end = lines.length;
@@ -1588,38 +1458,31 @@ function extractHeading(lines, parts) {
       }
     }
   }
-  if (!found)
-    return null;
+  if (!found) return null;
   return lines.slice(start, end).join("\n").trim();
 }
 function extractBlock(lines, id) {
   const rx = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
   const at = lines.findIndex((l) => rx.test(l));
-  if (at < 0)
-    return null;
+  if (at < 0) return null;
   const listItem = /^(\s*)([-*+]|\d+[.)])\s/.exec(lines[at]);
   if (listItem) {
     const indent = listItem[1].length;
     let end = at + 1;
-    while (end < lines.length && lines[end].trim() !== "" && /^(\s*)/.exec(lines[end])[1].length > indent)
-      end++;
+    while (end < lines.length && lines[end].trim() !== "" && /^(\s*)/.exec(lines[end])[1].length > indent) end++;
     return lines.slice(at, end).join("\n").trim();
   }
   let s = at;
   let e = at + 1;
-  while (s > 0 && lines[s - 1].trim() !== "")
-    s--;
-  while (e < lines.length && lines[e].trim() !== "")
-    e++;
+  while (s > 0 && lines[s - 1].trim() !== "") s--;
+  while (e < lines.length && lines[e].trim() !== "") e++;
   return lines.slice(s, e).join("\n").trim();
 }
 function extractSubpath(text, subpath) {
   const sp = subpath.trim().replace(/^#+/, "").trim();
-  if (!sp)
-    return null;
+  if (!sp) return null;
   const lines = text.split(/\r?\n/);
-  if (sp.startsWith("^"))
-    return extractBlock(lines, sp.slice(1));
+  if (sp.startsWith("^")) return extractBlock(lines, sp.slice(1));
   return extractHeading(
     lines,
     sp.split("#").map((s) => s.trim()).filter(Boolean)
@@ -1629,25 +1492,20 @@ function collectSectionScopes(app, active) {
   var _a, _b, _c, _d;
   const out = /* @__PURE__ */ new Map();
   const cache = (_b = (_a = app.metadataCache).getFileCache) == null ? void 0 : _b.call(_a, active);
-  const resolve = app.metadataCache.getFirstLinkpathDest;
-  if (!cache || typeof resolve !== "function")
-    return out;
+  const mc = app.metadataCache;
+  if (!cache || typeof mc.getFirstLinkpathDest !== "function") return out;
+  const resolve = (linkpath, from) => mc.getFirstLinkpathDest(linkpath, from);
   for (const l of [...(_c = cache.links) != null ? _c : [], ...(_d = cache.embeds) != null ? _d : []]) {
-    if (!(l == null ? void 0 : l.link))
-      continue;
+    if (!(l == null ? void 0 : l.link)) continue;
     const hash = l.link.indexOf("#");
     const linkpath = (hash >= 0 ? l.link.slice(0, hash) : l.link).trim();
-    if (!linkpath)
-      continue;
-    const dest = resolve.call(app.metadataCache, linkpath, active.path);
-    if (!dest)
-      continue;
+    if (!linkpath) continue;
+    const dest = resolve(linkpath, active.path);
+    if (!dest) continue;
     const sub = hash >= 0 ? l.link.slice(hash + 1).trim() : "";
     const prev = out.get(dest.path);
-    if (!sub || prev === "whole")
-      out.set(dest.path, "whole");
-    else
-      out.set(dest.path, [...prev != null ? prev : [], sub]);
+    if (!sub || prev === "whole") out.set(dest.path, "whole");
+    else out.set(dest.path, [...prev != null ? prev : [], sub]);
   }
   return out;
 }
@@ -1655,25 +1513,19 @@ function noteTags(app, file) {
   var _a, _b, _c;
   const out = /* @__PURE__ */ new Set();
   const cache = (_b = (_a = app.metadataCache).getFileCache) == null ? void 0 : _b.call(_a, file);
-  if (!cache)
-    return out;
+  if (!cache) return out;
   const add = (raw) => {
-    if (typeof raw !== "string")
-      return;
+    if (typeof raw !== "string") return;
     const t = raw.trim().replace(/^#+/, "").toLowerCase();
-    if (t)
-      out.add(t);
+    if (t) out.add(t);
   };
-  for (const t of (_c = cache.tags) != null ? _c : [])
-    add(t == null ? void 0 : t.tag);
+  for (const t of (_c = cache.tags) != null ? _c : []) add(t == null ? void 0 : t.tag);
   const fm = cache.frontmatter;
   if (fm) {
     for (const key of ["tags", "tag"]) {
       const v = fm[key];
-      if (Array.isArray(v))
-        v.forEach(add);
-      else if (typeof v === "string")
-        v.split(/[\s,]+/).forEach(add);
+      if (Array.isArray(v)) v.forEach(add);
+      else if (typeof v === "string") v.split(/[\s,]+/).forEach(add);
     }
   }
   return out;
@@ -1685,18 +1537,13 @@ function listMarkdownFiles(app) {
 }
 function findTagRelated(app, active) {
   const mine = noteTags(app, active);
-  if (mine.size === 0)
-    return [];
+  if (mine.size === 0) return [];
   const out = [];
   for (const f of listMarkdownFiles(app)) {
-    if (f.path === active.path)
-      continue;
+    if (f.path === active.path) continue;
     let shared = 0;
-    for (const t of noteTags(app, f))
-      if (mine.has(t))
-        shared++;
-    if (shared > 0)
-      out.push({ file: f, sharedTags: shared });
+    for (const t of noteTags(app, f)) if (mine.has(t)) shared++;
+    if (shared > 0) out.push({ file: f, sharedTags: shared });
   }
   out.sort(
     (a, b) => {
@@ -1731,8 +1578,7 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now, extras
   let capped = false;
   const acceptFile = (f) => {
     visited.add(f.path);
-    if (!isContextFile(f))
-      return null;
+    if (!isContextFile(f)) return null;
     if (isExcluded(app, f, settings)) {
       excludedCount++;
       return null;
@@ -1740,8 +1586,7 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now, extras
     return f;
   };
   const accept = (path) => {
-    if (visited.has(path))
-      return null;
+    if (visited.has(path)) return null;
     const f = app.vault.getAbstractFileByPath(path);
     if (!f || !(f instanceof import_obsidian2.TFile)) {
       visited.add(path);
@@ -1750,8 +1595,7 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now, extras
     return acceptFile(f);
   };
   let frontier = [];
-  for (const p of Object.keys((_b = resolved[active.path]) != null ? _b : {}))
-    frontier.push({ path: p, depth: 1 });
+  for (const p of Object.keys((_b = resolved[active.path]) != null ? _b : {})) frontier.push({ path: p, depth: 1 });
   if (includeBacklinks) {
     for (const [src, targets] of Object.entries(resolved)) {
       if (src !== active.path && targets && targets[active.path]) {
@@ -1765,8 +1609,7 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now, extras
       const backlink = item.depth === -1;
       const depth = backlink ? 1 : item.depth;
       const file = accept(item.path);
-      if (!file)
-        continue;
+      if (!file) continue;
       if (found.size >= BFS_NODE_CAP) {
         capped = true;
         break;
@@ -1774,8 +1617,7 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now, extras
       found.set(file.path, { file, depth, backlink, via: backlink ? "backlink" : "link" });
       if (depth < maxDepth) {
         for (const p of Object.keys((_c = resolved[file.path]) != null ? _c : {})) {
-          if (!visited.has(p))
-            next.push({ path: p, depth: depth + 1 });
+          if (!visited.has(p)) next.push({ path: p, depth: depth + 1 });
         }
       }
     }
@@ -1784,13 +1626,10 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now, extras
   if (extras.tags || extras.folder) {
     const addExtras = (list, via) => {
       for (const item of list) {
-        if (capped)
-          return;
-        if (visited.has(item.file.path))
-          continue;
+        if (capped) return;
+        if (visited.has(item.file.path)) continue;
         const file = acceptFile(item.file);
-        if (!file)
-          continue;
+        if (!file) continue;
         if (found.size >= BFS_NODE_CAP) {
           capped = true;
           return;
@@ -1805,27 +1644,22 @@ function discover(app, active, settings, maxDepth, includeBacklinks, now, extras
         });
       }
     };
-    if (extras.tags)
-      addExtras(findTagRelated(app, active), "tag");
-    if (extras.folder)
-      addExtras(findFolderSiblings(app, active), "folder");
+    if (extras.tags) addExtras(findTagRelated(app, active), "tag");
+    if (extras.folder) addExtras(findFolderSiblings(app, active), "folder");
   }
   const sources = /* @__PURE__ */ new Set([active.path, ...found.keys()]);
   const inbound = /* @__PURE__ */ new Map();
   for (const src of sources) {
     const targets = (_d = resolved[src]) != null ? _d : {};
     for (const [t, n] of Object.entries(targets)) {
-      if (found.has(t))
-        inbound.set(t, ((_e = inbound.get(t)) != null ? _e : 0) + Math.min(3, Math.max(1, n || 1)));
+      if (found.has(t)) inbound.set(t, ((_e = inbound.get(t)) != null ? _e : 0) + Math.min(3, Math.max(1, n || 1)));
     }
   }
   for (const [path, info] of found) {
-    if (info.backlink && !inbound.has(path))
-      inbound.set(path, 1);
+    if (info.backlink && !inbound.has(path)) inbound.set(path, 1);
   }
   for (const [path, info] of found) {
-    if (info.via === "tag")
-      inbound.set(path, Math.min(MAX_SHARED_TAG_WEIGHT, Math.max(1, (_f = info.sharedTags) != null ? _f : 1)));
+    if (info.via === "tag") inbound.set(path, Math.min(MAX_SHARED_TAG_WEIGHT, Math.max(1, (_f = info.sharedTags) != null ? _f : 1)));
   }
   const scopes = collectSectionScopes(app, active);
   const candidates = [];
@@ -1863,11 +1697,9 @@ async function fillLinkedNotes(app, items, available, signal) {
   const res = { linked: [], included: [], dropped: [], truncated: [], omitted: [], used: 0 };
   let remaining = Math.max(0, available);
   const pushSummary = (item) => {
-    if (!item.annotation)
-      return false;
+    if (!item.annotation) return false;
     const tokens = estimateTokens(item.annotation);
-    if (tokens + FRAME_OVERHEAD_TOKENS > remaining)
-      return false;
+    if (tokens + FRAME_OVERHEAD_TOKENS > remaining) return false;
     const path = item.file.path;
     res.linked.push({
       path,
@@ -1902,13 +1734,11 @@ async function fillLinkedNotes(app, items, available, signal) {
       continue;
     }
     if (remaining < FRAME_OVERHEAD_TOKENS + MIN_NOTE_TOKENS) {
-      if (!(item.lowPriority && pushSummary(item)))
-        budgetDrop(lowerBound);
+      if (!(item.lowPriority && pushSummary(item))) budgetDrop(lowerBound);
       continue;
     }
     if (item.lowPriority && lowerBound + FRAME_OVERHEAD_TOKENS > remaining) {
-      if (!pushSummary(item))
-        budgetDrop(lowerBound);
+      if (!pushSummary(item)) budgetDrop(lowerBound);
       continue;
     }
     let text;
@@ -1958,8 +1788,7 @@ async function fillLinkedNotes(app, items, available, signal) {
       continue;
     }
     if (item.lowPriority) {
-      if (!pushSummary(item))
-        budgetDrop(tokens);
+      if (!pushSummary(item)) budgetDrop(tokens);
       continue;
     }
     const allowance = Math.min(
@@ -2107,8 +1936,7 @@ ${escapeForFraming(note.content)}
     }
   }
   const omitted = formatOmittedNotes(ctx);
-  if (omitted)
-    parts.push(omitted);
+  if (omitted) parts.push(omitted);
   return parts.join("\n\n");
 }
 function oneLine(s) {
@@ -2118,20 +1946,16 @@ function formatOmittedNotes(ctx) {
   var _a, _b, _c;
   const entries = [...(_a = ctx.dropped) != null ? _a : [], ...(_b = ctx.omitted) != null ? _b : []];
   const excluded = (_c = ctx.excludedCount) != null ? _c : 0;
-  if (entries.length === 0 && excluded === 0 && !ctx.capped)
-    return "";
+  if (entries.length === 0 && excluded === 0 && !ctx.capped) return "";
   const lines = [
     "These notes are linked to, or related to (shared tag or same folder), the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing."
   ];
   for (const e of entries.slice(0, OMITTED_LIST_MAX)) {
     lines.push(`- ${escapeForFraming(oneLine(e.path))} \u2014 ${escapeForFraming(oneLine(e.reason))}`);
   }
-  if (entries.length > OMITTED_LIST_MAX)
-    lines.push(`- \u2026 and ${entries.length - OMITTED_LIST_MAX} more`);
-  if (excluded > 0)
-    lines.push(`- ${excluded} linked note(s) withheld by the user's privacy settings`);
-  if (ctx.capped)
-    lines.push(`- link traversal stopped at ${BFS_NODE_CAP} notes; further linked notes were not considered`);
+  if (entries.length > OMITTED_LIST_MAX) lines.push(`- \u2026 and ${entries.length - OMITTED_LIST_MAX} more`);
+  if (excluded > 0) lines.push(`- ${excluded} linked note(s) withheld by the user's privacy settings`);
+  if (ctx.capped) lines.push(`- link traversal stopped at ${BFS_NODE_CAP} notes; further linked notes were not considered`);
   return `<omitted-notes>
 ${lines.join("\n")}
 </omitted-notes>`;
@@ -2150,8 +1974,7 @@ function injectVaultContext(systemPrompt, vaultContext) {
   if (systemPrompt.includes(VAULT_CONTEXT_PLACEHOLDER)) {
     return systemPrompt.split(VAULT_CONTEXT_PLACEHOLDER).join(vaultContext);
   }
-  if (!vaultContext.trim())
-    return systemPrompt;
+  if (!vaultContext.trim()) return systemPrompt;
   return `${systemPrompt}
 
 ${vaultContext}`;
@@ -2179,11 +2002,9 @@ function makeFallbackResolver(app) {
       index = /* @__PURE__ */ new Map();
       for (const f of app.vault.getFiles()) {
         const withoutExt = f.path.replace(/\.[^.]+$/, "").toLowerCase();
-        if (!index.has(withoutExt))
-          index.set(withoutExt, f);
+        if (!index.has(withoutExt)) index.set(withoutExt, f);
         const base = f.basename.toLowerCase();
-        if (!index.has(base))
-          index.set(base, f);
+        if (!index.has(base)) index.set(base, f);
       }
     }
     const key = linkpath.replace(/\.md$/i, "").toLowerCase();
@@ -2194,8 +2015,7 @@ async function resolveMentionsDetailed(text, app, opts = {}) {
   var _a, _b, _c, _d;
   const result = { block: "", resolved: [], unresolved: [], excluded: [], skipped: [] };
   const targets = [...text.matchAll(WIKI_LINK_RX)].map((m) => parseTarget(m[1])).filter((t) => t.raw);
-  if (targets.length === 0)
-    return result;
+  if (targets.length === 0) return result;
   const sourcePath = (_a = opts.sourcePath) != null ? _a : "";
   const cache = app.metadataCache;
   const fallback = typeof cache.getFirstLinkpathDest === "function" ? null : makeFallbackResolver(app);
@@ -2217,18 +2037,15 @@ async function resolveMentionsDetailed(text, app, opts = {}) {
       file = null;
     }
     if (!file || !isContextFile(file)) {
-      if (!result.unresolved.includes(t.raw))
-        result.unresolved.push(t.raw);
+      if (!result.unresolved.includes(t.raw)) result.unresolved.push(t.raw);
       continue;
     }
     if (isExcluded(app, file, opts)) {
-      if (!result.excluded.includes(t.raw))
-        result.excluded.push(t.raw);
+      if (!result.excluded.includes(t.raw)) result.excluded.push(t.raw);
       continue;
     }
     const key = `${file.path}#${t.subpath.toLowerCase()}`;
-    if (seen.has(key))
-      continue;
+    if (seen.has(key)) continue;
     seen.add(key);
     unique.push({ t, file });
   }
@@ -2247,8 +2064,7 @@ async function resolveMentionsDetailed(text, app, opts = {}) {
     try {
       content = await readNoteText(app, file);
     } catch (e) {
-      if (!result.unresolved.includes(t.raw))
-        result.unresolved.push(t.raw);
+      if (!result.unresolved.includes(t.raw)) result.unresolved.push(t.raw);
       continue;
     }
     let section = "";
@@ -2307,20 +2123,17 @@ function isAgentCapableProvider(p) {
 function getApiKey(settings, provider = settings.provider) {
   var _a, _b;
   const own = (_a = settings.apiKeys) == null ? void 0 : _a[provider];
-  if (own !== void 0)
-    return own;
+  if (own !== void 0) return own;
   return provider === settings.provider ? (_b = settings.apiKey) != null ? _b : "" : "";
 }
 function getModel(settings, provider = settings.provider) {
   var _a, _b;
   const own = (_a = settings.models) == null ? void 0 : _a[provider];
-  if (own !== void 0)
-    return own;
+  if (own !== void 0) return own;
   return provider === settings.provider ? (_b = settings.model) != null ? _b : "" : "";
 }
 function hasCredentials(settings, provider = settings.provider) {
-  if (isLocalOrCliProvider(provider))
-    return true;
+  if (isLocalOrCliProvider(provider)) return true;
   return getApiKey(settings, provider).trim() !== "";
 }
 
@@ -2404,8 +2217,7 @@ function describeProviderError(err2) {
   if (err2 instanceof ProviderTimeoutError) {
     return err2.kind === "idle" ? `The provider stopped responding (nothing received for ${seconds(err2.ms)}). Try again, or pick a faster model.` : `The reply was still running after ${seconds(err2.ms)} and was cut off.`;
   }
-  if (isAbortError(err2))
-    return "Stopped.";
+  if (isAbortError(err2)) return "Stopped.";
   if (err2 instanceof ProviderStreamError) {
     switch (err2.code) {
       case "overloaded_error":
@@ -2424,12 +2236,10 @@ function describeProviderError(err2) {
     return describeStatus(e.status, typeof e.body === "string" ? e.body : "");
   }
   if (err2 instanceof Error) {
-    if (err2.message === "timeout")
-      return "The request timed out. Try again.";
+    if (err2.message === "timeout") return "The request timed out. Try again.";
     return err2.message || "Something went wrong talking to the provider.";
   }
-  if (typeof err2 === "string" && err2)
-    return err2;
+  if (typeof err2 === "string" && err2) return err2;
   return "Something went wrong talking to the provider.";
 }
 
@@ -2438,8 +2248,7 @@ var import_obsidian4 = require("obsidian");
 var DEFAULT_HOTKEY_LABEL = "Ctrl/Cmd+Shift+Space";
 var SHOW_BAR_COMMAND = "show-ai-bar";
 function isMac() {
-  var _a;
-  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test((_a = navigator.platform) != null ? _a : "");
+  return import_obsidian4.Platform.isMacOS || import_obsidian4.Platform.isIosApp;
 }
 function formatHotkey(h) {
   var _a, _b;
@@ -2458,18 +2267,15 @@ function getBarHotkeyLabel(app, pluginId) {
     const mgr = app.hotkeyManager;
     const id = `${pluginId}:${SHOW_BAR_COMMAND}`;
     const list = (_c = (_a = mgr == null ? void 0 : mgr.getHotkeys) == null ? void 0 : _a.call(mgr, id)) != null ? _c : (_b = mgr == null ? void 0 : mgr.getDefaultHotkeys) == null ? void 0 : _b.call(mgr, id);
-    if (list && list.length > 0)
-      return list.map(formatHotkey).join(" or ");
-    if (list && list.length === 0)
-      return "not set \u2014 assign one in Settings \u2192 Hotkeys";
+    if (list && list.length > 0) return list.map(formatHotkey).join(" or ");
+    if (list && list.length === 0) return "not set \u2014 assign one in Settings \u2192 Hotkeys";
   } catch (e) {
   }
   return DEFAULT_HOTKEY_LABEL;
 }
 function openPluginSettings(app, pluginId) {
   const setting = app.setting;
-  if (!(setting == null ? void 0 : setting.open) || !setting.openTabById)
-    return false;
+  if (!(setting == null ? void 0 : setting.open) || !setting.openTabById) return false;
   setting.open();
   setting.openTabById(pluginId);
   return true;
@@ -2483,7 +2289,7 @@ var WelcomeModal = class extends import_obsidian4.Modal {
     const { contentEl } = this;
     contentEl.addClass("gstack-welcome");
     const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
-    contentEl.createEl("div", { text: "\u2726", cls: "gstack-welcome-icon" });
+    contentEl.createDiv({ text: "\u2726", cls: "gstack-welcome-icon" });
     contentEl.createEl("h2", { text: "Welcome to ogstack" });
     contentEl.createEl("p", {
       text: "Vault-aware AI skills for Obsidian. Your linked notes become the context automatically.",
@@ -2572,8 +2378,7 @@ var InstallSkillsModal = class extends import_obsidian4.Modal {
       });
     }
     const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
-    for (const n of this.preview.names)
-      ul.createEl("li", { text: n });
+    for (const n of this.preview.names) ul.createEl("li", { text: n });
     const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
     const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
     cancel.addEventListener("click", () => this.decide(false));
@@ -2581,8 +2386,7 @@ var InstallSkillsModal = class extends import_obsidian4.Modal {
     ok.addEventListener("click", () => this.decide(true));
   }
   decide(confirmed) {
-    if (this.decided)
-      return;
+    if (this.decided) return;
     this.decided = true;
     this.onDecision(confirmed);
     this.close();
@@ -2619,8 +2423,7 @@ var CloudDisclosureModal = class extends import_obsidian4.Modal {
     ok.addEventListener("click", () => this.decide(true));
   }
   decide(accepted) {
-    if (this.decided)
-      return;
+    if (this.decided) return;
     this.decided = true;
     this.onDecision(accepted);
     this.close();
@@ -2634,8 +2437,7 @@ var CloudDisclosureModal = class extends import_obsidian4.Modal {
   }
 };
 function sendsToCloud(settings) {
-  if (isCloudProvider(settings.provider))
-    return settings.provider;
+  if (isCloudProvider(settings.provider)) return settings.provider;
   if (settings.scoutEnabled && settings.scoutProvider !== "inherit" && isCloudProvider(settings.scoutProvider)) {
     return settings.scoutProvider;
   }
@@ -2644,10 +2446,8 @@ function sendsToCloud(settings) {
 var pendingDisclosure = null;
 function ensureCloudDisclosure(plugin) {
   const provider = sendsToCloud(plugin.settings);
-  if (!provider || plugin.settings.cloudDisclosureAccepted)
-    return Promise.resolve(true);
-  if (pendingDisclosure)
-    return pendingDisclosure;
+  if (!provider || plugin.settings.cloudDisclosureAccepted) return Promise.resolve(true);
+  if (pendingDisclosure) return pendingDisclosure;
   pendingDisclosure = new Promise((resolve) => {
     new CloudDisclosureModal(plugin.app, provider, (accepted) => {
       if (accepted) {
@@ -2669,8 +2469,7 @@ function extractAsks(text) {
   let m;
   while ((m = ASK_PATTERN.exec(text)) !== null) {
     const q = m[1].trim();
-    if (q)
-      out.push(q);
+    if (q) out.push(q);
   }
   return out;
 }
@@ -2680,15 +2479,13 @@ function stripAsks(text) {
 function stripAsksForStreaming(text) {
   let out = text.replace(ASK_PATTERN, "");
   const open = out.search(/<ask\b/i);
-  if (open !== -1)
-    out = out.slice(0, open);
+  if (open !== -1) out = out.slice(0, open);
   out = out.replace(/<(?:a(?:s(?:k)?)?)?$/i, "");
   return out.trim();
 }
 function isOtherLikeOption(label) {
   const s = label.trim().toLowerCase();
-  if (!s)
-    return false;
+  if (!s) return false;
   const head = s.replace(/\s*\([^)]*\)\s*$/, "").trim();
   return head === "other" || head === "something else" || head === "none of the above" || head === "n/a" || head === "na";
 }
@@ -2712,20 +2509,26 @@ function parseAskBody(body) {
   return { question: trimmed, type: "text", options: [], allowOther: false };
 }
 function pendingAsks(message) {
-  if (!message || message.role !== "assistant")
-    return [];
-  if (message.status === "error")
-    return [];
+  if (!message || message.role !== "assistant") return [];
+  if (message.status === "error") return [];
   return extractAsks(message.content);
 }
 function isAwaitingAnswer(session) {
-  if (!session || session.messages.length === 0)
-    return false;
+  if (!session || session.messages.length === 0) return false;
   return pendingAsks(session.messages[session.messages.length - 1]).length > 0;
 }
 
 // src/chat/ask-ui.ts
 var import_obsidian5 = require("obsidian");
+
+// src/chat/autosize.ts
+var MEASURE_CLASS = "gstack-autosize-measure";
+function autosizeTextarea(el, maxPx = 120) {
+  el.classList.add(MEASURE_CLASS);
+  const height = Math.min(el.scrollHeight, maxPx);
+  el.classList.remove(MEASURE_CLASS);
+  el.style.height = `${height}px`;
+}
 
 // src/chat/render-safety.ts
 var SAFE_TAGS = /* @__PURE__ */ new Set([
@@ -2774,27 +2577,20 @@ var LOCAL_MEDIA_SCHEMES = /* @__PURE__ */ new Set(["app", "capacitor", "blob"]);
 var SAFE_DATA_IMAGE = /^\s*data:image\/(?:png|jpe?g|gif|webp|avif);/i;
 var BLOCKED_IMAGE_LABEL = "Blocked remote image";
 function isExternalUrl(url) {
-  if (!url)
-    return false;
-  if (REMOTE_RX.test(url))
-    return true;
+  if (!url) return false;
+  if (REMOTE_RX.test(url)) return true;
   const m = url.match(SCHEME_RX);
-  if (!m)
-    return false;
+  if (!m) return false;
   const scheme = m[1].toLowerCase();
   return !LOCAL_MEDIA_SCHEMES.has(scheme) && scheme !== "data";
 }
 function isSafeMediaSrc(src) {
-  if (!src)
-    return true;
-  if (REMOTE_RX.test(src))
-    return false;
+  if (!src) return true;
+  if (REMOTE_RX.test(src)) return false;
   const m = src.match(SCHEME_RX);
-  if (!m)
-    return true;
+  if (!m) return true;
   const scheme = m[1].toLowerCase();
-  if (LOCAL_MEDIA_SCHEMES.has(scheme))
-    return true;
+  if (LOCAL_MEDIA_SCHEMES.has(scheme)) return true;
   return scheme === "data" && SAFE_DATA_IMAGE.test(src);
 }
 function mapOutsideCode(md, fn) {
@@ -2803,8 +2599,7 @@ function mapOutsideCode(md, fn) {
   let fence = null;
   let buf = [];
   const flushProse = () => {
-    if (buf.length === 0)
-      return;
+    if (buf.length === 0) return;
     out.push(mapOutsideInlineCode(buf.join("\n"), fn));
     buf = [];
   };
@@ -2812,8 +2607,7 @@ function mapOutsideCode(md, fn) {
     const m = line.match(/^\s{0,3}(`{3,}|~{3,})/);
     if (fence) {
       out.push(line);
-      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1])
-        fence = null;
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && line.trim() === m[1]) fence = null;
       continue;
     }
     if (m) {
@@ -2854,19 +2648,16 @@ function defangProse(text) {
   );
   t = t.replace(/!\[([^\]\n]*)\]\[([^\]\n]*)\]/g, (_w, alt, ref) => `[${BLOCKED_IMAGE_LABEL}: ${alt}][${ref || alt}]`);
   t = t.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/g, (whole, slash, name, rest) => {
-    if (rest.startsWith(":"))
-      return whole;
+    if (rest.startsWith(":")) return whole;
     const tag = name.toLowerCase();
     const bare = rest.trim() === "" || rest.trim() === "/";
-    if (SAFE_TAGS.has(tag) && bare)
-      return whole;
+    if (SAFE_TAGS.has(tag) && bare) return whole;
     return `&lt;${slash}${name}${rest}&gt;`;
   });
   return t;
 }
 function defangMarkdown(md) {
-  if (!md)
-    return md;
+  if (!md) return md;
   return mapOutsideCode(md, defangProse);
 }
 var MEDIA_SELECTOR = "img, picture, video, audio, source, track, iframe, frame, object, embed, image, use, input[type=image]";
@@ -2881,8 +2672,7 @@ function defaultOpen(url) {
 function mediaUrl(el) {
   for (const a of ["src", "srcset", "data", "poster", "href", "xlink:href"]) {
     const v = el.getAttribute(a);
-    if (v)
-      return v.trim().split(/\s+/)[0];
+    if (v) return v.trim().split(/\s+/)[0];
   }
   return "";
 }
@@ -2902,7 +2692,7 @@ function makeOpenButton(doc, url, open, label) {
 function neutralizeRendered(root, opts = {}) {
   var _a, _b;
   const open = (_a = opts.openUrl) != null ? _a : defaultOpen;
-  const doc = (_b = root.ownerDocument) != null ? _b : document;
+  const doc = (_b = root.ownerDocument) != null ? _b : activeDocument;
   let count = 0;
   root.querySelectorAll(DROP_SELECTOR).forEach((el) => el.remove());
   root.querySelectorAll(MEDIA_SELECTOR).forEach((el) => {
@@ -2910,8 +2700,7 @@ function neutralizeRendered(root, opts = {}) {
     const url = mediaUrl(el);
     const srcsetRemote = ((_a2 = el.getAttribute("srcset")) != null ? _a2 : "").split(",").some((part) => !isSafeMediaSrc(part.trim().split(/\s+/)[0]));
     const isFrame = /^(iframe|frame|object|embed)$/i.test(el.tagName);
-    if (!isFrame && isSafeMediaSrc(url) && !srcsetRemote && !(el.tagName.toLowerCase() === "use" && isExternalUrl(url)))
-      return;
+    if (!isFrame && isSafeMediaSrc(url) && !srcsetRemote && !(el.tagName.toLowerCase() === "use" && isExternalUrl(url))) return;
     count++;
     const ph = doc.createElement("span");
     ph.className = "gstack-bar2-blocked-media";
@@ -2920,15 +2709,13 @@ function neutralizeRendered(root, opts = {}) {
     text.className = "gstack-bar2-blocked-media-text";
     text.textContent = `${BLOCKED_IMAGE_LABEL}${alt ? ` (${alt})` : ""}: ${url || "(no address)"}`;
     ph.appendChild(text);
-    if (url && isExternalUrl(url))
-      ph.appendChild(makeOpenButton(doc, url, open, "Open"));
+    if (url && isExternalUrl(url)) ph.appendChild(makeOpenButton(doc, url, open, "Open"));
     el.replaceWith(ph);
   });
   root.querySelectorAll("a[href]").forEach((a) => {
     var _a2, _b2;
     const href = (_a2 = a.getAttribute("href")) != null ? _a2 : "";
-    if (a.classList.contains("internal-link") || !isExternalUrl(href))
-      return;
+    if (a.classList.contains("internal-link") || !isExternalUrl(href)) return;
     count++;
     a.removeAttribute("href");
     a.removeAttribute("target");
@@ -2948,15 +2735,11 @@ function neutralizeRendered(root, opts = {}) {
   root.querySelectorAll("*").forEach((el) => {
     for (const attr of URL_ATTRS) {
       const v = el.getAttribute(attr);
-      if (v !== null && (attr !== "src" || !isSafeMediaSrc(v)))
-        el.removeAttribute(attr);
+      if (v !== null && (attr !== "src" || !isSafeMediaSrc(v))) el.removeAttribute(attr);
     }
     const style = el.getAttribute("style");
-    if (style && /url\s*\(|@import|expression\s*\(/i.test(style))
-      el.removeAttribute("style");
-    for (const a of [...el.attributes])
-      if (/^on/i.test(a.name))
-        el.removeAttribute(a.name);
+    if (style && /url\s*\(|@import|expression\s*\(/i.test(style)) el.removeAttribute("style");
+    for (const a of [...el.attributes]) if (/^on/i.test(a.name)) el.removeAttribute(a.name);
   });
   return count;
 }
@@ -2993,8 +2776,7 @@ function renderAskForm(parent, asks, opts) {
       ta.rows = 1;
       ta.placeholder = "Your answer\u2026 (Enter to send, Shift+Enter for newline)";
       ta.addEventListener("input", () => {
-        ta.style.height = "auto";
-        ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
+        autosizeTextarea(ta);
       });
       ta.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -3003,8 +2785,7 @@ function renderAskForm(parent, asks, opts) {
         }
       });
       readers.push(() => ta.value.trim());
-      if (!firstFocusable)
-        firstFocusable = ta;
+      if (!firstFocusable) firstFocusable = ta;
       continue;
     }
     const groupName = `${formId}-${i}`;
@@ -3027,12 +2808,10 @@ function renderAskForm(parent, asks, opts) {
       input.name = groupName;
       input.value = opt;
       input.id = id;
-      optionRow.createEl("span", { text: opt, cls: "gstack-bar2-ask-option-label" });
+      optionRow.createSpan({ text: opt, cls: "gstack-bar2-ask-option-label" });
       inputs.push(input);
-      if (isAiOther)
-        aiOtherInput = input;
-      if (!firstFocusable)
-        firstFocusable = input;
+      if (isAiOther) aiOtherInput = input;
+      if (!firstFocusable) firstFocusable = input;
     }
     let otherInput = aiOtherInput;
     let otherText = null;
@@ -3046,29 +2825,25 @@ function renderAskForm(parent, asks, opts) {
         otherInput.name = groupName;
         otherInput.value = "__other__";
         otherInput.id = id;
-        otherRow.createEl("span", { text: "Other", cls: "gstack-bar2-ask-option-label" });
+        otherRow.createSpan({ text: "Other", cls: "gstack-bar2-ask-option-label" });
       }
       const otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
       const ot = otherTextWrap.createEl("textarea", { cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input" });
       otherText = ot;
       ot.rows = 1;
       ot.placeholder = "Type your answer\u2026 (Enter to send)";
-      otherTextWrap.style.display = "none";
+      otherTextWrap.classList.add("gstack-hidden");
       const syncOther = () => {
         const show = !!(otherInput == null ? void 0 : otherInput.checked);
-        otherTextWrap.style.display = show ? "" : "none";
-        if (show)
-          ot.focus();
+        otherTextWrap.classList.toggle("gstack-hidden", !show);
+        if (show) ot.focus();
       };
       otherInput == null ? void 0 : otherInput.addEventListener("change", syncOther);
       if (spec.type === "single") {
-        for (const inp of inputs)
-          if (inp !== otherInput)
-            inp.addEventListener("change", syncOther);
+        for (const inp of inputs) if (inp !== otherInput) inp.addEventListener("change", syncOther);
       }
       ot.addEventListener("input", () => {
-        ot.style.height = "auto";
-        ot.style.height = Math.min(ot.scrollHeight, 120) + "px";
+        autosizeTextarea(ot);
       });
       ot.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -3079,8 +2854,7 @@ function renderAskForm(parent, asks, opts) {
     }
     for (const inp of [...inputs, ...otherInput && !inputs.includes(otherInput) ? [otherInput] : []]) {
       inp.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter")
-          return;
+        if (e.key !== "Enter") return;
         e.preventDefault();
         if (inp.type === "checkbox") {
           inp.checked = !inp.checked;
@@ -3096,8 +2870,7 @@ function renderAskForm(parent, asks, opts) {
       var _a, _b;
       const picked = [];
       for (const inp of inputs) {
-        if (!inp.checked)
-          continue;
+        if (!inp.checked) continue;
         if (inp === aiOtherInput) {
           const txt = (_a = finalOtherText == null ? void 0 : finalOtherText.value.trim()) != null ? _a : "";
           picked.push(txt ? `${inp.value}: ${txt}` : inp.value);
@@ -3114,7 +2887,7 @@ function renderAskForm(parent, asks, opts) {
   }
   const errorEl = askContainer.createDiv({ cls: "gstack-bar2-ask-error" });
   errorEl.setAttribute("role", "alert");
-  errorEl.style.display = "none";
+  errorEl.classList.add("gstack-hidden");
   const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" });
   const setDisabled = (d) => {
     submitBtn.disabled = d;
@@ -3123,28 +2896,26 @@ function renderAskForm(parent, asks, opts) {
     });
   };
   const doSubmit = async () => {
-    if (submitBtn.disabled)
-      return;
+    if (submitBtn.disabled) return;
     const answers = readers.map((r) => r());
     if (answers.every((a) => !a)) {
       errorEl.textContent = specs.length > 1 ? "Answer at least one question before sending." : "Type or pick an answer before sending.";
-      errorEl.style.display = "";
+      errorEl.classList.remove("gstack-hidden");
       firstFocusable == null ? void 0 : firstFocusable.focus();
       return;
     }
-    errorEl.style.display = "none";
+    errorEl.classList.add("gstack-hidden");
     const answerText = formatAnswers(specs, answers);
     setDisabled(true);
     let sent = false;
     try {
       sent = await opts.onSubmit(answerText);
     } finally {
-      if (!sent)
-        setDisabled(false);
+      if (!sent) setDisabled(false);
     }
   };
   submitBtn.addEventListener("click", () => void doSubmit());
-  setTimeout(() => firstFocusable == null ? void 0 : firstFocusable.focus(), 50);
+  window.setTimeout(() => firstFocusable == null ? void 0 : firstFocusable.focus(), 50);
 }
 
 // src/providers/platform.ts
@@ -3187,22 +2958,19 @@ function newAbortError() {
   return err2;
 }
 function looksBlocked(err2, signal) {
-  if ((signal == null ? void 0 : signal.aborted) || isAbortError(err2))
-    return false;
+  if ((signal == null ? void 0 : signal.aborted) || isAbortError(err2)) return false;
   return !!err2 && typeof err2 === "object" && err2.name === "TypeError";
 }
 function headerValue(headers, name) {
-  if (!headers)
-    return void 0;
+  if (!headers) return void 0;
   const key = Object.keys(headers).find((k) => k.toLowerCase() === name);
   return key ? headers[key] : void 0;
 }
-async function viaRequestUrl(requestUrl5, url, init) {
+async function viaRequestUrl(requestUrl4, url, init) {
   var _a;
   const signal = init.signal;
-  if (signal == null ? void 0 : signal.aborted)
-    throw newAbortError();
-  const pending = requestUrl5({
+  if (signal == null ? void 0 : signal.aborted) throw newAbortError();
+  const pending = requestUrl4({
     url,
     method: (_a = init.method) != null ? _a : "GET",
     headers: init.headers,
@@ -3224,11 +2992,9 @@ async function viaRequestUrl(requestUrl5, url, init) {
   try {
     res = await (signal ? Promise.race([pending, aborted]) : pending);
   } finally {
-    if (onAbort)
-      signal == null ? void 0 : signal.removeEventListener("abort", onAbort);
+    if (onAbort) signal == null ? void 0 : signal.removeEventListener("abort", onAbort);
   }
-  if (signal == null ? void 0 : signal.aborted)
-    throw newAbortError();
+  if (signal == null ? void 0 : signal.aborted) throw newAbortError();
   const status = res.status;
   if (!Number.isInteger(status) || status < 200 || status > 599) {
     throw new TypeError(`Unexpected HTTP status ${String(status)} from requestUrl`);
@@ -3244,13 +3010,12 @@ async function viaRequestUrl(requestUrl5, url, init) {
 async function transportFetch(url, init = {}, hooks = {}) {
   var _a, _b;
   const signal = init.signal;
-  if (signal == null ? void 0 : signal.aborted)
-    throw newAbortError();
+  if (signal == null ? void 0 : signal.aborted) throw newAbortError();
   const origin = originOf(url);
-  const requestUrl5 = getRequestUrl();
-  if (requestUrl5 && compatOrigins.has(origin)) {
+  const requestUrl4 = getRequestUrl();
+  if (requestUrl4 && compatOrigins.has(origin)) {
     (_a = hooks.onCompatibility) == null ? void 0 : _a.call(hooks);
-    return viaRequestUrl(requestUrl5, url, init);
+    return viaRequestUrl(requestUrl4, url, init);
   }
   try {
     return await fetch(url, {
@@ -3260,15 +3025,13 @@ async function transportFetch(url, init = {}, hooks = {}) {
       signal
     });
   } catch (err2) {
-    if (!requestUrl5 || !looksBlocked(err2, signal))
-      throw err2;
+    if (!requestUrl4 || !looksBlocked(err2, signal)) throw err2;
     (_b = hooks.onCompatibility) == null ? void 0 : _b.call(hooks);
     let response;
     try {
-      response = await viaRequestUrl(requestUrl5, url, init);
+      response = await viaRequestUrl(requestUrl4, url, init);
     } catch (second) {
-      if ((signal == null ? void 0 : signal.aborted) || isAbortError(second))
-        throw newAbortError();
+      if ((signal == null ? void 0 : signal.aborted) || isAbortError(second)) throw newAbortError();
       throw err2;
     }
     compatOrigins.set(origin, true);
@@ -3288,8 +3051,7 @@ async function retryLoop(attempt, options = {}) {
   const signal = options.signal;
   let timeouts = 0;
   for (let n = 0; n <= maxRetries; n++) {
-    if (signal == null ? void 0 : signal.aborted)
-      throw new ProviderAbortError();
+    if (signal == null ? void 0 : signal.aborted) throw new ProviderAbortError();
     let response;
     try {
       response = await attempt(n);
@@ -3298,14 +3060,12 @@ async function retryLoop(attempt, options = {}) {
         throw err2 instanceof ProviderAbortError ? err2 : new ProviderAbortError();
       }
       if (err2 instanceof ProviderTimeoutError) {
-        if (n === maxRetries || ++timeouts > 1)
-          throw err2;
+        if (n === maxRetries || ++timeouts > 1) throw err2;
       } else if (err2 && typeof err2 === "object" && typeof err2.status === "number") {
         throw err2;
       } else {
         const detail = err2 instanceof Error ? err2.message : String(err2);
-        if (n === maxRetries)
-          throw new ProviderNetworkError(detail);
+        if (n === maxRetries) throw new ProviderNetworkError(detail);
       }
       await sleep(backoff(n, base, maxDelay, random), signal);
       continue;
@@ -3342,14 +3102,11 @@ function backoff(n, base, max, random) {
   return Math.round(ceiling * (0.5 + random() * 0.5));
 }
 function parseRetryAfter(header, now = Date.now()) {
-  if (!header)
-    return null;
+  if (!header) return null;
   const trimmed = header.trim();
-  if (/^\d+(\.\d+)?$/.test(trimmed))
-    return Math.round(parseFloat(trimmed) * 1e3);
+  if (/^\d+(\.\d+)?$/.test(trimmed)) return Math.round(parseFloat(trimmed) * 1e3);
   const date = Date.parse(trimmed);
-  if (!isNaN(date))
-    return Math.max(0, date - now);
+  if (!isNaN(date)) return Math.max(0, date - now);
   return null;
 }
 function sleep(ms, signal) {
@@ -3358,12 +3115,12 @@ function sleep(ms, signal) {
       reject(new ProviderAbortError());
       return;
     }
-    const t = setTimeout(() => {
+    const t = window.setTimeout(() => {
       signal == null ? void 0 : signal.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
     const onAbort = () => {
-      clearTimeout(t);
+      window.clearTimeout(t);
       reject(new ProviderAbortError());
     };
     signal == null ? void 0 : signal.addEventListener("abort", onAbort, { once: true });
@@ -3380,16 +3137,14 @@ var TimeoutGuard = class {
     this.totalMs = totalMs;
     this.reason = null;
     this.stopped = false;
-    this.totalTimer = setTimeout(() => this.fire("total"), totalMs);
+    this.totalTimer = window.setTimeout(() => this.fire("total"), totalMs);
     this.touch();
   }
   /** Call whenever the provider shows signs of life. */
   touch() {
-    if (this.stopped)
-      return;
-    if (this.idleTimer)
-      clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => this.fire("idle"), this.idleMs);
+    if (this.stopped) return;
+    if (this.idleTimer) window.clearTimeout(this.idleTimer);
+    this.idleTimer = window.setTimeout(() => this.fire("idle"), this.idleMs);
   }
   /**
    * Pause the idle timer while a non-streaming (requestUrl) request is in
@@ -3397,20 +3152,16 @@ var TimeoutGuard = class {
    * still applies, and the next touch() re-arms the idle timer.
    */
   suspendIdle() {
-    if (this.idleTimer)
-      clearTimeout(this.idleTimer);
+    if (this.idleTimer) window.clearTimeout(this.idleTimer);
     this.idleTimer = void 0;
   }
   stop() {
     this.stopped = true;
-    if (this.idleTimer)
-      clearTimeout(this.idleTimer);
-    if (this.totalTimer)
-      clearTimeout(this.totalTimer);
+    if (this.idleTimer) window.clearTimeout(this.idleTimer);
+    if (this.totalTimer) window.clearTimeout(this.totalTimer);
   }
   fire(kind) {
-    if (this.stopped)
-      return;
+    if (this.stopped) return;
     this.reason = kind;
     this.stop();
     this.ctl.abort();
@@ -3437,8 +3188,7 @@ async function openStream(spec) {
       (_a3 = spec.signal) == null ? void 0 : _a3.removeEventListener("abort", onCaller);
     };
     current = { ctl, guard, dispose };
-    if ((_b2 = spec.signal) == null ? void 0 : _b2.aborted)
-      ctl.abort();
+    if ((_b2 = spec.signal) == null ? void 0 : _b2.aborted) ctl.abort();
     try {
       return await transportFetch(
         spec.url,
@@ -3453,10 +3203,8 @@ async function openStream(spec) {
     } catch (err2) {
       dispose();
       const t = guard.error();
-      if (t)
-        throw t;
-      if (((_c2 = spec.signal) == null ? void 0 : _c2.aborted) || isAbortError(err2))
-        throw new ProviderAbortError();
+      if (t) throw t;
+      if (((_c2 = spec.signal) == null ? void 0 : _c2.aborted) || isAbortError(err2)) throw new ProviderAbortError();
       throw err2;
     }
   };
@@ -3472,8 +3220,7 @@ async function openStream(spec) {
     throw err2;
   }
   const state = current;
-  if (!state)
-    throw new ProviderStreamError("No request was made.");
+  if (!state) throw new ProviderStreamError("No request was made.");
   if (!response.ok) {
     let body = "";
     try {
@@ -3482,10 +3229,8 @@ async function openStream(spec) {
     }
     const timeout = state.guard.error();
     state.dispose();
-    if (timeout)
-      throw timeout;
-    if ((_e = spec.signal) == null ? void 0 : _e.aborted)
-      throw new ProviderAbortError();
+    if (timeout) throw timeout;
+    if ((_e = spec.signal) == null ? void 0 : _e.aborted) throw new ProviderAbortError();
     throw new ProviderHttpError(response.status, body);
   }
   const reader = (_f = response.body) == null ? void 0 : _f.getReader();
@@ -3511,19 +3256,15 @@ function newFrameStats() {
 function parseLine(line, format, stats) {
   let data;
   if (format === "sse") {
-    if (!line.startsWith("data:"))
-      return void 0;
+    if (!line.startsWith("data:")) return void 0;
     data = line.slice(5);
-    if (data.startsWith(" "))
-      data = data.slice(1);
+    if (data.startsWith(" ")) data = data.slice(1);
     data = data.trim();
   } else {
     data = line.trim();
   }
-  if (!data)
-    return void 0;
-  if (data === "[DONE]")
-    return { kind: "done" };
+  if (!data) return void 0;
+  if (data === "[DONE]") return { kind: "done" };
   try {
     const json = JSON.parse(data);
     stats.frames++;
@@ -3541,17 +3282,14 @@ async function* readFrames(handle, format, stats = newFrameStats()) {
   let buffer = "";
   const aborted = new Promise((_, reject) => {
     const on = () => reject(handle.abortError());
-    if (ctl.signal.aborted)
-      on();
-    else
-      ctl.signal.addEventListener("abort", on, { once: true });
+    if (ctl.signal.aborted) on();
+    else ctl.signal.addEventListener("abort", on, { once: true });
   });
   aborted.catch(() => {
   });
   try {
     while (true) {
-      if (ctl.signal.aborted)
-        throw handle.abortError();
+      if (ctl.signal.aborted) throw handle.abortError();
       const pending = reader.read();
       pending.catch(() => {
       });
@@ -3561,8 +3299,7 @@ async function* readFrames(handle, format, stats = newFrameStats()) {
         buffer += decoder.decode();
         const last = parseLine(buffer, format, stats);
         buffer = "";
-        if (last)
-          yield last;
+        if (last) yield last;
         return;
       }
       buffer += decoder.decode(value, { stream: true });
@@ -3570,8 +3307,7 @@ async function* readFrames(handle, format, stats = newFrameStats()) {
       buffer = (_a = lines.pop()) != null ? _a : "";
       for (const line of lines) {
         const frame = parseLine(line, format, stats);
-        if (frame)
-          yield frame;
+        if (frame) yield frame;
       }
     }
   } finally {
@@ -3590,8 +3326,7 @@ async function* readFrames(handle, format, stats = newFrameStats()) {
 function mergeUsage(a, b) {
   const out = { ...a != null ? a : {} };
   for (const k of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
-    if (typeof b[k] === "number")
-      out[k] = b[k];
+    if (typeof b[k] === "number") out[k] = b[k];
   }
   return out;
 }
@@ -3602,8 +3337,7 @@ async function* runTextStream(spec) {
   let usage;
   const reportStop = (info) => {
     var _a2, _b2;
-    if (stopReported)
-      return;
+    if (stopReported) return;
     stopReported = true;
     try {
       (_b2 = (_a2 = spec.request).onStop) == null ? void 0 : _b2.call(_a2, info);
@@ -3612,8 +3346,7 @@ async function* runTextStream(spec) {
   };
   const reportUsage = () => {
     var _a2, _b2;
-    if (usageReported || !usage)
-      return;
+    if (usageReported || !usage) return;
     usageReported = true;
     try {
       (_b2 = (_a2 = spec.request).onUsage) == null ? void 0 : _b2.call(_a2, usage);
@@ -3632,20 +3365,15 @@ async function* runTextStream(spec) {
         break;
       }
       const chunk = spec.parse(frame.json);
-      if (!chunk)
-        continue;
-      if (chunk.usage)
-        usage = mergeUsage(usage, chunk.usage);
-      if (chunk.error)
-        throw new ProviderStreamError(chunk.error.message, chunk.error.code);
+      if (!chunk) continue;
+      if (chunk.usage) usage = mergeUsage(usage, chunk.usage);
+      if (chunk.error) throw new ProviderStreamError(chunk.error.message, chunk.error.code);
       if (chunk.text) {
         textChars += chunk.text.length;
         yield chunk.text;
       }
-      if (chunk.stop)
-        stop = chunk.stop;
-      if (chunk.terminal)
-        break;
+      if (chunk.stop) stop = chunk.stop;
+      if (chunk.terminal) break;
     }
     if (stats.malformed > 0 && stats.frames === 0) {
       throw new ProviderStreamError(
@@ -3709,18 +3437,13 @@ function claudeStop(stopReason) {
   }
 }
 function claudeUsage(u) {
-  if (!u || typeof u !== "object")
-    return void 0;
+  if (!u || typeof u !== "object") return void 0;
   const r = u;
   const out = {};
-  if (typeof r.input_tokens === "number")
-    out.inputTokens = r.input_tokens;
-  if (typeof r.output_tokens === "number")
-    out.outputTokens = r.output_tokens;
-  if (typeof r.cache_read_input_tokens === "number")
-    out.cacheReadTokens = r.cache_read_input_tokens;
-  if (typeof r.cache_creation_input_tokens === "number")
-    out.cacheWriteTokens = r.cache_creation_input_tokens;
+  if (typeof r.input_tokens === "number") out.inputTokens = r.input_tokens;
+  if (typeof r.output_tokens === "number") out.outputTokens = r.output_tokens;
+  if (typeof r.cache_read_input_tokens === "number") out.cacheReadTokens = r.cache_read_input_tokens;
+  if (typeof r.cache_creation_input_tokens === "number") out.cacheWriteTokens = r.cache_creation_input_tokens;
   return Object.keys(out).length ? out : void 0;
 }
 function streamErrorOf(evt) {
@@ -3752,13 +3475,11 @@ var ClaudeProvider = class {
   // The system prompt (and tool list) repeat on every turn of a chat or agent
   // loop, so mark them cacheable (A65). Too-short prompts are simply not cached.
   systemBlocks(systemPrompt) {
-    if (!systemPrompt)
-      return void 0;
+    if (!systemPrompt) return void 0;
     return [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }];
   }
   cachedTools(tools) {
-    if (tools.length === 0)
-      return void 0;
+    if (tools.length === 0) return void 0;
     return tools.map(
       (t, i) => i === tools.length - 1 ? { ...t, cache_control: { type: "ephemeral" } } : { ...t }
     );
@@ -3770,13 +3491,10 @@ var ClaudeProvider = class {
       messages
     };
     const system = this.systemBlocks(systemPrompt);
-    if (system)
-      body.system = system;
+    if (system) body.system = system;
     const t = tools ? this.cachedTools(tools) : void 0;
-    if (t)
-      body.tools = t;
-    if (stream)
-      body.stream = true;
+    if (t) body.tools = t;
+    if (stream) body.stream = true;
     return body;
   }
   // Streaming completion with optional tools. Yields structured events so the
@@ -3803,14 +3521,12 @@ var ClaudeProvider = class {
     const stats = newFrameStats();
     const usageEvent = () => usage ? { type: "usage", usage } : void 0;
     for await (const frame of readFrames(handle, "sse", stats)) {
-      if (frame.kind === "done")
-        break;
+      if (frame.kind === "done") break;
       const evt = frame.json;
       const type = evt.type;
       if (type === "message_start") {
         const u = claudeUsage((_a = evt.message) == null ? void 0 : _a.usage);
-        if (u)
-          usage = mergeUsage(usage, u);
+        if (u) usage = mergeUsage(usage, u);
       } else if (type === "content_block_start") {
         const idx = evt.index;
         const cb = evt.content_block;
@@ -3823,8 +3539,7 @@ var ClaudeProvider = class {
         const idx = evt.index;
         const delta = evt.delta;
         const block = blocks[idx];
-        if (!block)
-          continue;
+        if (!block) continue;
         if (delta.type === "text_delta" && typeof delta.text === "string") {
           yield { type: "text", text: delta.text };
         } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
@@ -3843,8 +3558,7 @@ var ClaudeProvider = class {
           }
           if (!ok) {
             const u = usageEvent();
-            if (u)
-              yield u;
+            if (u) yield u;
             yield { type: "error", message: `The model's "${block.name}" tool call was cut off or malformed.` };
             return;
           }
@@ -3853,31 +3567,26 @@ var ClaudeProvider = class {
         delete blocks[idx];
       } else if (type === "message_delta") {
         const delta = evt.delta;
-        if (delta == null ? void 0 : delta.stop_reason)
-          stopReason = delta.stop_reason;
+        if (delta == null ? void 0 : delta.stop_reason) stopReason = delta.stop_reason;
         const u = claudeUsage(evt.usage);
-        if (u)
-          usage = mergeUsage(usage, u);
+        if (u) usage = mergeUsage(usage, u);
       } else if (type === "message_stop") {
         sawStop = true;
         const u = usageEvent();
-        if (u)
-          yield u;
+        if (u) yield u;
         yield { type: "stop", stopReason };
         return;
       } else if (type === "error") {
         const e = streamErrorOf(evt);
         const u = usageEvent();
-        if (u)
-          yield u;
+        if (u) yield u;
         yield { type: "error", message: e.code ? `${e.code}: ${e.message}` : e.message };
         return;
       }
     }
     if (!sawStop) {
       const u = usageEvent();
-      if (u)
-        yield u;
+      if (u) yield u;
       yield { type: "error", message: "The stream ended before the reply was complete." };
     }
   }
@@ -3912,14 +3621,12 @@ var ClaudeProvider = class {
         }
         case "content_block_delta": {
           const delta = p.delta;
-          if ((delta == null ? void 0 : delta.type) === "text_delta" && typeof delta.text === "string")
-            return { text: delta.text };
+          if ((delta == null ? void 0 : delta.type) === "text_delta" && typeof delta.text === "string") return { text: delta.text };
           return void 0;
         }
         case "message_delta": {
           const delta = p.delta;
-          if (delta == null ? void 0 : delta.stop_reason)
-            stopReason = delta.stop_reason;
+          if (delta == null ? void 0 : delta.stop_reason) stopReason = delta.stop_reason;
           const usage = claudeUsage(p.usage);
           return usage ? { usage } : void 0;
         }
@@ -3972,32 +3679,25 @@ var INSTALL_HINTS = {
 var MAX_CLI_PATH_LENGTH = 1024;
 var MODEL_NAME_RX = /^[a-zA-Z0-9._:\-/]{1,80}$/;
 function isSafeCliPath(path) {
-  if (typeof path !== "string")
-    return false;
-  if (path.length === 0)
-    return true;
-  if (path.length > MAX_CLI_PATH_LENGTH)
-    return false;
+  if (typeof path !== "string") return false;
+  if (path.length === 0) return true;
+  if (path.length > MAX_CLI_PATH_LENGTH) return false;
   return !/[\0\r\n]/.test(path);
 }
 function isSafeModelName(model) {
-  if (typeof model !== "string")
-    return false;
-  if (model.length === 0)
-    return true;
+  if (typeof model !== "string") return false;
+  if (model.length === 0) return true;
   return MODEL_NAME_RX.test(model);
 }
 function nodeRequire() {
   var _a;
-  if (typeof require !== "undefined")
-    return require;
+  if (typeof require !== "undefined") return require;
   const w = typeof window !== "undefined" ? window : {};
   return (_a = w.require) != null ? _a : null;
 }
 function getChildProcess() {
   const req = nodeRequire();
-  if (!req || !isDesktop())
-    throw new Error("Node.js child_process is not available in this Obsidian build");
+  if (!req || !isDesktop()) throw new Error("Node.js child_process is not available in this Obsidian build");
   try {
     return req("child_process");
   } catch (e) {
@@ -4006,8 +3706,7 @@ function getChildProcess() {
 }
 function binaryExistsOnPath(name) {
   const req = nodeRequire();
-  if (!req)
-    return true;
+  if (!req) return true;
   let fs;
   try {
     fs = req("fs");
@@ -4015,8 +3714,7 @@ function binaryExistsOnPath(name) {
     return true;
   }
   const resolved = resolveBinary(name);
-  if (resolved === name && !name.includes("/") && !name.includes("\\"))
-    return false;
+  if (resolved === name && !name.includes("/") && !name.includes("\\")) return false;
   try {
     return fs.existsSync(resolved);
   } catch (e) {
@@ -4026,8 +3724,7 @@ function binaryExistsOnPath(name) {
 function resolveBinary(binary) {
   var _a, _b, _c, _d;
   const req = nodeRequire();
-  if (!req)
-    return binary;
+  if (!req) return binary;
   let fs;
   let path;
   try {
@@ -4037,20 +3734,17 @@ function resolveBinary(binary) {
     return binary;
   }
   if (path.isAbsolute(binary) || binary.includes("/") || binary.includes("\\")) {
-    if (fs.existsSync(binary))
-      return binary;
+    if (fs.existsSync(binary)) return binary;
     if (typeof process !== "undefined" && process.platform === "win32") {
       const exts2 = ((_a = process.env.PATHEXT) != null ? _a : ".COM;.EXE;.BAT;.CMD").split(";");
       for (const ext of exts2) {
         const candidate = binary + ext;
-        if (fs.existsSync(candidate))
-          return candidate;
+        if (fs.existsSync(candidate)) return candidate;
       }
     }
     return binary;
   }
-  if (typeof process === "undefined")
-    return binary;
+  if (typeof process === "undefined") return binary;
   const pathSep = process.platform === "win32" ? ";" : ":";
   const dirs = ((_c = (_b = process.env.PATH) != null ? _b : process.env.Path) != null ? _c : "").split(pathSep).filter(Boolean);
   const exts = process.platform === "win32" ? ((_d = process.env.PATHEXT) != null ? _d : ".COM;.EXE;.BAT;.CMD").split(";") : [""];
@@ -4058,8 +3752,7 @@ function resolveBinary(binary) {
     for (const ext of exts) {
       const candidate = path.join(dir, binary + ext);
       try {
-        if (fs.existsSync(candidate))
-          return candidate;
+        if (fs.existsSync(candidate)) return candidate;
       } catch (e) {
       }
     }
@@ -4193,8 +3886,7 @@ function cliEnvRule(kind, env) {
     case "claude-cli": {
       const names = ["CLAUDE_CONFIG_DIR"];
       const prefixes = ["ANTHROPIC_", "CLAUDE_CODE_"];
-      if (has("CLAUDE_CODE_USE_BEDROCK"))
-        prefixes.push("AWS_");
+      if (has("CLAUDE_CODE_USE_BEDROCK")) prefixes.push("AWS_");
       if (has("CLAUDE_CODE_USE_VERTEX")) {
         names.push("CLOUD_ML_REGION", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT");
         prefixes.push("VERTEX_REGION_");
@@ -4218,19 +3910,16 @@ function buildChildEnv(kind, source, opts = {}) {
   const out = {};
   for (const key of Object.keys(source)) {
     const value = source[key];
-    if (typeof value !== "string")
-      continue;
+    if (typeof value !== "string") continue;
     const upper = key.toUpperCase();
-    if (names.has(upper) || prefixes.some((p) => upper.startsWith(p)))
-      out[key] = value;
+    if (names.has(upper) || prefixes.some((p) => upper.startsWith(p))) out[key] = value;
   }
   if (opts.binaryDir) {
     const sep = opts.platform === "win32" ? ";" : ":";
     const pathKey = (_a = Object.keys(out).find((k) => k.toUpperCase() === "PATH")) != null ? _a : "PATH";
     const current = (_b = out[pathKey]) != null ? _b : "";
     const parts = current.split(sep).filter(Boolean);
-    if (!parts.includes(opts.binaryDir))
-      out[pathKey] = [opts.binaryDir, ...parts].join(sep);
+    if (!parts.includes(opts.binaryDir)) out[pathKey] = [opts.binaryDir, ...parts].join(sep);
   }
   out.NO_COLOR = "1";
   if (kind === "claude-cli" && opts.maxOutputTokens && Number.isInteger(opts.maxOutputTokens) && opts.maxOutputTokens > 0) {
@@ -4245,8 +3934,7 @@ function escapeCmdArgument(arg, doubleEscape = false) {
   a = a.replace(/(?=(\\+?)?)\1$/, "$1$1");
   a = `"${a}"`;
   a = a.replace(CMD_META_RX, "^$1");
-  if (doubleEscape)
-    a = a.replace(CMD_META_RX, "^$1");
+  if (doubleEscape) a = a.replace(CMD_META_RX, "^$1");
   return a;
 }
 function escapeCmdCommand(command) {
@@ -4290,8 +3978,7 @@ function lineSplitter(onLine) {
 }
 function parseJsonLine(line) {
   const t = line.trim();
-  if (!t.startsWith("{"))
-    return null;
+  if (!t.startsWith("{")) return null;
   try {
     const v = JSON.parse(t);
     return isObj(v) ? v : null;
@@ -4319,18 +4006,15 @@ function createClaudeStreamJsonParser() {
   let usage;
   let stop;
   const emit = (text) => {
-    if (!text)
-      return;
-    if (needSeparator && emitted)
-      out.push("\n\n");
+    if (!text) return;
+    if (needSeparator && emitted) out.push("\n\n");
     needSeparator = false;
     out.push(text);
     emitted = true;
   };
   const onLine = (line) => {
     var _a;
-    if (!line.trim())
-      return;
+    if (!line.trim()) return;
     const evt = parseJsonLine(line);
     if (!evt) {
       emit(line + "\n");
@@ -4350,16 +4034,13 @@ function createClaudeStreamJsonParser() {
         }
       } else if (et === "message_delta" && isObj(e.delta)) {
         const sr = str(e.delta.stop_reason);
-        if (sr)
-          stop = sr === "max_tokens" ? "max_tokens" : "complete";
+        if (sr) stop = sr === "max_tokens" ? "max_tokens" : "complete";
       }
     } else if (type === "assistant" && isObj(evt.message)) {
       const msg = evt.message;
       const sr = str(msg.stop_reason);
-      if (sr)
-        stop = sr === "max_tokens" ? "max_tokens" : "complete";
-      if (sawDeltas)
-        return;
+      if (sr) stop = sr === "max_tokens" ? "max_tokens" : "complete";
+      if (sawDeltas) return;
       const content = Array.isArray(msg.content) ? msg.content : [];
       const text = content.filter((b) => isObj(b) && b.type === "text").map((b) => {
         var _a2;
@@ -4400,8 +4081,7 @@ function createClaudeStreamJsonParser() {
     },
     flush() {
       split.flush();
-      if (!emitted && finalResult)
-        emit(finalResult);
+      if (!emitted && finalResult) emit(finalResult);
       return drain();
     },
     fatalError: () => fatal,
@@ -4423,10 +4103,8 @@ function createCodexJsonParser() {
   const diags = [];
   let usage;
   const emit = (text) => {
-    if (!text)
-      return;
-    if (needSeparator && emitted)
-      out.push("\n\n");
+    if (!text) return;
+    if (needSeparator && emitted) out.push("\n\n");
     needSeparator = false;
     out.push(text);
     emitted = true;
@@ -4437,8 +4115,7 @@ function createCodexJsonParser() {
   const onLine = (line) => {
     var _a, _b, _c, _d, _e;
     const evt = parseJsonLine(line);
-    if (!evt)
-      return;
+    if (!evt) return;
     const type = str(evt.type);
     const item = isObj(evt.item) ? evt.item : void 0;
     const itemType = item ? str(item.type) : void 0;
@@ -4466,8 +4143,7 @@ function createCodexJsonParser() {
     }
     if (type === "item.completed" && itemType === "error") {
       const m = item ? str(item.message) : void 0;
-      if (m)
-        diags.push(m);
+      if (m) diags.push(m);
       return;
     }
     if (type === "turn.completed" && isObj(evt.usage)) {
@@ -4484,8 +4160,7 @@ function createCodexJsonParser() {
     }
     if (type === "error") {
       const m = (_d = str(evt.message)) != null ? _d : isObj(evt.msg) ? str(evt.msg.message) : void 0;
-      if (m)
-        diags.push(m);
+      if (m) diags.push(m);
       return;
     }
     if (isObj(evt.msg)) {
@@ -4502,31 +4177,26 @@ function createCodexJsonParser() {
         }
       } else if (mt === "agent_message") {
         const t = str(m.message);
-        if (legacyDeltaOpen)
-          legacyDeltaOpen = false;
+        if (legacyDeltaOpen) legacyDeltaOpen = false;
         else if (t) {
           startMessage();
           emit(t);
         }
       } else if (mt === "task_complete") {
         const t = str(m.last_agent_message);
-        if (t)
-          fallback = t;
+        if (t) fallback = t;
       } else if (mt === "error") {
         const t = str(m.message);
-        if (t)
-          diags.push(t);
+        if (t) diags.push(t);
       }
       return;
     }
     if (item && itemType && /message/i.test(itemType) && !/reasoning/i.test(itemType)) {
       const t = (_e = str(item.text)) != null ? _e : str(item.message);
-      if (t)
-        fallback = t;
+      if (t) fallback = t;
     } else {
       const t = str(evt.last_agent_message);
-      if (t)
-        fallback = t;
+      if (t) fallback = t;
     }
   };
   const split = lineSplitter(onLine);
@@ -4542,8 +4212,7 @@ function createCodexJsonParser() {
     },
     flush() {
       split.flush();
-      if (!emitted && fallback)
-        emit(fallback);
+      if (!emitted && fallback) emit(fallback);
       return drain();
     },
     fatalError: () => fatal,
@@ -4577,6 +4246,14 @@ var UNKNOWN_OPTION_RX = /unknown option|unrecognized option|unknown argument|une
 var DEFAULT_IDLE_TIMEOUT_MS2 = 18e4;
 var DEFAULT_TOTAL_TIMEOUT_MS2 = 9e5;
 var DEFAULT_KILL_GRACE_MS = 3e3;
+var ProviderError = class extends Error {
+  constructor(body) {
+    super(body);
+    this.status = 0;
+    this.name = "ProviderError";
+    this.body = body;
+  }
+};
 function abortError2() {
   const e = new Error("The operation was aborted.");
   e.name = "AbortError";
@@ -4602,8 +4279,7 @@ var CliProvider = class {
     let stopReported = false;
     const reportStop = (info) => {
       var _a2;
-      if (stopReported)
-        return;
+      if (stopReported) return;
       stopReported = true;
       try {
         (_a2 = request.onStop) == null ? void 0 : _a2.call(request, info);
@@ -4612,7 +4288,7 @@ var CliProvider = class {
     };
     const fail = (body) => {
       reportStop({ reason: "error", message: body });
-      return { status: 0, body };
+      return new ProviderError(body);
     };
     if (signal == null ? void 0 : signal.aborted) {
       reportStop({ reason: "aborted" });
@@ -4632,7 +4308,7 @@ var CliProvider = class {
     }
     const platform = (_b = this.options.platform) != null ? _b : typeof process !== "undefined" ? process.platform : "";
     const resolve = (_c = this.options.resolveBinary) != null ? _c : resolveBinary;
-    const exists = (_d = this.options.binaryExists) != null ? _d : (resolved) => binaryExistsOnPath(resolved);
+    const exists = (_d = this.options.binaryExists) != null ? _d : ((resolved) => binaryExistsOnPath(resolved));
     const requestedName = this.cliPath || BINARY_NAMES[this.kind];
     const binary = resolve(requestedName);
     const isBareName = !requestedName.includes("/") && !requestedName.includes("\\");
@@ -4665,8 +4341,7 @@ var CliProvider = class {
         maxOutputTokens: request.maxOutputTokens
       })
     };
-    if (this.cwd)
-      spawnOpts.cwd = this.cwd;
+    if (this.cwd) spawnOpts.cwd = this.cwd;
     if (isWin && isWindowsShim(binary)) {
       try {
         const srcEnv = (_f = this.options.env) != null ? _f : typeof process !== "undefined" ? process.env : {};
@@ -4702,9 +4377,9 @@ var CliProvider = class {
       resolver = null;
       r == null ? void 0 : r();
     };
-    const processKill = (_g = this.options.processKill) != null ? _g : (pid, sig) => {
+    const processKill = (_g = this.options.processKill) != null ? _g : ((pid, sig) => {
       process.kill(pid, sig);
-    };
+    });
     const killTree = (sig) => {
       const pid = proc.pid;
       if (isWin && typeof pid === "number") {
@@ -4740,36 +4415,31 @@ var CliProvider = class {
     let terminating = false;
     const terminate = () => {
       var _a2;
-      if (closed || terminating)
-        return;
+      if (closed || terminating) return;
       terminating = true;
       killTree("SIGTERM");
-      graceTimer = setTimeout(() => {
-        if (!closed)
-          killTree("SIGKILL");
+      graceTimer = window.setTimeout(() => {
+        if (!closed) killTree("SIGKILL");
       }, (_a2 = this.options.killGraceMs) != null ? _a2 : DEFAULT_KILL_GRACE_MS);
     };
     const idleMs = (_h = this.options.idleTimeoutMs) != null ? _h : DEFAULT_IDLE_TIMEOUT_MS2;
     const totalMs = (_i = this.options.totalTimeoutMs) != null ? _i : DEFAULT_TOTAL_TIMEOUT_MS2;
     let idleTimer = null;
     const onTimeout = (msg) => {
-      if (done)
-        return;
+      if (done) return;
       timedOut = msg;
       terminate();
       done = true;
       wake();
     };
     const resetIdle = () => {
-      if (idleTimer)
-        clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => onTimeout(`${label} produced no output for ${Math.round(idleMs / 1e3)}s and was stopped.`), idleMs);
+      if (idleTimer) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => onTimeout(`${label} produced no output for ${Math.round(idleMs / 1e3)}s and was stopped.`), idleMs);
     };
-    const totalTimer = setTimeout(() => onTimeout(`${label} ran longer than ${Math.round(totalMs / 1e3)}s and was stopped.`), totalMs);
+    const totalTimer = window.setTimeout(() => onTimeout(`${label} ran longer than ${Math.round(totalMs / 1e3)}s and was stopped.`), totalMs);
     resetIdle();
     const onAbort = () => {
-      if (done && closed)
-        return;
+      if (done && closed) return;
       aborted = true;
       terminate();
       done = true;
@@ -4778,8 +4448,7 @@ var CliProvider = class {
     signal == null ? void 0 : signal.addEventListener("abort", onAbort, { once: true });
     (_j = proc.stdout) == null ? void 0 : _j.on("data", (chunk) => {
       resetIdle();
-      for (const t of parser.push(String(chunk)))
-        queue.push(t);
+      for (const t of parser.push(String(chunk))) queue.push(t);
       wake();
     });
     (_k = proc.stdout) == null ? void 0 : _k.on("error", () => {
@@ -4787,8 +4456,7 @@ var CliProvider = class {
     (_l = proc.stderr) == null ? void 0 : _l.on("data", (chunk) => {
       resetIdle();
       stderr += String(chunk);
-      if (stderr.length > 16384)
-        stderr = stderr.slice(stderr.length - 8192);
+      if (stderr.length > 16384) stderr = stderr.slice(stderr.length - 8192);
     });
     (_m = proc.stderr) == null ? void 0 : _m.on("error", () => {
     });
@@ -4802,12 +4470,10 @@ var CliProvider = class {
     });
     proc.on("close", (code, sig) => {
       closed = true;
-      if (graceTimer)
-        clearTimeout(graceTimer);
+      if (graceTimer) window.clearTimeout(graceTimer);
       exitCode = typeof code === "number" ? code : null;
       exitSignal = typeof sig === "string" ? sig : null;
-      for (const t of parser.flush())
-        queue.push(t);
+      for (const t of parser.flush()) queue.push(t);
       done = true;
       wake();
     });
@@ -4820,18 +4486,15 @@ var CliProvider = class {
     let finishedNormally = false;
     try {
       while (true) {
-        if (aborted)
-          break;
+        if (aborted) break;
         if (queue.length > 0) {
           const next = queue.shift();
-          if (next.length === 0)
-            continue;
+          if (next.length === 0) continue;
           yieldedAnything = true;
           yield next;
           continue;
         }
-        if (done)
-          break;
+        if (done) break;
         await new Promise((r) => {
           resolver = r;
         });
@@ -4844,8 +4507,7 @@ var CliProvider = class {
       const withTail = (msg) => tail ? `${msg}
 
 ${tail}` : msg;
-      if (timedOut)
-        throw fail(withTail(timedOut));
+      if (timedOut) throw fail(withTail(timedOut));
       if (spawnError) {
         throw fail(`Failed to start ${label}: ${redactSecrets(spawnError)}. Run \`${requestedName} --version\` in your terminal to verify the CLI is installed.`);
       }
@@ -4853,16 +4515,14 @@ ${tail}` : msg;
         const how = exitSignal ? `was stopped by ${exitSignal}` : `exited with code ${exitCode}`;
         let msg = `${label} ${how}${yieldedAnything ? " before finishing its reply" : ""}.`;
         const inBand2 = parser.fatalError();
-        if (inBand2)
-          msg += ` ${redactSecrets(inBand2)}`;
+        if (inBand2) msg += ` ${redactSecrets(inBand2)}`;
         if (UNKNOWN_OPTION_RX.test(stderr)) {
           msg += ` It may be too old for the safety flags ogstack passes \u2014 update it and try again.`;
         }
         throw fail(withTail(msg));
       }
       const inBand = parser.fatalError();
-      if (inBand)
-        throw fail(withTail(`${label} reported an error: ${redactSecrets(inBand)}`));
+      if (inBand) throw fail(withTail(`${label} reported an error: ${redactSecrets(inBand)}`));
       if (!yieldedAnything) {
         const diag = parser.diagnostics().slice(-3).map(redactSecrets).join("\n");
         throw fail(withTail(`${label} finished without a reply.${diag ? `
@@ -4879,14 +4539,11 @@ ${diag}` : ""}`));
       reportStop({ reason: (_r = parser.stopReason()) != null ? _r : "complete" });
       finishedNormally = true;
     } finally {
-      if (idleTimer)
-        clearTimeout(idleTimer);
-      clearTimeout(totalTimer);
+      if (idleTimer) window.clearTimeout(idleTimer);
+      window.clearTimeout(totalTimer);
       signal == null ? void 0 : signal.removeEventListener("abort", onAbort);
-      if (!closed)
-        terminate();
-      if (!finishedNormally && !stopReported)
-        reportStop({ reason: "aborted" });
+      if (!closed) terminate();
+      if (!finishedNormally && !stopReported) reportStop({ reason: "aborted" });
     }
   }
 };
@@ -4903,8 +4560,7 @@ var BLOCKED_FINISH = /* @__PURE__ */ new Set([
   "MALFORMED_FUNCTION_CALL"
 ]);
 function geminiStop(finish2) {
-  if (finish2 === "STOP")
-    return { reason: "complete" };
+  if (finish2 === "STOP") return { reason: "complete" };
   if (finish2 === "MAX_TOKENS") {
     return { reason: "max_tokens", message: "The reply hit the output token limit and was cut off." };
   }
@@ -4928,24 +4584,19 @@ function parseGeminiChunk(json) {
   const md = p.usageMetadata;
   if (md && typeof md === "object") {
     const usage = {};
-    if (typeof md.promptTokenCount === "number")
-      usage.inputTokens = md.promptTokenCount;
-    if (typeof md.candidatesTokenCount === "number")
-      usage.outputTokens = md.candidatesTokenCount;
-    if (typeof md.cachedContentTokenCount === "number")
-      usage.cacheReadTokens = md.cachedContentTokenCount;
+    if (typeof md.promptTokenCount === "number") usage.inputTokens = md.promptTokenCount;
+    if (typeof md.candidatesTokenCount === "number") usage.outputTokens = md.candidatesTokenCount;
+    if (typeof md.cachedContentTokenCount === "number") usage.cacheReadTokens = md.cachedContentTokenCount;
     out.usage = usage;
   }
   const candidate = (_b = p.candidates) == null ? void 0 : _b[0];
   const parts = (_c = candidate == null ? void 0 : candidate.content) == null ? void 0 : _c.parts;
   if (Array.isArray(parts)) {
     const text = parts.filter((part) => part.thought !== true && typeof part.text === "string").map((part) => part.text).join("");
-    if (text)
-      out.text = text;
+    if (text) out.text = text;
   }
   const finish2 = candidate == null ? void 0 : candidate.finishReason;
-  if (typeof finish2 === "string" && finish2)
-    out.stop = geminiStop(finish2);
+  if (typeof finish2 === "string" && finish2) out.stop = geminiStop(finish2);
   return out.text || out.usage || out.stop ? out : void 0;
 }
 var GeminiProvider = class {
@@ -5007,10 +4658,8 @@ function openAIChatParser() {
     const u = p.usage;
     if (u && typeof u === "object") {
       const usage = {};
-      if (typeof u.prompt_tokens === "number")
-        usage.inputTokens = u.prompt_tokens;
-      if (typeof u.completion_tokens === "number")
-        usage.outputTokens = u.completion_tokens;
+      if (typeof u.prompt_tokens === "number") usage.inputTokens = u.prompt_tokens;
+      if (typeof u.completion_tokens === "number") usage.outputTokens = u.completion_tokens;
       if (typeof ((_b = u.prompt_tokens_details) == null ? void 0 : _b.cached_tokens) === "number") {
         usage.cacheReadTokens = u.prompt_tokens_details.cached_tokens;
       }
@@ -5018,11 +4667,9 @@ function openAIChatParser() {
     }
     const choice = (_c = p.choices) == null ? void 0 : _c[0];
     const delta = choice == null ? void 0 : choice.delta;
-    if (typeof (delta == null ? void 0 : delta.content) === "string" && delta.content)
-      out.text = delta.content;
+    if (typeof (delta == null ? void 0 : delta.content) === "string" && delta.content) out.text = delta.content;
     const finish2 = choice == null ? void 0 : choice.finish_reason;
-    if (typeof finish2 === "string" && finish2)
-      out.stop = openAIStop(finish2);
+    if (typeof finish2 === "string" && finish2) out.stop = openAIStop(finish2);
     return out.text || out.usage || out.stop ? out : void 0;
   };
 }
@@ -5099,8 +4746,7 @@ var OUTPUT_RESERVE_TOKENS = 2048;
 var CTX_STEP = 1024;
 function estimatePromptTokens(request) {
   let chars = request.systemPrompt.length;
-  for (const m of chatMessages(request))
-    chars += m.content.length;
+  for (const m of chatMessages(request)) chars += m.content.length;
   return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 function computeNumCtx(request, min = 4096, max = 32768) {
@@ -5124,25 +4770,19 @@ function ollamaStop(reason) {
   }
 }
 function parseOllamaChunk(json) {
-  var _a;
   const p = json;
-  if (typeof p.error === "string" && p.error)
-    return { error: { message: p.error } };
+  if (typeof p.error === "string" && p.error) return { error: { message: p.error } };
   if (p.error && typeof p.error === "object") {
-    return { error: { message: String((_a = p.error.message) != null ? _a : "Ollama reported an error.") } };
+    return { error: { message: typeof p.error.message === "string" ? p.error.message : "Ollama reported an error." } };
   }
   const out = {};
   const message = p.message;
-  if (typeof (message == null ? void 0 : message.content) === "string" && message.content)
-    out.text = message.content;
+  if (typeof (message == null ? void 0 : message.content) === "string" && message.content) out.text = message.content;
   if (p.done === true) {
     const usage = {};
-    if (typeof p.prompt_eval_count === "number")
-      usage.inputTokens = p.prompt_eval_count;
-    if (typeof p.eval_count === "number")
-      usage.outputTokens = p.eval_count;
-    if (Object.keys(usage).length)
-      out.usage = usage;
+    if (typeof p.prompt_eval_count === "number") usage.inputTokens = p.prompt_eval_count;
+    if (typeof p.eval_count === "number") usage.outputTokens = p.eval_count;
+    if (Object.keys(usage).length) out.usage = usage;
     out.stop = ollamaStop(typeof p.done_reason === "string" ? p.done_reason : void 0);
     out.terminal = true;
   }
@@ -5159,8 +4799,7 @@ var OllamaProvider = class {
     const options = {
       num_ctx: computeNumCtx(request, this.opts.minContext, this.opts.maxContext)
     };
-    if (request.maxOutputTokens)
-      options.num_predict = request.maxOutputTokens;
+    if (request.maxOutputTokens) options.num_predict = request.maxOutputTokens;
     yield* runTextStream({
       http: {
         url: `${this.host.replace(/\/$/, "")}/api/chat`,
@@ -5187,10 +4826,9 @@ async function listOllamaModels(host, signal) {
   const ctl = new AbortController();
   const onCaller = () => ctl.abort();
   signal == null ? void 0 : signal.addEventListener("abort", onCaller, { once: true });
-  if (signal == null ? void 0 : signal.aborted)
-    ctl.abort();
+  if (signal == null ? void 0 : signal.aborted) ctl.abort();
   let timedOut = false;
-  const timer = setTimeout(() => {
+  const timer = window.setTimeout(() => {
     timedOut = true;
     ctl.abort();
   }, 1e4);
@@ -5200,18 +4838,15 @@ async function listOllamaModels(host, signal) {
       { method: "GET" },
       { signal: ctl.signal, maxRetries: 0 }
     );
-    if (!response.ok)
-      throw new ProviderHttpError(response.status, await response.text());
+    if (!response.ok) throw new ProviderHttpError(response.status, await response.text());
     const json = await response.json();
     return ((_a = json.models) != null ? _a : []).filter((m) => typeof m.name === "string").map((m) => ({ name: m.name, size: m.size, modifiedAt: m.modified_at }));
   } catch (err2) {
-    if (timedOut)
-      throw new ProviderTimeoutError("total", 1e4);
-    if (err2 instanceof ProviderAbortError || err2 instanceof ProviderHttpError || err2 instanceof ProviderNetworkError)
-      throw err2;
+    if (timedOut) throw new ProviderTimeoutError("total", 1e4);
+    if (err2 instanceof ProviderAbortError || err2 instanceof ProviderHttpError || err2 instanceof ProviderNetworkError) throw err2;
     throw new ProviderNetworkError(err2 instanceof Error ? err2.message : String(err2));
   } finally {
-    clearTimeout(timer);
+    window.clearTimeout(timer);
     signal == null ? void 0 : signal.removeEventListener("abort", onCaller);
   }
 }
@@ -5249,14 +4884,12 @@ var CLI_MODEL_HINTS = {
 function modelSuggestions(provider) {
   const out = [];
   const add = (m) => {
-    if (m && !out.includes(m))
-      out.push(m);
+    if (m && !out.includes(m)) out.push(m);
   };
   add(DEFAULT_MODELS[provider]);
   add(defaultScoutModel(provider));
   if (provider === "claude-cli" || provider === "codex-cli" || provider === "gemini-cli") {
-    for (const m of CLI_MODEL_HINTS[provider])
-      add(m);
+    for (const m of CLI_MODEL_HINTS[provider]) add(m);
   }
   return out;
 }
@@ -5268,12 +4901,9 @@ function contextWindowTokens(provider, model) {
       return 2e5;
     case "openai":
     case "codex-cli":
-      if (/^gpt-4\.1/.test(m))
-        return 1e6;
-      if (/^(o[1-9]|gpt-5)/.test(m))
-        return 2e5;
-      if (/^gpt-4o|^gpt-4-turbo/.test(m))
-        return 128e3;
+      if (/^gpt-4\.1/.test(m)) return 1e6;
+      if (/^(o[1-9]|gpt-5)/.test(m)) return 2e5;
+      if (/^gpt-4o|^gpt-4-turbo/.test(m)) return 128e3;
       return m ? null : 128e3;
     case "gemini":
     case "gemini-cli":
@@ -5293,8 +4923,7 @@ function resolveScoutTarget(settings) {
   var _a;
   const inherited = settings.scoutProvider === "inherit" || !settings.scoutProvider;
   const provider = inherited ? settings.provider : settings.scoutProvider;
-  if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, provider))
-    return null;
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, provider)) return null;
   const explicit = ((_a = settings.scoutModel) != null ? _a : "").trim();
   const untouchedLegacy = explicit === LEGACY_SCOUT_MODEL && provider !== "gemini";
   const mainModel = getModel(settings, provider) || DEFAULT_MODELS[provider];
@@ -5314,11 +4943,9 @@ function isKnownProvider(p) {
 function getProviderFor(settings, override = {}, cwd) {
   var _a, _b;
   const wanted = ((_a = override.provider) == null ? void 0 : _a.trim()) || settings.provider;
-  if (!isKnownProvider(wanted))
-    throw unknownProvider(wanted);
+  if (!isKnownProvider(wanted)) throw unknownProvider(wanted);
   const provider = wanted;
-  if (isCliProvider(provider) && !isDesktop())
-    throw cliUnavailableOnMobile(provider);
+  if (isCliProvider(provider) && !isDesktop()) throw cliUnavailableOnMobile(provider);
   const model = ((_b = override.model) == null ? void 0 : _b.trim()) || getModel(settings, provider);
   const key = getApiKey(settings, provider);
   switch (provider) {
@@ -5370,8 +4997,7 @@ function getScoutProvider(settings, cwd) {
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
-      if (!isDesktop())
-        throw cliUnavailableOnMobile(scoutProviderId);
+      if (!isDesktop()) throw cliUnavailableOnMobile(scoutProviderId);
       return new CliProvider(scoutProviderId, scoutModel, scoutCliPath, cwd);
     default:
       throw unknownProvider(scoutProviderId);
@@ -5391,42 +5017,34 @@ var DEFAULT_SNAPSHOT_FOLDER = "_agent/snapshots";
 var FORBIDDEN_CHARS = /[:*?"<>|]/;
 var CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 function normaliseVaultPath(raw, opts = {}) {
-  if (typeof raw !== "string")
-    return { ok: false, reason: "path must be a string" };
+  if (typeof raw !== "string") return { ok: false, reason: "path must be a string" };
   let p = raw.trim();
   if (p === "") {
     return opts.allowEmpty ? { ok: true, path: "" } : { ok: false, reason: "path is required" };
   }
-  if (p.length > MAX_PATH_LENGTH)
-    return { ok: false, reason: `path is longer than ${MAX_PATH_LENGTH} characters` };
-  if (CONTROL_CHARS.test(p))
-    return { ok: false, reason: "path contains control characters" };
+  if (p.length > MAX_PATH_LENGTH) return { ok: false, reason: `path is longer than ${MAX_PATH_LENGTH} characters` };
+  if (CONTROL_CHARS.test(p)) return { ok: false, reason: "path contains control characters" };
   p = p.normalize("NFC").replace(/[\u00a0\u202f]/g, " ").replace(/\\/g, "/");
   if (p.startsWith("/") || p.startsWith("~") || /^[a-zA-Z]:/.test(p)) {
     return { ok: false, reason: "absolute paths are not allowed; use a path relative to the vault root" };
   }
   p = p.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
-  if (p === "")
-    return opts.allowEmpty ? { ok: true, path: "" } : { ok: false, reason: "path is required" };
+  if (p === "") return opts.allowEmpty ? { ok: true, path: "" } : { ok: false, reason: "path is required" };
   const segments = p.split("/");
   for (const seg of segments) {
-    if (seg === "." || seg === "..")
-      return { ok: false, reason: "'.' and '..' path segments are not allowed" };
-    if (seg.startsWith("."))
-      return { ok: false, reason: "hidden (dot) files and folders are not accessible" };
+    if (seg === "." || seg === "..") return { ok: false, reason: "'.' and '..' path segments are not allowed" };
+    if (seg.startsWith(".")) return { ok: false, reason: "hidden (dot) files and folders are not accessible" };
     if (seg !== seg.trim() || seg.endsWith(".")) {
       return { ok: false, reason: "path segments may not start or end with a space or end with a dot" };
     }
-    if (FORBIDDEN_CHARS.test(seg))
-      return { ok: false, reason: 'path contains a character that is not allowed (: * ? " < > |)' };
+    if (FORBIDDEN_CHARS.test(seg)) return { ok: false, reason: 'path contains a character that is not allowed (: * ? " < > |)' };
   }
   return { ok: true, path: segments.join("/") };
 }
 function isInsideFolder(path, folder) {
   const p = path.toLowerCase();
   const f = folder.toLowerCase();
-  if (f === "")
-    return true;
+  if (f === "") return true;
   return p === f || p.startsWith(f + "/");
 }
 function hasHiddenSegment(path) {
@@ -5435,16 +5053,14 @@ function hasHiddenSegment(path) {
 function normaliseAllowedFolders(folders) {
   const out = [];
   for (const raw of folders != null ? folders : []) {
-    if (typeof raw !== "string")
-      continue;
+    if (typeof raw !== "string") continue;
     const t = raw.trim();
     if (t === "/" || t === ".") {
       out.push("");
       continue;
     }
     const r = normaliseVaultPath(t);
-    if (r.ok && r.path)
-      out.push(r.path);
+    if (r.ok && r.path) out.push(r.path);
   }
   return out;
 }
@@ -5456,11 +5072,9 @@ function err(msg) {
   return `ERROR: ${msg}`;
 }
 function resolveSnapshotFolder(raw) {
-  if (raw === void 0 || raw.trim() === "")
-    return { ok: true, path: DEFAULT_SNAPSHOT_FOLDER };
+  if (raw === void 0 || raw.trim() === "") return { ok: true, path: DEFAULT_SNAPSHOT_FOLDER };
   const r = normaliseVaultPath(raw);
-  if (!r.ok)
-    return { ok: false, reason: `invalid snapshot folder: ${r.reason}` };
+  if (!r.ok) return { ok: false, reason: `invalid snapshot folder: ${r.reason}` };
   if (r.path.toLowerCase() === AGENT_FOLDER) {
     return { ok: false, reason: "snapshot folder may not be the _agent folder itself" };
   }
@@ -5468,11 +5082,9 @@ function resolveSnapshotFolder(raw) {
 }
 function checkWritePath(rawPath, opts) {
   const r = normaliseVaultPath(rawPath);
-  if (!r.ok)
-    return r;
+  if (!r.ok) return r;
   const path = r.path;
-  if (!path.endsWith(".md"))
-    return { ok: false, reason: "agent writes are limited to .md notes" };
+  if (!path.endsWith(".md")) return { ok: false, reason: "agent writes are limited to .md notes" };
   if (isInsideFolder(path, AGENT_FOLDER)) {
     return { ok: false, reason: "writes inside _agent/ (skills, chats, snapshots) are not allowed" };
   }
@@ -5484,8 +5096,7 @@ function checkWritePath(rawPath, opts) {
     return { ok: false, reason: "this note is not accessible to agent tools" };
   }
   const allowed = normaliseAllowedFolders(opts.allowedWriteFolders);
-  if (allowed.length === 0)
-    return { ok: false, reason: NO_WRITE_FOLDERS_MSG.replace(/^ERROR: /, "") };
+  if (allowed.length === 0) return { ok: false, reason: NO_WRITE_FOLDERS_MSG.replace(/^ERROR: /, "") };
   if (!allowed.some((f) => isInsideFolder(path, f))) {
     return {
       ok: false,
@@ -5500,13 +5111,10 @@ function snapshotName(path, now, n) {
   return `${stamp}__${flat}${n > 0 ? `-${n}` : ""}.snapshot.md`;
 }
 async function ensureFolder(app, folder) {
-  if (!folder)
-    return;
+  if (!folder) return;
   const existing = app.vault.getAbstractFileByPath(folder);
-  if (existing instanceof import_obsidian6.TFolder)
-    return;
-  if (await app.vault.adapter.exists(folder))
-    return;
+  if (existing instanceof import_obsidian6.TFolder) return;
+  if (await app.vault.adapter.exists(folder)) return;
   await app.vault.adapter.mkdir(folder);
 }
 async function takeSnapshot(app, path, before, folder) {
@@ -5514,8 +5122,7 @@ async function takeSnapshot(app, path, before, folder) {
   const now = /* @__PURE__ */ new Date();
   for (let n = 0; n < 50; n++) {
     const snapPath = `${folder}/${snapshotName(path, now, n)}`;
-    if (await app.vault.adapter.exists(snapPath))
-      continue;
+    if (await app.vault.adapter.exists(snapPath)) continue;
     await app.vault.create(snapPath, before);
     return snapPath;
   }
@@ -5524,20 +5131,15 @@ async function takeSnapshot(app, path, before, folder) {
 async function gatedWrite(app, mode, rawPath, content, opts) {
   var _a, _b;
   const check = checkWritePath(rawPath, opts);
-  if (!check.ok)
-    return err(check.reason);
+  if (!check.ok) return err(check.reason);
   const path = check.path;
   const snap = resolveSnapshotFolder(opts.snapshotFolder);
-  if (!snap.ok)
-    return err(snap.reason);
+  if (!snap.ok) return err(snap.reason);
   const existing = app.vault.getAbstractFileByPath(path);
-  if (existing && !(existing instanceof import_obsidian6.TFile))
-    return err(`${path} is a folder, not a note`);
+  if (existing && !(existing instanceof import_obsidian6.TFile)) return err(`${path} is a folder, not a note`);
   if (existing instanceof import_obsidian6.TFile) {
-    if (existing.extension !== "md")
-      return err("agent writes are limited to .md notes");
-    if (isExcluded(app, existing, opts))
-      return err("this note is not accessible to agent tools");
+    if (existing.extension !== "md") return err("agent writes are limited to .md notes");
+    if (isExcluded(app, existing, opts)) return err("this note is not accessible to agent tools");
   }
   const before = existing instanceof import_obsidian6.TFile ? await app.vault.read(existing) : null;
   let after;
@@ -5554,20 +5156,15 @@ async function gatedWrite(app, mode, rawPath, content, opts) {
     } catch (e) {
       approved = false;
     }
-    if (!approved)
-      return err(`the user declined the ${mode === "append" ? "append to" : "write to"} ${path}`);
+    if (!approved) return err(`the user declined the ${mode === "append" ? "append to" : "write to"} ${path}`);
   }
-  if ((_a = opts.signal) == null ? void 0 : _a.aborted)
-    return err("cancelled");
+  if ((_a = opts.signal) == null ? void 0 : _a.aborted) return err("cancelled");
   const current = app.vault.getAbstractFileByPath(path);
-  if (before === null && current)
-    return err(`${path} was created while waiting for confirmation; nothing written`);
+  if (before === null && current) return err(`${path} was created while waiting for confirmation; nothing written`);
   if (before !== null) {
-    if (!(current instanceof import_obsidian6.TFile))
-      return err(`${path} was moved or deleted while waiting for confirmation; nothing written`);
+    if (!(current instanceof import_obsidian6.TFile)) return err(`${path} was moved or deleted while waiting for confirmation; nothing written`);
     const now = await app.vault.read(current);
-    if (now !== before)
-      return err(`${path} changed while waiting for confirmation; nothing written`);
+    if (now !== before) return err(`${path} changed while waiting for confirmation; nothing written`);
   }
   let snapshotPath = null;
   if (before !== null && current instanceof import_obsidian6.TFile) {
@@ -5580,8 +5177,7 @@ async function gatedWrite(app, mode, rawPath, content, opts) {
     return mode === "append" ? `appended to ${path} (+${content.length} chars; previous version saved to ${snapshotPath})` : `wrote ${path} (${after.length} chars, overwritten; previous version saved to ${snapshotPath})`;
   }
   const lastSlash = path.lastIndexOf("/");
-  if (lastSlash > 0)
-    await ensureFolder(app, path.slice(0, lastSlash));
+  if (lastSlash > 0) await ensureFolder(app, path.slice(0, lastSlash));
   await app.vault.create(path, after);
   return `created ${path} (${after.length} chars)`;
 }
@@ -5705,8 +5301,7 @@ var VAULT_TOOLS = {
 var WRITE_TOOL_NAMES = /* @__PURE__ */ new Set(["write_note", "append_note"]);
 var ALL_TOOL_NAMES = Object.keys(VAULT_TOOLS);
 function truncateWithMarker(content, cap, label = "note") {
-  if (content.length <= cap)
-    return content;
+  if (content.length <= cap) return content;
   return `${content.slice(0, cap)}
 
 [truncated: ${label} continues \u2014 ${content.length - cap} more chars]`;
@@ -5726,34 +5321,25 @@ function resolveTools(allowed) {
 }
 function validateToolInput(name, input) {
   const def = VAULT_TOOLS[name];
-  if (!def)
-    return `unknown tool "${name}"`;
-  if (!input || typeof input !== "object" || Array.isArray(input))
-    return "tool input must be a JSON object";
+  if (!def) return `unknown tool "${name}"`;
+  if (!input || typeof input !== "object" || Array.isArray(input)) return "tool input must be a JSON object";
   const obj = input;
   for (const req of def.input_schema.required) {
-    if (obj[req] === void 0 || obj[req] === null)
-      return `missing required field "${req}"`;
+    if (obj[req] === void 0 || obj[req] === null) return `missing required field "${req}"`;
   }
   for (const [key, prop] of Object.entries(def.input_schema.properties)) {
     const v = obj[key];
-    if (v === void 0 || v === null)
-      continue;
+    if (v === void 0 || v === null) continue;
     if (prop.type === "string") {
-      if (typeof v !== "string")
-        return `field "${key}" must be a string`;
-      if (prop.minLength !== void 0 && v.length < prop.minLength)
-        return `field "${key}" must not be empty`;
+      if (typeof v !== "string") return `field "${key}" must be a string`;
+      if (prop.minLength !== void 0 && v.length < prop.minLength) return `field "${key}" must not be empty`;
       if (prop.maxLength !== void 0 && v.length > prop.maxLength) {
         return `field "${key}" is too long (max ${prop.maxLength} characters)`;
       }
     } else if (prop.type === "integer") {
-      if (typeof v !== "number" || !Number.isInteger(v))
-        return `field "${key}" must be an integer`;
-      if (prop.minimum !== void 0 && v < prop.minimum)
-        return `field "${key}" must be at least ${prop.minimum}`;
-      if (prop.maximum !== void 0 && v > prop.maximum)
-        return `field "${key}" must be at most ${prop.maximum}`;
+      if (typeof v !== "number" || !Number.isInteger(v)) return `field "${key}" must be an integer`;
+      if (prop.minimum !== void 0 && v < prop.minimum) return `field "${key}" must be at least ${prop.minimum}`;
+      if (prop.maximum !== void 0 && v > prop.maximum) return `field "${key}" must be at most ${prop.maximum}`;
     }
   }
   return null;
@@ -5767,16 +5353,13 @@ function optInt(v, dflt) {
 }
 async function executeVaultTool(app, name, input, options = {}) {
   var _a;
-  if (!Object.prototype.hasOwnProperty.call(VAULT_TOOLS, name))
-    return `ERROR: unknown tool "${name}"`;
+  if (!Object.prototype.hasOwnProperty.call(VAULT_TOOLS, name)) return `ERROR: unknown tool "${name}"`;
   if (options.allowedToolNames && !options.allowedToolNames.includes(name)) {
     return `ERROR: tool "${name}" is not available to this skill`;
   }
-  if (WRITE_TOOL_NAMES.has(name) && !((_a = options.allowWrites) != null ? _a : false))
-    return WRITE_DISABLED_MSG;
+  if (WRITE_TOOL_NAMES.has(name) && !((_a = options.allowWrites) != null ? _a : false)) return WRITE_DISABLED_MSG;
   const invalid = validateToolInput(name, input);
-  if (invalid)
-    return `ERROR: invalid input for ${name}: ${invalid}`;
+  if (invalid) return `ERROR: invalid input for ${name}: ${invalid}`;
   const privacy = {
     excludeFolders: options.excludeFolders,
     excludeFrontmatterKey: options.excludeFrontmatterKey
@@ -5812,19 +5395,15 @@ async function executeVaultTool(app, name, input, options = {}) {
   }
 }
 function isVisible(app, file, privacy) {
-  if (file.extension !== "md")
-    return false;
-  if (hasHiddenSegment(file.path))
-    return false;
+  if (file.extension !== "md") return false;
+  if (hasHiddenSegment(file.path)) return false;
   return !isExcluded(app, file, privacy);
 }
 function resolveVisibleNote(app, raw, privacy) {
   const r = normaliseVaultPath(raw);
-  if (!r.ok)
-    return null;
+  if (!r.ok) return null;
   const file = app.vault.getAbstractFileByPath(r.path);
-  if (!(file instanceof import_obsidian7.TFile))
-    return null;
+  if (!(file instanceof import_obsidian7.TFile)) return null;
   return isVisible(app, file, privacy) ? file : null;
 }
 function visibleFiles(app, privacy, folder) {
@@ -5839,23 +5418,19 @@ function folderArg(raw) {
 }
 async function readNote(app, raw, privacy) {
   const file = resolveVisibleNote(app, raw, privacy);
-  if (!file)
-    return notAccessible(String(raw));
+  if (!file) return notAccessible(String(raw));
   const content = await app.vault.read(file);
   return truncateWithMarker(content, READ_NOTE_CHAR_CAP, file.path);
 }
 function listNotes(app, input, privacy) {
   const fa = folderArg(input.folder);
-  if (!fa.ok)
-    return fa.error;
+  if (!fa.ok) return fa.error;
   const offset = optInt(input.offset, 0);
   const limit = optInt(input.limit, 200);
   const files = visibleFiles(app, privacy, fa.folder);
-  if (files.length === 0)
-    return fa.folder ? `no notes in ${fa.folder}` : "no notes in vault";
+  if (files.length === 0) return fa.folder ? `no notes in ${fa.folder}` : "no notes in vault";
   const page = files.slice(offset, offset + limit);
-  if (page.length === 0)
-    return `no more notes (total ${files.length})`;
+  if (page.length === 0) return `no more notes (total ${files.length})`;
   const lines = page.map((f) => f.path).join("\n");
   const remaining = files.length - (offset + page.length);
   return remaining > 0 ? `${lines}
@@ -5864,8 +5439,7 @@ function listNotes(app, input, privacy) {
 async function searchVault(app, input, privacy) {
   const query = input.query;
   const fa = folderArg(input.folder);
-  if (!fa.ok)
-    return fa.error;
+  if (!fa.ok) return fa.error;
   const offset = optInt(input.offset, 0);
   const limit = optInt(input.limit, 20);
   const needle = query.toLowerCase();
@@ -5892,8 +5466,7 @@ async function searchVault(app, input, privacy) {
       } else if (f.path.toLowerCase().includes(needle)) {
         matches.push(`${f.path}: [matched in path]`);
       }
-      if (matches.length > want)
-        break;
+      if (matches.length > want) break;
     }
   }
   const scanTruncated = scanned < candidates.length && matches.length <= want;
@@ -5914,10 +5487,8 @@ async function searchVault(app, input, privacy) {
 }
 async function getActiveNote(app, privacy) {
   const file = app.workspace.getActiveFile();
-  if (!file)
-    return "no active note";
-  if (!isVisible(app, file, privacy))
-    return "no active note available to agent tools";
+  if (!file) return "no active note";
+  if (!isVisible(app, file, privacy)) return "no active note available to agent tools";
   const content = await app.vault.read(file);
   return truncateWithMarker(`path: ${file.path}
 ---
@@ -5926,21 +5497,17 @@ ${content}`, GET_ACTIVE_NOTE_CHAR_CAP, file.path);
 function getBacklinks(app, raw, privacy) {
   var _a, _b;
   const target = resolveVisibleNote(app, raw, privacy);
-  if (!target)
-    return notAccessible(String(raw));
+  if (!target) return notAccessible(String(raw));
   const resolved = (_b = (_a = app.metadataCache) == null ? void 0 : _a.resolvedLinks) != null ? _b : {};
   const hits = [];
   for (const [src, targets] of Object.entries(resolved)) {
     const count = targets == null ? void 0 : targets[target.path];
-    if (!count || src === target.path)
-      continue;
+    if (!count || src === target.path) continue;
     const f = app.vault.getAbstractFileByPath(src);
-    if (!(f instanceof import_obsidian7.TFile) || !isVisible(app, f, privacy))
-      continue;
+    if (!(f instanceof import_obsidian7.TFile) || !isVisible(app, f, privacy)) continue;
     hits.push({ path: src, count });
   }
-  if (hits.length === 0)
-    return `no backlinks to ${target.path}`;
+  if (hits.length === 0) return `no backlinks to ${target.path}`;
   hits.sort((a, b) => b.count - a.count || a.path.localeCompare(b.path));
   const lines = hits.map((h) => `${h.path} (${h.count})`).join("\n");
   return truncateWithMarker(lines, LINKS_CHAR_CAP, "backlinks");
@@ -5948,41 +5515,32 @@ function getBacklinks(app, raw, privacy) {
 function getOutgoingLinks(app, raw, privacy) {
   var _a, _b, _c, _d, _e;
   const source = resolveVisibleNote(app, raw, privacy);
-  if (!source)
-    return notAccessible(String(raw));
+  if (!source) return notAccessible(String(raw));
   const resolved = (_c = (_b = (_a = app.metadataCache) == null ? void 0 : _a.resolvedLinks) == null ? void 0 : _b[source.path]) != null ? _c : {};
   const lines = [];
   for (const [dest, count] of Object.entries(resolved)) {
     const f = app.vault.getAbstractFileByPath(dest);
-    if (!(f instanceof import_obsidian7.TFile) || !isVisible(app, f, privacy))
-      continue;
+    if (!(f instanceof import_obsidian7.TFile) || !isVisible(app, f, privacy)) continue;
     lines.push(`${dest} (${count})`);
   }
   const unresolved = (_e = (_d = app.metadataCache.unresolvedLinks) == null ? void 0 : _d[source.path]) != null ? _e : {};
-  for (const name of Object.keys(unresolved))
-    lines.push(`${name} (unresolved)`);
-  if (lines.length === 0)
-    return `no outgoing links from ${source.path}`;
+  for (const name of Object.keys(unresolved)) lines.push(`${name} (unresolved)`);
+  if (lines.length === 0) return `no outgoing links from ${source.path}`;
   return truncateWithMarker(lines.join("\n"), LINKS_CHAR_CAP, "links");
 }
 function collectTags(app, file) {
   var _a, _b, _c, _d;
   const cache = (_b = (_a = app.metadataCache) == null ? void 0 : _a.getFileCache) == null ? void 0 : _b.call(_a, file);
-  if (!cache)
-    return [];
+  if (!cache) return [];
   const out = /* @__PURE__ */ new Set();
-  for (const t of (_c = cache.tags) != null ? _c : [])
-    if (typeof (t == null ? void 0 : t.tag) === "string")
-      out.add(t.tag.startsWith("#") ? t.tag : `#${t.tag}`);
+  for (const t of (_c = cache.tags) != null ? _c : []) if (typeof (t == null ? void 0 : t.tag) === "string") out.add(t.tag.startsWith("#") ? t.tag : `#${t.tag}`);
   const fm = cache.frontmatter;
   const raw = (_d = fm == null ? void 0 : fm.tags) != null ? _d : fm == null ? void 0 : fm.tag;
   const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,\s]+/) : [];
   for (const t of list) {
-    if (typeof t !== "string")
-      continue;
+    if (typeof t !== "string") continue;
     const s = t.trim().replace(/^#/, "");
-    if (s)
-      out.add(`#${s}`);
+    if (s) out.add(`#${s}`);
   }
   return [...out];
 }
@@ -5990,8 +5548,7 @@ function getTags(app, input, privacy) {
   var _a;
   if (input.path !== void 0 && input.path !== null && input.path !== "") {
     const file = resolveVisibleNote(app, input.path, privacy);
-    if (!file)
-      return notAccessible(String(input.path));
+    if (!file) return notAccessible(typeof input.path === "string" ? input.path : JSON.stringify(input.path));
     const tags = collectTags(app, file);
     return tags.length ? tags.join("\n") : `no tags in ${file.path}`;
   }
@@ -5999,15 +5556,12 @@ function getTags(app, input, privacy) {
   const limit = optInt(input.limit, 100);
   const counts = /* @__PURE__ */ new Map();
   for (const f of visibleFiles(app, privacy, "")) {
-    for (const t of collectTags(app, f))
-      counts.set(t, ((_a = counts.get(t)) != null ? _a : 0) + 1);
+    for (const t of collectTags(app, f)) counts.set(t, ((_a = counts.get(t)) != null ? _a : 0) + 1);
   }
-  if (counts.size === 0)
-    return "no tags in vault";
+  if (counts.size === 0) return "no tags in vault";
   const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const page = sorted.slice(offset, offset + limit);
-  if (page.length === 0)
-    return `no more tags (total ${sorted.length})`;
+  if (page.length === 0) return `no more tags (total ${sorted.length})`;
   const remaining = sorted.length - (offset + page.length);
   const lines = page.map(([t, c]) => `${t} (${c})`).join("\n");
   return remaining > 0 ? `${lines}
@@ -6047,19 +5601,14 @@ function toolsUsedLine(calls) {
   const read = [];
   const others = /* @__PURE__ */ new Set();
   for (const c of calls) {
-    if (!c || typeof c !== "object")
-      continue;
+    if (!c || typeof c !== "object") continue;
     const p = isPlainObject(c.input) ? c.input.path : void 0;
-    if ((c.name === "read_note" || c.name === "get_active_note") && typeof p === "string" && p)
-      read.push(p.slice(0, 256));
-    else if (typeof c.name === "string")
-      others.add(c.name.slice(0, 64));
+    if ((c.name === "read_note" || c.name === "get_active_note") && typeof p === "string" && p) read.push(p.slice(0, 256));
+    else if (typeof c.name === "string") others.add(c.name.slice(0, 64));
   }
   const parts = [];
-  if (read.length)
-    parts.push(`Notes already read: ${[...new Set(read)].join(", ")}`);
-  if (others.size)
-    parts.push(`Other tools used: ${[...others].join(", ")}`);
+  if (read.length) parts.push(`Notes already read: ${[...new Set(read)].join(", ")}`);
+  if (others.size) parts.push(`Other tools used: ${[...others].join(", ")}`);
   return capText(`[${parts.join(". ") || "Tools were used"}]`, 2e3);
 }
 function buildPriorMessages(prior, opts = {}) {
@@ -6070,20 +5619,17 @@ function buildPriorMessages(prior, opts = {}) {
   const usedIds = /* @__PURE__ */ new Set();
   const messages = [];
   for (const m of prior) {
-    if (!m || m.role !== "user" && m.role !== "assistant")
-      continue;
+    if (!m || m.role !== "user" && m.role !== "assistant") continue;
     const text = typeof m.content === "string" ? m.content : "";
     const calls = m.role === "assistant" && Array.isArray(m.toolCalls) ? m.toolCalls.filter(isPlainObject) : [];
     if (calls.length === 0) {
-      if (text.trim())
-        pushMessage(messages, { role: m.role, content: text });
+      if (text.trim()) pushMessage(messages, { role: m.role, content: text });
       continue;
     }
     const ids = /* @__PURE__ */ new Set();
     const rebuildable = calls.every((c) => {
       const ok = typeof c.id === "string" && TOOL_ID_RX.test(c.id) && !usedIds.has(c.id) && !ids.has(c.id) && typeof c.name === "string" && names.has(c.name) && isPlainObject(c.input);
-      if (ok)
-        ids.add(c.id);
+      if (ok) ids.add(c.id);
       return ok;
     });
     const outputs = calls.map((c) => capText(typeof c.output === "string" && c.output ? c.output : "(no output recorded)", outputCap));
@@ -6093,8 +5639,7 @@ function buildPriorMessages(prior, opts = {}) {
     }, 0);
     if (rebuildable && cost <= budget) {
       budget -= cost;
-      for (const id of ids)
-        usedIds.add(id);
+      for (const id of ids) usedIds.add(id);
       pushMessage(messages, {
         role: "assistant",
         content: calls.map((c) => ({ type: "tool_use", id: c.id, name: c.name, input: c.input }))
@@ -6108,8 +5653,7 @@ function buildPriorMessages(prior, opts = {}) {
           ...c.isError ? { is_error: true } : {}
         }))
       });
-      if (text.trim())
-        pushMessage(messages, { role: "assistant", content: text });
+      if (text.trim()) pushMessage(messages, { role: "assistant", content: text });
     } else {
       const line = toolsUsedLine(calls);
       pushMessage(messages, { role: "assistant", content: text.trim() ? `${line}
@@ -6121,20 +5665,17 @@ ${text}` : line });
 }
 function mergeMax(into, u) {
   var _a;
-  if (!u)
-    return;
+  if (!u) return;
   for (const k of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
     const v = u[k];
-    if (typeof v === "number" && Number.isFinite(v))
-      into[k] = Math.max((_a = into[k]) != null ? _a : 0, v);
+    if (typeof v === "number" && Number.isFinite(v)) into[k] = Math.max((_a = into[k]) != null ? _a : 0, v);
   }
 }
 function addUsage(into, u) {
   var _a;
   for (const k of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
     const v = u[k];
-    if (typeof v === "number")
-      into[k] = ((_a = into[k]) != null ? _a : 0) + v;
+    if (typeof v === "number") into[k] = ((_a = into[k]) != null ? _a : 0) + v;
   }
 }
 function runTokens(u) {
@@ -6157,8 +5698,7 @@ async function* runToolCalls(ctx, calls, round) {
   const results = [];
   let budgetHit = false;
   for (const tu of calls) {
-    if (signal == null ? void 0 : signal.aborted)
-      return { results, budgetHit, aborted: true };
+    if (signal == null ? void 0 : signal.aborted) return { results, budgetHit, aborted: true };
     yield { type: "tool_call", id: tu.id, name: tu.name, input: tu.input };
     const started = Date.now();
     let output;
@@ -6188,8 +5728,7 @@ async function* runToolCalls(ctx, calls, round) {
         output = `ERROR: ${(_b = err2 == null ? void 0 : err2.message) != null ? _b : "tool failed"}`;
       }
     }
-    if (signal == null ? void 0 : signal.aborted)
-      return { results, budgetHit, aborted: true };
+    if (signal == null ? void 0 : signal.aborted) return { results, budgetHit, aborted: true };
     output = capText(output, MAX_SINGLE_TOOL_OUTPUT_CHARS);
     if (counted) {
       const remaining = maxToolChars - state.toolChars;
@@ -6264,8 +5803,7 @@ async function* runAgentLoop(args, adapter) {
     message: `Agent stopped: this run used about ${used} tokens, over the limit of ${runCap} set in Settings \u2192 ogstack \u2192 Agent token limit. Raise the limit, or try a narrower task.`
   });
   for (let round = 0; round < maxRounds; round++) {
-    if (signal == null ? void 0 : signal.aborted)
-      return;
+    if (signal == null ? void 0 : signal.aborted) return;
     const pendingTextChunks = [];
     const pendingToolCalls = [];
     let stopReason = null;
@@ -6276,13 +5814,10 @@ async function* runAgentLoop(args, adapter) {
     try {
       const stream = adapter.stream(systemPrompt, messages, tools, signal);
       for await (const evt of stream) {
-        if (signal == null ? void 0 : signal.aborted)
-          return;
+        if (signal == null ? void 0 : signal.aborted) return;
         if (evt.type === "text") {
-          if (!evt.text)
-            continue;
-          if (pendingTextChunks.length === 0 && anyTextEmitted)
-            yield { type: "text_delta", text: "\n\n" };
+          if (!evt.text) continue;
+          if (pendingTextChunks.length === 0 && anyTextEmitted) yield { type: "text_delta", text: "\n\n" };
           pendingTextChunks.push(evt.text);
           anyTextEmitted = true;
           yield { type: "text_delta", text: evt.text };
@@ -6311,14 +5846,12 @@ async function* runAgentLoop(args, adapter) {
         }
       }
     } catch (err2) {
-      if (signal == null ? void 0 : signal.aborted)
-        return;
+      if (signal == null ? void 0 : signal.aborted) return;
       const e = err2;
       yield { type: "error", code: "api_error", message: (_b = (_a = e.body) != null ? _a : e.message) != null ? _b : `${label} API request failed` };
       return;
     }
-    if (signal == null ? void 0 : signal.aborted)
-      return;
+    if (signal == null ? void 0 : signal.aborted) return;
     addUsage(totalUsage, roundUsage);
     if (capHit || runCap !== null && runTokens(totalUsage) > runCap && streamError === null) {
       yield capError(runTokens(totalUsage));
@@ -6383,8 +5916,7 @@ async function* runAgentLoop(args, adapter) {
       return;
     }
     const turnAssistantContent = [];
-    if (pendingTextChunks.length > 0)
-      turnAssistantContent.push({ type: "text", text: pendingTextChunks.join("") });
+    if (pendingTextChunks.length > 0) turnAssistantContent.push({ type: "text", text: pendingTextChunks.join("") });
     for (const tu of pendingToolCalls) {
       turnAssistantContent.push({
         type: "tool_use",
@@ -6396,8 +5928,7 @@ async function* runAgentLoop(args, adapter) {
     }
     messages.push({ role: "assistant", content: turnAssistantContent });
     const outcome = yield* runToolCalls(ctx, pendingToolCalls, round);
-    if (outcome.aborted)
-      return;
+    if (outcome.aborted) return;
     const resultBlocks = outcome.results.map((r) => ({
       type: "tool_result",
       tool_use_id: r.id,
@@ -6443,10 +5974,8 @@ function toFunctionTools(tools) {
 }
 var GEMINI_KEEP = /* @__PURE__ */ new Set(["type", "description", "properties", "required", "enum", "items"]);
 function geminiSchema(node) {
-  if (Array.isArray(node))
-    return node.map(geminiSchema);
-  if (!node || typeof node !== "object")
-    return node;
+  if (Array.isArray(node)) return node.map(geminiSchema);
+  if (!node || typeof node !== "object") return node;
   const out = {};
   for (const [k, v] of Object.entries(node)) {
     if (k === "properties" && v && typeof v === "object") {
@@ -6460,8 +5989,7 @@ function geminiSchema(node) {
   return out;
 }
 function toGeminiTools(tools) {
-  if (tools.length === 0)
-    return [];
+  if (tools.length === 0) return [];
   return [
     {
       functionDeclarations: tools.map((t) => ({
@@ -6484,10 +6012,8 @@ async function* streamWithMachine(http, format, machine) {
       sawDone = true;
       break;
     }
-    for (const evt of machine.feed(frame.json))
-      yield evt;
-    if (machine.finished)
-      return;
+    for (const evt of machine.feed(frame.json)) yield evt;
+    if (machine.finished) return;
   }
   if (stats.malformed > 0 && stats.frames === 0) {
     yield {
@@ -6496,19 +6022,16 @@ async function* streamWithMachine(http, format, machine) {
     };
     return;
   }
-  for (const evt of machine.end(sawDone))
-    yield evt;
+  for (const evt of machine.end(sawDone)) yield evt;
 }
 function isRecord(v) {
   return !!v && typeof v === "object" && !Array.isArray(v);
 }
 function parseToolArgs(text) {
-  if (!text.trim())
-    return { input: {} };
+  if (!text.trim()) return { input: {} };
   try {
     const v = JSON.parse(text);
-    if (isRecord(v))
-      return { input: v };
+    if (isRecord(v)) return { input: v };
     return { input: {}, error: "arguments were not a JSON object" };
   } catch (e) {
     return { input: {}, error: "arguments were cut off or not valid JSON" };
@@ -6528,14 +6051,12 @@ function toGeminiContents(messages) {
     const parts = [];
     for (const b of blocks) {
       if (b.type === "text") {
-        if (b.text)
-          parts.push({ text: b.text });
+        if (b.text) parts.push({ text: b.text });
       } else if (b.type === "tool_use") {
         nameById.set(b.id, b.name);
         const part = { functionCall: { name: b.name, args: (_a = b.input) != null ? _a : {} } };
         const pd = b.providerData;
-        if (pd && typeof pd.thoughtSignature === "string")
-          part.thoughtSignature = pd.thoughtSignature;
+        if (pd && typeof pd.thoughtSignature === "string") part.thoughtSignature = pd.thoughtSignature;
         parts.push(part);
       } else if (b.type === "tool_result") {
         parts.push({
@@ -6546,8 +6067,7 @@ function toGeminiContents(messages) {
         });
       }
     }
-    if (parts.length === 0)
-      continue;
+    if (parts.length === 0) continue;
     out.push({ role: m.role === "assistant" ? "model" : "user", parts });
   }
   return out;
@@ -6564,17 +6084,13 @@ var BLOCKED = /* @__PURE__ */ new Set([
   "UNEXPECTED_TOOL_CALL"
 ]);
 function usageOf(u) {
-  if (!isRecord(u))
-    return void 0;
+  if (!isRecord(u)) return void 0;
   const out = {};
-  if (typeof u.promptTokenCount === "number")
-    out.inputTokens = u.promptTokenCount;
+  if (typeof u.promptTokenCount === "number") out.inputTokens = u.promptTokenCount;
   const cand = typeof u.candidatesTokenCount === "number" ? u.candidatesTokenCount : void 0;
   const thought = typeof u.thoughtsTokenCount === "number" ? u.thoughtsTokenCount : 0;
-  if (cand !== void 0 || thought > 0)
-    out.outputTokens = (cand != null ? cand : 0) + thought;
-  if (typeof u.cachedContentTokenCount === "number")
-    out.cacheReadTokens = u.cachedContentTokenCount;
+  if (cand !== void 0 || thought > 0) out.outputTokens = (cand != null ? cand : 0) + thought;
+  if (typeof u.cachedContentTokenCount === "number") out.cacheReadTokens = u.cachedContentTokenCount;
   return Object.keys(out).length ? out : void 0;
 }
 var GeminiWireMachine = class {
@@ -6585,8 +6101,7 @@ var GeminiWireMachine = class {
   }
   feed(json) {
     var _a;
-    if (!isRecord(json))
-      return [];
+    if (!isRecord(json)) return [];
     const out = [];
     if (isRecord(json.error)) {
       const msg = typeof json.error.message === "string" && json.error.message ? json.error.message : "The provider reported an error.";
@@ -6601,14 +6116,12 @@ var GeminiWireMachine = class {
       ];
     }
     const u = usageOf(json.usageMetadata);
-    if (u)
-      this.usage = { ...(_a = this.usage) != null ? _a : {}, ...u };
+    if (u) this.usage = { ...(_a = this.usage) != null ? _a : {}, ...u };
     const cand = Array.isArray(json.candidates) && isRecord(json.candidates[0]) ? json.candidates[0] : void 0;
     const content = cand && isRecord(cand.content) ? cand.content : void 0;
     if (content && Array.isArray(content.parts)) {
       for (const raw of content.parts) {
-        if (!isRecord(raw))
-          continue;
+        if (!isRecord(raw)) continue;
         if (isRecord(raw.functionCall) && typeof raw.functionCall.name === "string") {
           this.calls.push({
             name: raw.functionCall.name,
@@ -6621,8 +6134,7 @@ var GeminiWireMachine = class {
       }
     }
     const fin = cand == null ? void 0 : cand.finishReason;
-    if (typeof fin === "string" && fin)
-      this.finish = fin;
+    if (typeof fin === "string" && fin) this.finish = fin;
     return out;
   }
   usageEvent() {
@@ -6653,14 +6165,10 @@ var GeminiWireMachine = class {
       });
     });
     let stopReason;
-    if (this.finish === "MAX_TOKENS")
-      stopReason = "max_tokens";
-    else if (this.calls.length > 0 && this.finish === "STOP")
-      stopReason = "tool_use";
-    else if (this.finish === "STOP")
-      stopReason = "end_turn";
-    else
-      stopReason = this.finish;
+    if (this.finish === "MAX_TOKENS") stopReason = "max_tokens";
+    else if (this.calls.length > 0 && this.finish === "STOP") stopReason = "tool_use";
+    else if (this.finish === "STOP") stopReason = "end_turn";
+    else stopReason = this.finish;
     out.push({ type: "stop", stopReason });
     return out;
   }
@@ -6675,10 +6183,8 @@ function geminiAdapter(cfg) {
         contents: toGeminiContents(messages)
       };
       const declared = toGeminiTools(tools);
-      if (declared.length > 0)
-        body.tools = declared;
-      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0)
-        body.generationConfig = { maxOutputTokens: cfg.maxOutputTokens };
+      if (declared.length > 0) body.tools = declared;
+      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0) body.generationConfig = { maxOutputTokens: cfg.maxOutputTokens };
       return streamWithMachine(
         {
           url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cfg.model)}:streamGenerateContent?alt=sse`,
@@ -6716,16 +6222,13 @@ function toOllamaMessages(systemPrompt, messages) {
     if (m.role === "assistant") {
       const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("");
       const calls = blocks.flatMap((b) => b.type === "tool_use" ? [b] : []);
-      for (const c of calls)
-        nameById.set(c.id, c.name);
-      if (!text && calls.length === 0)
-        continue;
+      for (const c of calls) nameById.set(c.id, c.name);
+      if (!text && calls.length === 0) continue;
       const msg = { role: "assistant", content: text };
-      if (calls.length > 0)
-        msg.tool_calls = calls.map((c) => {
-          var _a2;
-          return { function: { name: c.name, arguments: (_a2 = c.input) != null ? _a2 : {} } };
-        });
+      if (calls.length > 0) msg.tool_calls = calls.map((c) => {
+        var _a2;
+        return { function: { name: c.name, arguments: (_a2 = c.input) != null ? _a2 : {} } };
+      });
       out.push(msg);
     } else {
       for (const b of blocks) {
@@ -6734,8 +6237,7 @@ function toOllamaMessages(systemPrompt, messages) {
         }
       }
       const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("\n\n");
-      if (text)
-        out.push({ role: "user", content: text });
+      if (text) out.push({ role: "user", content: text });
     }
   }
   return out;
@@ -6746,48 +6248,38 @@ var OllamaWireMachine = class {
     this.calls = [];
   }
   feed(json) {
-    var _a;
-    if (!isRecord(json))
-      return [];
+    if (!isRecord(json)) return [];
     if (typeof json.error === "string" && json.error) {
       this.finished = true;
       return [{ type: "error", message: json.error }];
     }
     if (isRecord(json.error)) {
       this.finished = true;
-      return [{ type: "error", message: String((_a = json.error.message) != null ? _a : "Ollama reported an error.") }];
+      return [{ type: "error", message: typeof json.error.message === "string" ? json.error.message : "Ollama reported an error." }];
     }
     const out = [];
     const message = isRecord(json.message) ? json.message : void 0;
     if (message) {
-      if (typeof message.content === "string" && message.content)
-        out.push({ type: "text", text: message.content });
+      if (typeof message.content === "string" && message.content) out.push({ type: "text", text: message.content });
       if (Array.isArray(message.tool_calls)) {
         for (const raw of message.tool_calls) {
           const fn = isRecord(raw) && isRecord(raw.function) ? raw.function : void 0;
-          if (fn && typeof fn.name === "string" && fn.name)
-            this.calls.push({ name: fn.name, args: fn.arguments });
+          if (fn && typeof fn.name === "string" && fn.name) this.calls.push({ name: fn.name, args: fn.arguments });
         }
       }
     }
     if (json.done === true) {
       this.finished = true;
       const usage = {};
-      if (typeof json.prompt_eval_count === "number")
-        usage.inputTokens = json.prompt_eval_count;
-      if (typeof json.eval_count === "number")
-        usage.outputTokens = json.eval_count;
-      if (Object.keys(usage).length)
-        out.push({ type: "usage", usage });
+      if (typeof json.prompt_eval_count === "number") usage.inputTokens = json.prompt_eval_count;
+      if (typeof json.eval_count === "number") usage.outputTokens = json.eval_count;
+      if (Object.keys(usage).length) out.push({ type: "usage", usage });
       this.calls.forEach((c, i) => {
         let input = {};
         let error;
-        if (typeof c.args === "string")
-          ({ input, error } = parseToolArgs(c.args));
-        else if (isRecord(c.args))
-          input = c.args;
-        else if (c.args !== void 0 && c.args !== null)
-          error = "arguments were not a JSON object";
+        if (typeof c.args === "string") ({ input, error } = parseToolArgs(c.args));
+        else if (isRecord(c.args)) input = c.args;
+        else if (c.args !== void 0 && c.args !== null) error = "arguments were not a JSON object";
         out.push({
           type: "tool_use",
           id: makeCallId(i + 1),
@@ -6798,14 +6290,10 @@ var OllamaWireMachine = class {
       });
       const reason = typeof json.done_reason === "string" ? json.done_reason : void 0;
       let stopReason;
-      if (reason === "length")
-        stopReason = "max_tokens";
-      else if (this.calls.length > 0)
-        stopReason = "tool_use";
-      else if (reason === void 0 || reason === "stop" || reason === "load" || reason === "unload")
-        stopReason = "end_turn";
-      else
-        stopReason = reason;
+      if (reason === "length") stopReason = "max_tokens";
+      else if (this.calls.length > 0) stopReason = "tool_use";
+      else if (reason === void 0 || reason === "stop" || reason === "load" || reason === "unload") stopReason = "end_turn";
+      else stopReason = reason;
       out.push({ type: "stop", stopReason });
     }
     return out;
@@ -6815,8 +6303,7 @@ var OllamaWireMachine = class {
   }
 };
 function isToolsUnsupported(err2) {
-  if (!(err2 instanceof ProviderHttpError) || err2.status !== 400)
-    return false;
+  if (!(err2 instanceof ProviderHttpError) || err2.status !== 400) return false;
   return /does not support tools|tools? (are )?not supported/i.test(err2.body);
 }
 function ollamaAdapter(cfg) {
@@ -6834,11 +6321,9 @@ function ollamaAdapter(cfg) {
           (_b = cfg.opts) == null ? void 0 : _b.maxContext
         )
       };
-      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0)
-        options.num_predict = cfg.maxOutputTokens;
+      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0) options.num_predict = cfg.maxOutputTokens;
       const body = { model: cfg.model, messages: wire, stream: true, options };
-      if (wireTools)
-        body.tools = wireTools;
+      if (wireTools) body.tools = wireTools;
       try {
         yield* streamWithMachine(
           {
@@ -6853,8 +6338,7 @@ function ollamaAdapter(cfg) {
           new OllamaWireMachine()
         );
       } catch (err2) {
-        if (isToolsUnsupported(err2))
-          throw new OllamaToolsUnsupportedError(cfg.model);
+        if (isToolsUnsupported(err2)) throw new OllamaToolsUnsupportedError(cfg.model);
         throw err2;
       }
     }
@@ -6869,8 +6353,7 @@ function toOpenAIMessages(systemPrompt, messages) {
     if (m.role === "assistant") {
       const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("");
       const calls = blocks.flatMap((b) => b.type === "tool_use" ? [b] : []);
-      if (!text && calls.length === 0)
-        continue;
+      if (!text && calls.length === 0) continue;
       const msg = { role: "assistant", content: text || null };
       if (calls.length > 0) {
         msg.tool_calls = calls.map((c) => {
@@ -6885,27 +6368,21 @@ function toOpenAIMessages(systemPrompt, messages) {
       out.push(msg);
     } else {
       for (const b of blocks) {
-        if (b.type === "tool_result")
-          out.push({ role: "tool", tool_call_id: b.tool_use_id, content: b.content });
+        if (b.type === "tool_result") out.push({ role: "tool", tool_call_id: b.tool_use_id, content: b.content });
       }
       const text = blocks.flatMap((b) => b.type === "text" ? [b.text] : []).join("\n\n");
-      if (text)
-        out.push({ role: "user", content: text });
+      if (text) out.push({ role: "user", content: text });
     }
   }
   return out;
 }
 function usageOf2(u) {
-  if (!isRecord(u))
-    return void 0;
+  if (!isRecord(u)) return void 0;
   const out = {};
-  if (typeof u.prompt_tokens === "number")
-    out.inputTokens = u.prompt_tokens;
-  if (typeof u.completion_tokens === "number")
-    out.outputTokens = u.completion_tokens;
+  if (typeof u.prompt_tokens === "number") out.inputTokens = u.prompt_tokens;
+  if (typeof u.completion_tokens === "number") out.outputTokens = u.completion_tokens;
   const cached = isRecord(u.prompt_tokens_details) ? u.prompt_tokens_details.cached_tokens : void 0;
-  if (typeof cached === "number")
-    out.cacheReadTokens = cached;
+  if (typeof cached === "number") out.cacheReadTokens = cached;
   return Object.keys(out).length ? out : void 0;
 }
 var OpenAIWireMachine = class {
@@ -6916,8 +6393,7 @@ var OpenAIWireMachine = class {
   }
   feed(json) {
     var _a;
-    if (!isRecord(json))
-      return [];
+    if (!isRecord(json)) return [];
     const out = [];
     if (isRecord(json.error)) {
       const e = json.error;
@@ -6927,34 +6403,27 @@ var OpenAIWireMachine = class {
       return [...this.usageEvent(), { type: "error", message: code ? `${code}: ${msg}` : msg }];
     }
     const u = usageOf2(json.usage);
-    if (u)
-      this.usage = { ...(_a = this.usage) != null ? _a : {}, ...u };
+    if (u) this.usage = { ...(_a = this.usage) != null ? _a : {}, ...u };
     const choice = Array.isArray(json.choices) && isRecord(json.choices[0]) ? json.choices[0] : void 0;
     const delta = choice && isRecord(choice.delta) ? choice.delta : void 0;
     if (delta) {
-      if (typeof delta.content === "string" && delta.content)
-        out.push({ type: "text", text: delta.content });
+      if (typeof delta.content === "string" && delta.content) out.push({ type: "text", text: delta.content });
       if (Array.isArray(delta.tool_calls)) {
         delta.tool_calls.forEach((raw, pos) => {
           var _a2;
-          if (!isRecord(raw))
-            return;
+          if (!isRecord(raw)) return;
           const index = typeof raw.index === "number" ? raw.index : pos;
           const call = (_a2 = this.calls.get(index)) != null ? _a2 : { name: "", args: "" };
-          if (typeof raw.id === "string" && raw.id)
-            call.id = raw.id;
+          if (typeof raw.id === "string" && raw.id) call.id = raw.id;
           const fn = isRecord(raw.function) ? raw.function : {};
-          if (typeof fn.name === "string" && fn.name)
-            call.name = call.name + fn.name;
-          if (typeof fn.arguments === "string")
-            call.args += fn.arguments;
+          if (typeof fn.name === "string" && fn.name) call.name = call.name + fn.name;
+          if (typeof fn.arguments === "string") call.args += fn.arguments;
           this.calls.set(index, call);
         });
       }
     }
     const finish2 = choice == null ? void 0 : choice.finish_reason;
-    if (typeof finish2 === "string" && finish2)
-      this.finish = finish2;
+    if (typeof finish2 === "string" && finish2) this.finish = finish2;
     return out;
   }
   usageEvent() {
@@ -6971,8 +6440,7 @@ var OpenAIWireMachine = class {
     let n = 0;
     for (const c of ordered) {
       n++;
-      if (!c.name)
-        continue;
+      if (!c.name) continue;
       const { input, error } = parseToolArgs(c.args);
       out.push({
         type: "tool_use",
@@ -7013,10 +6481,8 @@ function openAICompatAdapter(cfg) {
         stream: true,
         stream_options: { include_usage: true }
       };
-      if (tools.length > 0)
-        body.tools = toFunctionTools(tools);
-      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0)
-        body[cfg.maxTokensField] = cfg.maxOutputTokens;
+      if (tools.length > 0) body.tools = toFunctionTools(tools);
+      if (cfg.maxOutputTokens && cfg.maxOutputTokens > 0) body[cfg.maxTokensField] = cfg.maxOutputTokens;
       return streamWithMachine(
         {
           url: cfg.url,
@@ -7152,8 +6618,7 @@ function normaliseTurnOrder(messages) {
   var _a, _b;
   const out = [];
   for (const m of messages) {
-    if (out.length === 0 && m.role === "assistant")
-      continue;
+    if (out.length === 0 && m.role === "assistant") continue;
     const last = out[out.length - 1];
     if (last && last.role === m.role) {
       const calls = [...(_a = last.toolCalls) != null ? _a : [], ...(_b = m.toolCalls) != null ? _b : []];
@@ -7169,20 +6634,17 @@ function normaliseTurnOrder(messages) {
   return out;
 }
 function fitHistoryToBudget(messages, budgetTokens) {
-  if (messages.length === 0)
-    return { messages: [], dropped: 0 };
+  if (messages.length === 0) return { messages: [], dropped: 0 };
   let used = 0;
   let start = messages.length;
   for (let i = messages.length - 1; i >= 0; i--) {
     const cost = messageTokens(messages[i]);
     const isLastTurn = i === messages.length - 1;
-    if (!isLastTurn && used + cost > budgetTokens)
-      break;
+    if (!isLastTurn && used + cost > budgetTokens) break;
     used += cost;
     start = i;
   }
-  while (start < messages.length - 1 && messages[start].role !== "user")
-    start++;
+  while (start < messages.length - 1 && messages[start].role !== "user") start++;
   const dropped = start;
   const kept = messages.slice(start).map((m) => ({ ...m }));
   if (dropped > 0 && kept.length > 0 && kept[0].role === "user") {
@@ -7200,15 +6662,13 @@ function historyTokens(messages) {
 }
 function toLLMMessages(messages) {
   const out = messages.map((m) => ({ role: m.role, content: m.content }));
-  if (out.length === 0 || out[out.length - 1].role !== "user")
-    out.push({ role: "user", content: "Continue." });
+  if (out.length === 0 || out[out.length - 1].role !== "user") out.push({ role: "user", content: "Continue." });
   return out;
 }
 function toAgentInput(messages) {
   const copy = [...messages];
   let userMessage = "Continue.";
-  if (copy.length > 0 && copy[copy.length - 1].role === "user")
-    userMessage = copy.pop().content;
+  if (copy.length > 0 && copy[copy.length - 1].role === "user") userMessage = copy.pop().content;
   const prior = copy.map((m) => ({
     role: m.role,
     content: m.content,
@@ -7232,16 +6692,14 @@ function clamp01(n) {
   return Math.min(1, Math.max(0, n));
 }
 function previewOf2(content) {
-  const body = content.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  const body = content.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
   return escapeForFraming(body.replace(/\s+/g, " ").trim().slice(0, SCOUT_PREVIEW_CHARS));
 }
 async function previewFor(c, ctx, app) {
   var _a, _b;
   const included = ctx.linkedNotes.find((n) => n.path === c.file.path && !n.summaryOnly);
-  if (included)
-    return previewOf2(included.content);
-  if (!isContextFile(c.file) || ((_b = (_a = c.file.stat) == null ? void 0 : _a.size) != null ? _b : 0) > MAX_PREVIEW_BYTES)
-    return "";
+  if (included) return previewOf2(included.content);
+  if (!isContextFile(c.file) || ((_b = (_a = c.file.stat) == null ? void 0 : _a.size) != null ? _b : 0) > MAX_PREVIEW_BYTES) return "";
   try {
     return previewOf2(await readNoteText(app, c.file));
   } catch (e) {
@@ -7251,12 +6709,9 @@ async function previewFor(c, ctx, app) {
 async function scoutContext(candidates, ctx, app, settings, options) {
   var _a, _b, _c, _d, _e, _f, _g, _h;
   const topCandidates = candidates.slice(0, SCOUT_CANDIDATE_CAP);
-  if (topCandidates.length === 0)
-    return null;
-  if (ctx.activeNote.excluded)
-    return null;
-  if ((_a = options == null ? void 0 : options.signal) == null ? void 0 : _a.aborted)
-    return null;
+  if (topCandidates.length === 0) return null;
+  if (ctx.activeNote.excluded) return null;
+  if ((_a = options == null ? void 0 : options.signal) == null ? void 0 : _a.aborted) return null;
   let failed = false;
   const fail = (reason) => {
     var _a2;
@@ -7272,21 +6727,18 @@ async function scoutContext(candidates, ctx, app, settings, options) {
   const adapter = app.vault.adapter;
   const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
   const scoutProviderId = !settings.scoutProvider || settings.scoutProvider === "inherit" ? settings.provider : settings.scoutProvider;
-  if (isCliProvider(scoutProviderId) && !((_b = settings.scoutModel) != null ? _b : "").trim())
-    return null;
+  if (isCliProvider(scoutProviderId) && !((_b = settings.scoutModel) != null ? _b : "").trim()) return null;
   let provider;
   try {
     provider = getScoutProvider(settings, cwd);
   } catch (err2) {
     return fail(`scout provider unavailable: ${(_c = err2 == null ? void 0 : err2.message) != null ? _c : String(err2)}`);
   }
-  if (!provider)
-    return null;
+  if (!provider) return null;
   const activeTitle = noteTitle(ctx.activeNote.path);
   const activePreview = previewOf2(ctx.activeNote.content);
   const previews = await Promise.all(topCandidates.map((c) => previewFor(c, ctx, app)));
-  if ((_d = options == null ? void 0 : options.signal) == null ? void 0 : _d.aborted)
-    return null;
+  if ((_d = options == null ? void 0 : options.signal) == null ? void 0 : _d.aborted) return null;
   const candidateList = topCandidates.map((c, i) => `${i + 1}. "${noteTitle(c.file.path)}" \u2014 ${previews[i] || "[no preview]"}`).join("\n");
   const systemPrompt = `You are a relevance scorer. The user is working on a note titled "${activeTitle}".
 Active note preview: ${activePreview}
@@ -7305,7 +6757,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   let timedOut = false;
   const onExternalAbort = () => ac.abort();
   (_e = options == null ? void 0 : options.signal) == null ? void 0 : _e.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => {
+  const timer = window.setTimeout(() => {
     timedOut = true;
     ac.abort();
   }, SCOUT_TIMEOUT_MS);
@@ -7313,10 +6765,8 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   const collecting = collectStream(provider, systemPrompt, ac.signal, stop);
   collecting.catch(() => void 0);
   const aborted = new Promise((resolve) => {
-    if (ac.signal.aborted)
-      resolve("aborted");
-    else
-      ac.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+    if (ac.signal.aborted) resolve("aborted");
+    else ac.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
   });
   let output;
   try {
@@ -7324,7 +6774,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   } catch (err2) {
     return fail(`scout request failed: ${(_f = err2 == null ? void 0 : err2.message) != null ? _f : String(err2)}`);
   } finally {
-    clearTimeout(timer);
+    window.clearTimeout(timer);
     (_g = options == null ? void 0 : options.signal) == null ? void 0 : _g.removeEventListener("abort", onExternalAbort);
   }
   if (output === "aborted") {
@@ -7335,18 +6785,14 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   }
   try {
     const jsonMatch = output.match(/\[[\s\S]*\]/);
-    if (!jsonMatch)
-      return fail("scout response had no JSON array");
+    if (!jsonMatch) return fail("scout response had no JSON array");
     const parsed = JSON.parse(jsonMatch[0]);
-    if (!Array.isArray(parsed))
-      return fail("scout response was not a JSON array");
+    if (!Array.isArray(parsed)) return fail("scout response was not a JSON array");
     const results = [];
     for (const r of parsed) {
-      if (!r || typeof r.path !== "string")
-        continue;
+      if (!r || typeof r.path !== "string") continue;
       const score = typeof r.score === "string" ? Number(r.score) : r.score;
-      if (typeof score !== "number" || !Number.isFinite(score))
-        continue;
+      if (typeof score !== "number" || !Number.isFinite(score)) continue;
       const annotation = typeof r.annotation === "string" ? r.annotation.replace(/\s+/g, " ").trim().slice(0, 240) : "";
       results.push({ path: r.path, score: clamp01(score), annotation });
     }
@@ -7366,10 +6812,8 @@ async function collectStream(provider, systemPrompt, signal, stop) {
       stop.message = info.message;
     }
   })) {
-    if (signal.aborted)
-      break;
-    if (typeof chunk === "string")
-      result += chunk;
+    if (signal.aborted) break;
+    if (typeof chunk === "string") result += chunk;
   }
   return result;
 }
@@ -7381,8 +6825,7 @@ function applyScoutResults(ctx, scoutResults, highScoreThreshold = 0.5) {
   const hide = ctx.budget === void 0;
   const updatedNotes = ctx.linkedNotes.map((note) => {
     const scout = scoreMap.get(normaliseScoutPath(note.path));
-    if (!scout)
-      return note;
+    if (!scout) return note;
     return {
       ...note,
       score: scout.score,
@@ -7541,11 +6984,9 @@ async function buildTurnPrompt(input) {
       if (context && skill && ((_b = input.useScout) != null ? _b : settings.scoutEnabled) && context.candidates.length > 0) {
         context = await applyScout(input, context, warnings);
       }
-      if (context)
-        vaultStr = formatVaultContext(context);
+      if (context) vaultStr = formatVaultContext(context);
     } catch (err2) {
-      if (isAbortError(err2) || (signal == null ? void 0 : signal.aborted))
-        throw err2;
+      if (isAbortError(err2) || (signal == null ? void 0 : signal.aborted)) throw err2;
       warnings.push(`Couldn't read the note context: ${(_c = err2 == null ? void 0 : err2.message) != null ? _c : "unknown error"}. Answering without it.`);
     }
   }
@@ -7555,13 +6996,11 @@ async function buildTurnPrompt(input) {
   } else {
     systemPrompt = base + ASK_PROTOCOL_PROMPT + "\n\n" + (vaultStr || (contextFile ? "" : NO_NOTE_LINE));
   }
-  if (mentions == null ? void 0 : mentions.block)
-    systemPrompt += `
+  if (mentions == null ? void 0 : mentions.block) systemPrompt += `
 
 ${mentions.block}`;
   systemPrompt = systemPrompt.trimEnd();
-  if (!systemPrompt.trim())
-    systemPrompt = FREE_CHAT_BASE;
+  if (!systemPrompt.trim()) systemPrompt = FREE_CHAT_BASE;
   return { systemPrompt, context, mentions, warnings };
 }
 async function applyScout(input, ctx, warnings) {
@@ -7576,11 +7015,9 @@ async function applyScout(input, ctx, warnings) {
       onFailure: (reason) => warnings.push(`Context ranking (Scout) failed: ${reason}`)
     });
     throwIfAborted2(signal);
-    if (results && results.length > 0)
-      scoutCache.set(input.sessionId, { key: cacheKey, results });
+    if (results && results.length > 0) scoutCache.set(input.sessionId, { key: cacheKey, results });
   }
-  if (!results || results.length === 0)
-    return ctx;
+  if (!results || results.length === 0) return ctx;
   return refillWithScoutResults(ctx, results, app, 0.5, { signal });
 }
 function throwIfAborted2(signal) {
@@ -7599,8 +7036,7 @@ function isScratchPath(path) {
 }
 async function updateSessionMeta(store, sessionId, patch) {
   const session = store.getSession(sessionId);
-  if (!session)
-    throw new Error(`Chat ${sessionId} not found`);
+  if (!session) throw new Error(`Chat ${sessionId} not found`);
   let changed = false;
   for (const [k, v] of Object.entries(patch)) {
     const current = session[k];
@@ -7614,36 +7050,30 @@ async function updateSessionMeta(store, sessionId, patch) {
       changed = true;
     }
   }
-  if (changed)
-    await store.replaceSessionMessages(sessionId, session.messages);
+  if (changed) await store.replaceSessionMessages(sessionId, session.messages);
 }
 async function setSessionSkill(store, sessionId, skill, boundNotePath) {
   await store.setAgentSkill(sessionId, (skill == null ? void 0 : skill.agent) ? skill.name : void 0);
   const patch = { skillName: skill ? skill.name : void 0 };
-  if (boundNotePath !== void 0)
-    patch.boundNotePath = boundNotePath;
+  if (boundNotePath !== void 0) patch.boundNotePath = boundNotePath;
   await updateSessionMeta(store, sessionId, patch);
 }
 function mergeMentionedPaths(existing, added) {
   const out = [];
   for (const p of [...added].reverse().concat(existing != null ? existing : [])) {
-    if (p && !out.includes(p))
-      out.push(p);
+    if (p && !out.includes(p)) out.push(p);
   }
   return out.slice(0, MAX_MENTIONED_PATHS);
 }
 async function rememberMentions(store, sessionId, paths) {
-  if (paths.length === 0)
-    return;
+  if (paths.length === 0) return;
   const session = store.getSession(sessionId);
-  if (!session)
-    return;
+  if (!session) return;
   const merged = mergeMentionedPaths(session.mentionedPaths, paths);
   await updateSessionMeta(store, sessionId, { mentionedPaths: merged });
 }
 async function appendAssistantMessage(store, sessionId, rec) {
-  if (!store.getSession(sessionId))
-    throw new Error(`Chat ${sessionId} not found`);
+  if (!store.getSession(sessionId)) throw new Error(`Chat ${sessionId} not found`);
   return store.addMessage(sessionId, "assistant", rec.content, rec.toolCalls, {
     status: rec.status,
     errorText: rec.errorText
@@ -7651,27 +7081,22 @@ async function appendAssistantMessage(store, sessionId, rec) {
 }
 async function dropTrailingAssistant(store, sessionId) {
   const session = store.getSession(sessionId);
-  if (!session)
-    return 0;
+  if (!session) return 0;
   let end = session.messages.length;
-  while (end > 0 && session.messages[end - 1].role === "assistant")
-    end--;
+  while (end > 0 && session.messages[end - 1].role === "assistant") end--;
   const removed = session.messages.length - end;
-  if (removed > 0)
-    await store.replaceSessionMessages(sessionId, session.messages.slice(0, end));
+  if (removed > 0) await store.replaceSessionMessages(sessionId, session.messages.slice(0, end));
   return removed;
 }
 function contextPathFor(session, activePath) {
   var _a;
-  if (session.followNote)
-    return activePath;
+  if (session.followNote) return activePath;
   const p = (_a = session.boundNotePath) != null ? _a : session.notePath;
   return isScratchPath(p) ? null : p;
 }
 function contextFileFor(app, session, activePath) {
   const p = contextPathFor(session, activePath);
-  if (!p)
-    return null;
+  if (!p) return null;
   const f = app.vault.getAbstractFileByPath(p);
   return f instanceof import_obsidian8.TFile ? f : null;
 }
@@ -7688,37 +7113,29 @@ var PRICE_TABLE = [
   ["grok-2", { input: 2, output: 10 }]
 ];
 function priceFor(provider, model) {
-  if (provider === "ollama" || isCliProvider(provider))
-    return null;
+  if (provider === "ollama" || isCliProvider(provider)) return null;
   const id = (model != null ? model : "").trim().toLowerCase();
-  if (!id)
-    return null;
+  if (!id) return null;
   let best = null;
   for (const [prefix, price] of PRICE_TABLE) {
-    if (id.startsWith(prefix) && (!best || prefix.length > best.len))
-      best = { len: prefix.length, price };
+    if (id.startsWith(prefix) && (!best || prefix.length > best.len)) best = { len: prefix.length, price };
   }
   return best ? best.price : null;
 }
 function estimateCostUsd(provider, model, usage) {
   var _a, _b, _c, _d, _e, _f;
   const price = priceFor(provider, model);
-  if (!price || !usage)
-    return null;
-  if (usage.inputTokens === void 0 && usage.outputTokens === void 0)
-    return null;
+  if (!price || !usage) return null;
+  if (usage.inputTokens === void 0 && usage.outputTokens === void 0) return null;
   const cacheRead = (_a = usage.cacheReadTokens) != null ? _a : 0;
   const cacheWrite = (_b = usage.cacheWriteTokens) != null ? _b : 0;
   const usd = (((_c = usage.inputTokens) != null ? _c : 0) * price.input + ((_d = usage.outputTokens) != null ? _d : 0) * price.output + cacheRead * ((_e = price.cacheRead) != null ? _e : price.input) + cacheWrite * ((_f = price.cacheWrite) != null ? _f : price.input)) / 1e6;
   return Number.isFinite(usd) ? usd : null;
 }
 function formatUsd(usd) {
-  if (usd <= 0)
-    return "~$0";
-  if (usd < 1e-3)
-    return "<$0.001";
-  if (usd < 0.1)
-    return `~$${usd.toFixed(3)}`;
+  if (usd <= 0) return "~$0";
+  if (usd < 1e-3) return "<$0.001";
+  if (usd < 0.1) return `~$${usd.toFixed(3)}`;
   return `~$${usd.toFixed(2)}`;
 }
 function costLabel(provider, model, usage) {
@@ -7726,13 +7143,10 @@ function costLabel(provider, model, usage) {
   return usd === null ? null : `${formatUsd(usd)} (estimate)`;
 }
 function priceTooltip(provider, model) {
-  if (provider === "ollama")
-    return "Runs locally: free, tokens only.";
-  if (isCliProvider(provider))
-    return "Billed by your CLI subscription: tokens only, no estimate.";
+  if (provider === "ollama") return "Runs locally: free, tokens only.";
+  if (isCliProvider(provider)) return "Billed by your CLI subscription: tokens only, no estimate.";
   const p = priceFor(provider, model);
-  if (!p)
-    return "No price on file for this model: tokens only.";
+  if (!p) return "No price on file for this model: tokens only.";
   return `Estimate only: ~$${p.input}/M input, ~$${p.output}/M output tokens (list prices, may be out of date).`;
 }
 
@@ -7746,14 +7160,10 @@ function buildContextReport(ctx, mentions, opts) {
   const linked = ((_a = ctx == null ? void 0 : ctx.linkedNotes) != null ? _a : []).map((n) => {
     var _a2;
     const notes = [];
-    if (n.truncated)
-      notes.push("truncated");
-    if (n.summaryOnly)
-      notes.push("summary only");
-    if (n.backlink)
-      notes.push("backlink");
-    if (n.section)
-      notes.push(`section: ${n.section}`);
+    if (n.truncated) notes.push("truncated");
+    if (n.summaryOnly) notes.push("summary only");
+    if (n.backlink) notes.push("backlink");
+    if (n.section) notes.push(`section: ${n.section}`);
     return { path: n.path, title: title(n.path), tokens: (_a2 = n.tokens) != null ? _a2 : 0, note: notes.join(", ") || void 0 };
   });
   const ref = (r) => ({
@@ -7793,23 +7203,16 @@ function buildContextReport(ctx, mentions, opts) {
 }
 function contextChipLabel(r, pendingNote) {
   var _a, _b;
-  if (!r)
-    return pendingNote ? `Context: ${title(pendingNote)}` : "Context: none";
+  if (!r) return pendingNote ? `Context: ${title(pendingNote)}` : "Context: none";
   const parts = [];
   const head = r.activeNote ? r.activeNote.excluded ? "note excluded" : title(r.activeNote.path) : "no note";
   let s = `Context: ${head}`;
-  if (r.linked.length > 0)
-    s += ` + ${r.linked.length} linked`;
-  if (r.dropped.length + r.omitted.length > 0)
-    parts.push(`${r.dropped.length + r.omitted.length} dropped`);
-  if (r.truncated.length > 0 || ((_a = r.activeNote) == null ? void 0 : _a.truncated))
-    parts.push(`${r.truncated.length + (((_b = r.activeNote) == null ? void 0 : _b.truncated) ? 1 : 0)} truncated`);
-  if (r.mentions.length > 0)
-    parts.push(`${r.mentions.length} mention${r.mentions.length === 1 ? "" : "s"}`);
-  if (r.selectionChars > 0)
-    parts.push("selection");
-  if (parts.length > 0)
-    s += `, ${parts.join(", ")}`;
+  if (r.linked.length > 0) s += ` + ${r.linked.length} linked`;
+  if (r.dropped.length + r.omitted.length > 0) parts.push(`${r.dropped.length + r.omitted.length} dropped`);
+  if (r.truncated.length > 0 || ((_a = r.activeNote) == null ? void 0 : _a.truncated)) parts.push(`${r.truncated.length + (((_b = r.activeNote) == null ? void 0 : _b.truncated) ? 1 : 0)} truncated`);
+  if (r.mentions.length > 0) parts.push(`${r.mentions.length} mention${r.mentions.length === 1 ? "" : "s"}`);
+  if (r.selectionChars > 0) parts.push("selection");
+  if (parts.length > 0) s += `, ${parts.join(", ")}`;
   return s;
 }
 function mentionProblems(r) {
@@ -7820,12 +7223,9 @@ function mentionProblems(r) {
   ];
 }
 function formatTokens(n) {
-  if (n === void 0 || !Number.isFinite(n))
-    return "?";
-  if (n >= 1e4)
-    return `${Math.round(n / 1e3)}k`;
-  if (n >= 1e3)
-    return `${(n / 1e3).toFixed(1)}k`;
+  if (n === void 0 || !Number.isFinite(n)) return "?";
+  if (n >= 1e4) return `${Math.round(n / 1e3)}k`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
   return String(Math.round(n));
 }
 function runInfoLabel(info) {
@@ -7835,17 +7235,14 @@ function runInfoLabel(info) {
   if (u && (u.inputTokens !== void 0 || u.outputTokens !== void 0)) {
     let tokens = `${formatTokens(u.inputTokens)} in \xB7 ${formatTokens(u.outputTokens)} out tokens`;
     const cached = ((_a = u.cacheReadTokens) != null ? _a : 0) + ((_b = u.cacheWriteTokens) != null ? _b : 0);
-    if (cached > 0)
-      tokens += ` (${formatTokens((_c = u.cacheReadTokens) != null ? _c : 0)} cache read)`;
+    if (cached > 0) tokens += ` (${formatTokens((_c = u.cacheReadTokens) != null ? _c : 0)} cache read)`;
     parts.push(tokens);
     const cost = costLabel(info.provider, info.model, u);
-    if (cost)
-      parts.push(cost);
+    if (cost) parts.push(cost);
   } else {
     parts.push("token usage not reported by this provider");
   }
-  if (info.rounds && info.rounds > 1)
-    parts.push(`${info.rounds} rounds`);
+  if (info.rounds && info.rounds > 1) parts.push(`${info.rounds} rounds`);
   if (info.totalTokens !== void 0 && info.runCap && info.runCap > 0) {
     parts.push(`${info.capHit ? "hit the run cap: " : "run total "}${formatTokens(info.totalTokens)} of ${formatTokens(info.runCap)}`);
   }
@@ -7853,10 +7250,8 @@ function runInfoLabel(info) {
   return parts.join(" \xB7 ");
 }
 function addUsage2(a, b) {
-  if (!b)
-    return a;
-  if (!a)
-    return { ...b };
+  if (!b) return a;
+  if (!a) return { ...b };
   const sum = (x, y) => x === void 0 && y === void 0 ? void 0 : (x != null ? x : 0) + (y != null ? y : 0);
   return {
     inputTokens: sum(a.inputTokens, b.inputTokens),
@@ -7903,12 +7298,9 @@ function renderContextPanel(panel, r, onOpenNote) {
       li.createSpan({ cls: "gstack-bar2-context-note", text: label });
     }
     const extra = [];
-    if (n == null ? void 0 : n.tokens)
-      extra.push(`~${formatTokens(n.tokens)} tokens`);
-    if (n == null ? void 0 : n.note)
-      extra.push(n.note);
-    if (extra.length)
-      li.createSpan({ cls: "gstack-bar2-context-meta", text: ` \u2014 ${extra.join(", ")}` });
+    if (n == null ? void 0 : n.tokens) extra.push(`~${formatTokens(n.tokens)} tokens`);
+    if (n == null ? void 0 : n.note) extra.push(n.note);
+    if (extra.length) li.createSpan({ cls: "gstack-bar2-context-meta", text: ` \u2014 ${extra.join(", ")}` });
   };
   if (r.activeNote) {
     const a = r.activeNote;
@@ -7917,26 +7309,19 @@ function renderContextPanel(panel, r, onOpenNote) {
   } else {
     list.createEl("li", { cls: "gstack-bar2-context-item", text: "No note (scratch chat)" });
   }
-  if (r.selectionChars > 0)
-    list.createEl("li", { cls: "gstack-bar2-context-item is-selection", text: `Selection: ${r.selectionChars} characters` });
-  for (const n of r.linked)
-    item(n.title, "is-linked" + (((_a = n.note) == null ? void 0 : _a.includes("truncated")) ? " is-truncated" : ""), n);
-  for (const n of r.mentions)
-    item(`@${n.title}`, "is-mention", n);
-  for (const n of r.dropped)
-    item(n.title, "is-dropped", { ...n, note: `not sent: ${(_b = n.note) != null ? _b : "budget"}` });
-  for (const n of r.omitted)
-    item(n.title, "is-dropped", { ...n, note: `not sent: ${(_c = n.note) != null ? _c : "omitted"}` });
-  for (const line of mentionProblems(r))
-    list.createEl("li", { cls: "gstack-bar2-context-item is-warning", text: `\u26A0 ${line}` });
+  if (r.selectionChars > 0) list.createEl("li", { cls: "gstack-bar2-context-item is-selection", text: `Selection: ${r.selectionChars} characters` });
+  for (const n of r.linked) item(n.title, "is-linked" + (((_a = n.note) == null ? void 0 : _a.includes("truncated")) ? " is-truncated" : ""), n);
+  for (const n of r.mentions) item(`@${n.title}`, "is-mention", n);
+  for (const n of r.dropped) item(n.title, "is-dropped", { ...n, note: `not sent: ${(_b = n.note) != null ? _b : "budget"}` });
+  for (const n of r.omitted) item(n.title, "is-dropped", { ...n, note: `not sent: ${(_c = n.note) != null ? _c : "omitted"}` });
+  for (const line of mentionProblems(r)) list.createEl("li", { cls: "gstack-bar2-context-item is-warning", text: `\u26A0 ${line}` });
   if (r.excludedCount > 0) {
     list.createEl("li", {
       cls: "gstack-bar2-context-item is-excluded",
       text: `${r.excludedCount} linked note${r.excludedCount === 1 ? "" : "s"} withheld by privacy settings`
     });
   }
-  if (r.capped)
-    list.createEl("li", { cls: "gstack-bar2-context-item is-warning", text: "\u26A0 Link traversal hit its note cap; some linked notes were not considered" });
+  if (r.capped) list.createEl("li", { cls: "gstack-bar2-context-item is-warning", text: "\u26A0 Link traversal hit its note cap; some linked notes were not considered" });
   if (r.budget) {
     panel.createDiv({
       cls: "gstack-bar2-context-budget",
@@ -7949,12 +7334,10 @@ function renderContextPanel(panel, r, onOpenNote) {
 var metaById = /* @__PURE__ */ new Map();
 var MAX_META = 500;
 function rememberToolMeta(id, meta) {
-  if (!id)
-    return;
+  if (!id) return;
   if (metaById.size >= MAX_META) {
     const first = metaById.keys().next().value;
-    if (first !== void 0)
-      metaById.delete(first);
+    if (first !== void 0) metaById.delete(first);
   }
   metaById.set(id, meta);
 }
@@ -7985,22 +7368,17 @@ function renderToolCallDetails(parent, calls) {
     summary.textContent = `\u{1F527} ${toolSummary(t)}${mark}`;
     const body = details.createDiv({ cls: "gstack-bar2-agent-tool-body" });
     const facts = [];
-    if (meta.round !== void 0)
-      facts.push(`round ${meta.round + 1}`);
-    if (meta.durationMs !== void 0)
-      facts.push(`${meta.durationMs} ms`);
-    if (!t.done)
-      facts.push("running\u2026");
-    if (facts.length)
-      body.createDiv({ cls: "gstack-bar2-agent-tool-facts", text: facts.join(" \xB7 ") });
+    if (meta.round !== void 0) facts.push(`round ${meta.round + 1}`);
+    if (meta.durationMs !== void 0) facts.push(`${meta.durationMs} ms`);
+    if (!t.done) facts.push("running\u2026");
+    if (facts.length) body.createDiv({ cls: "gstack-bar2-agent-tool-facts", text: facts.join(" \xB7 ") });
     body.createDiv({ cls: "gstack-bar2-agent-tool-label", text: "Input" });
     body.createEl("pre", { cls: "gstack-bar2-agent-tool-pre", text: JSON.stringify(t.input, null, 2) });
     if (t.done) {
       body.createDiv({ cls: "gstack-bar2-agent-tool-label", text: t.isError ? "Error" : "Output" });
       body.createEl("pre", { cls: "gstack-bar2-agent-tool-pre", text: t.output || "(empty)" });
       const snap = snapshotPathOf(t.output);
-      if (snap)
-        body.createDiv({ cls: "gstack-bar2-agent-tool-snapshot", text: `Previous version saved to ${snap}` });
+      if (snap) body.createDiv({ cls: "gstack-bar2-agent-tool-snapshot", text: `Previous version saved to ${snap}` });
     }
   }
   return toolsEl;
@@ -8020,10 +7398,8 @@ function resolveTurnMode(session, skills, provider) {
     warnings.push(`The skill /${name} is no longer installed, so this turn is answered as plain chat.`);
   }
   if (agentName && skill && skill.agent) {
-    if (supportsNativeTools(provider))
-      return { skill, mode: "agent-loop", warnings };
-    if (isAgentCapableProvider(provider))
-      return { skill, mode: "cli-agent", warnings };
+    if (supportsNativeTools(provider)) return { skill, mode: "agent-loop", warnings };
+    if (isAgentCapableProvider(provider)) return { skill, mode: "cli-agent", warnings };
     warnings.push(
       `/${skill.name} is an agent skill, but the ${provider} provider can't run its tools. This turn is answered as plain chat; switch to Claude, OpenAI, Gemini, Grok, Ollama, the Claude CLI or the Gemini CLI for tool use.`
     );
@@ -8040,8 +7416,7 @@ function turnRuntime(settings, skill) {
   return resolveSkillRuntime(settings, skill != null ? skill : {});
 }
 function kickoffFor(skill, userMessage) {
-  if (!skill)
-    return userMessage;
+  if (!skill) return userMessage;
   const t = userMessage.trim();
   const cmd = `/${skill.name}`;
   if (t === cmd || t.startsWith(cmd + " ") || t.startsWith(cmd + "\n")) {
@@ -8054,16 +7429,13 @@ ${rest}` : "");
 }
 function vaultBasePath(app) {
   const adapter = app.vault.adapter;
-  if (typeof adapter.getBasePath === "function")
-    return adapter.getBasePath();
-  if (typeof adapter.basePath === "string")
-    return adapter.basePath;
+  if (typeof adapter.getBasePath === "function") return adapter.getBasePath();
+  if (typeof adapter.basePath === "string") return adapter.basePath;
   return void 0;
 }
 function liveEditorState(app, file) {
   var _a, _b;
-  if (!file)
-    return {};
+  if (!file) return {};
   try {
     const view = app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView);
     if (view && ((_a = view.file) == null ? void 0 : _a.path) === file.path && typeof ((_b = view.editor) == null ? void 0 : _b.getValue) === "function") {
@@ -8132,8 +7504,7 @@ async function runTurn(deps, job, req) {
   const { app, settings, store } = deps;
   const signal = job.signal;
   const session = store.getSession(req.sessionId);
-  if (!session)
-    throw new Error("This chat no longer exists.");
+  if (!session) throw new Error("This chat no longer exists.");
   const runtime = turnRuntime(settings, sessionSkill(session, deps.getSkills()));
   const { skill, mode, warnings } = resolveTurnMode(session, deps.getSkills(), runtime.provider);
   warnings.forEach((w) => job.warn(w));
@@ -8180,8 +7551,7 @@ async function runTurn(deps, job, req) {
   if (fit.dropped > 0) {
     job.warn(`${EARLIER_OMITTED_MARKER(fit.dropped)} Use Compact to summarize them.`);
   }
-  if (signal.aborted)
-    return finish(deps, job, req.sessionId, { kind: "stopped", text: "" });
+  if (signal.aborted) return finish(deps, job, req.sessionId, { kind: "stopped", text: "" });
   job.update({ phase: "streaming", agent: mode === "agent-loop" });
   const result = mode === "agent-loop" ? await streamAgent(deps, job, runtime, skill, prompt.systemPrompt, fit.messages, req.kickoff) : await streamChat(deps, job, runtime, skill, prompt.systemPrompt, fit.messages);
   const outcome = await finish(deps, job, req.sessionId, result);
@@ -8207,20 +7577,16 @@ async function streamChat(deps, job, runtime, skill, systemPrompt, messages) {
       }
     });
     for await (const token of stream) {
-      if (signal.aborted)
-        break;
+      if (signal.aborted) break;
       text += token;
       job.update({ text });
     }
   } catch (err2) {
-    if (signal.aborted)
-      return { kind: "stopped", text };
-    if (isAbortError(err2))
-      return { kind: text.trim() ? "partial" : "failed", text, errorText: "The request was cancelled before it finished." };
+    if (signal.aborted) return { kind: "stopped", text };
+    if (isAbortError(err2)) return { kind: text.trim() ? "partial" : "failed", text, errorText: "The request was cancelled before it finished." };
     return { kind: text.trim() ? "partial" : "failed", text, errorText: describeProviderError(err2) };
   }
-  if (signal.aborted)
-    return { kind: "stopped", text };
+  if (signal.aborted) return { kind: "stopped", text };
   return classifyStream(text, stop);
 }
 async function streamAgent(deps, job, runtime, skill, systemPrompt, messages, kickoff) {
@@ -8259,8 +7625,7 @@ async function streamAgent(deps, job, runtime, skill, systemPrompt, messages, ki
       confirmWrite: deps.confirmWrite ? (info) => deps.confirmWrite(info, signal) : void 0
     });
     for await (const evt of events) {
-      if (signal.aborted)
-        break;
+      if (signal.aborted) break;
       if (evt.type === "text_delta") {
         text += evt.text;
         job.update({ text });
@@ -8279,8 +7644,7 @@ async function streamAgent(deps, job, runtime, skill, systemPrompt, messages, ki
           job.update({ toolCalls: [...calls] });
         }
       } else if (evt.type === "warning") {
-        if (evt.code === "max_tokens")
-          maxTokens = true;
+        if (evt.code === "max_tokens") maxTokens = true;
         job.warn(evt.message);
       } else if (evt.type === "error") {
         errorText = evt.message;
@@ -8290,8 +7654,7 @@ async function streamAgent(deps, job, runtime, skill, systemPrompt, messages, ki
             usage = (_a = addUsage2(usage, evt.usage)) != null ? _a : usage;
             job.update({ usage: usage ? { ...usage } : null });
             const spent = ((_b = evt.usage.inputTokens) != null ? _b : 0) + ((_c = evt.usage.outputTokens) != null ? _c : 0);
-            if (spent > 0)
-              totalTokens = spent;
+            if (spent > 0) totalTokens = spent;
           }
         } else if (evt.code === "unsupported_provider") {
           errorText = `${runtime.provider} can't run agent tools in ogstack. Use a plain chat, or switch to Claude, OpenAI, Gemini, Grok or Ollama.`;
@@ -8302,23 +7665,18 @@ async function streamAgent(deps, job, runtime, skill, systemPrompt, messages, ki
       } else if (evt.type === "done") {
         done = true;
         rounds = evt.rounds;
-        if (evt.totalTokens !== void 0)
-          totalTokens = evt.totalTokens;
-        if (evt.usage && Object.keys(evt.usage).length > 0)
-          job.update({ usage: { ...evt.usage } });
+        if (evt.totalTokens !== void 0) totalTokens = evt.totalTokens;
+        if (evt.usage && Object.keys(evt.usage).length > 0) job.update({ usage: { ...evt.usage } });
       }
     }
   } catch (err2) {
-    if (!signal.aborted)
-      errorText = describeProviderError(err2);
+    if (!signal.aborted) errorText = describeProviderError(err2);
   }
   const toolCalls = calls.map(({ done: _d, round: _r, durationMs: _ms, ...c }) => c);
   const content = text.trim() ? text : toolCalls.length > 0 ? AGENT_NO_TEXT : "";
   const has = !!content;
-  if (signal.aborted)
-    return { kind: "stopped", text: content, toolCalls, totalTokens };
-  if (errorText)
-    return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls, totalTokens, capHit };
+  if (signal.aborted) return { kind: "stopped", text: content, toolCalls, totalTokens };
+  if (errorText) return { kind: has ? "partial" : "failed", text: content, errorText, toolCalls, totalTokens, capHit };
   if (!done) {
     return {
       kind: has ? "partial" : "failed",
@@ -8328,10 +7686,8 @@ async function streamAgent(deps, job, runtime, skill, systemPrompt, messages, ki
       totalTokens
     };
   }
-  if (maxTokens)
-    return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls, totalTokens };
-  if (!has)
-    return { kind: "failed", text: "", errorText: "The model returned an empty reply." };
+  if (maxTokens) return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls, totalTokens };
+  if (!has) return { kind: "failed", text: "", errorText: "The model returned an empty reply." };
   return { kind: "ok", text: content, toolCalls, rounds, totalTokens };
 }
 async function finish(deps, job, sessionId, r) {
@@ -8420,11 +7776,9 @@ var PER_MESSAGE_CHARS = 4e3;
 var TOTAL_INPUT_CHARS = 48e3;
 var SUMMARY_OUTPUT_TOKENS = 2048;
 function splitForCompaction(messages) {
-  if (messages.length < 4)
-    return null;
+  if (messages.length < 4) return null;
   let start = messages.length - 2;
-  if (messages[start].role !== "assistant" && start - 1 >= 2 && messages[start - 1].role === "assistant")
-    start -= 1;
+  if (messages[start].role !== "assistant" && start - 1 >= 2 && messages[start - 1].role === "assistant") start -= 1;
   return { older: messages.slice(0, start), recent: messages.slice(start) };
 }
 function clip2(s, n) {
@@ -8458,10 +7812,8 @@ ${toolLines ? `${toolLines}
 }
 function validateSummary(summary) {
   const t = summary.trim();
-  if (!t)
-    return "the summary came back empty";
-  if (t.length < MIN_SUMMARY_CHARS)
-    return "the summary was too short to trust";
+  if (!t) return "the summary came back empty";
+  if (t.length < MIN_SUMMARY_CHARS) return "the summary was too short to trust";
   return null;
 }
 function compactedMessages(summary, recent) {
@@ -8473,11 +7825,9 @@ async function compactSession(deps, job, sessionId) {
   var _a, _b;
   const { store, settings, app } = deps;
   const session = store.getSession(sessionId);
-  if (!session)
-    return { ok: false, reason: "this chat no longer exists" };
+  if (!session) return { ok: false, reason: "this chat no longer exists" };
   const split = splitForCompaction(session.messages);
-  if (!split || split.older.length < 2)
-    return { ok: false, reason: "there isn't enough earlier conversation to compact yet" };
+  if (!split || split.older.length < 2) return { ok: false, reason: "there isn't enough earlier conversation to compact yet" };
   const before = { length: session.messages.length, last: (_a = session.messages[session.messages.length - 1]) == null ? void 0 : _a.timestamp };
   let backupPath = null;
   try {
@@ -8485,8 +7835,7 @@ async function compactSession(deps, job, sessionId) {
   } catch (e) {
     backupPath = null;
   }
-  if (!backupPath)
-    return { ok: false, reason: "a backup of the chat couldn't be made, so nothing was changed" };
+  if (!backupPath) return { ok: false, reason: "a backup of the chat couldn't be made, so nothing was changed" };
   const prompt = "Summarize the following conversation into a compact set of key points. Preserve all decisions, facts the user shared, conclusions reached, AND every distinct vault note already explored or modified by agent tools (so the agent doesn't re-read them later). Be brief.\n\n" + buildCompactionInput(split.older);
   let summary = "";
   try {
@@ -8498,23 +7847,18 @@ async function compactSession(deps, job, sessionId) {
       maxOutputTokens: SUMMARY_OUTPUT_TOKENS
     });
     for await (const token of stream) {
-      if (job.signal.aborted)
-        break;
+      if (job.signal.aborted) break;
       summary += token;
     }
   } catch (err2) {
-    if (job.signal.aborted)
-      return { ok: false, reason: "compaction was stopped" };
+    if (job.signal.aborted) return { ok: false, reason: "compaction was stopped" };
     return { ok: false, reason: describeProviderError(err2) };
   }
-  if (job.signal.aborted)
-    return { ok: false, reason: "compaction was stopped" };
+  if (job.signal.aborted) return { ok: false, reason: "compaction was stopped" };
   const bad = validateSummary(summary);
-  if (bad)
-    return { ok: false, reason: `${bad}; the chat was left unchanged` };
+  if (bad) return { ok: false, reason: `${bad}; the chat was left unchanged` };
   const now = store.getSession(sessionId);
-  if (!now)
-    return { ok: false, reason: "this chat no longer exists" };
+  if (!now) return { ok: false, reason: "this chat no longer exists" };
   if (now.messages.length !== before.length || ((_b = now.messages[now.messages.length - 1]) == null ? void 0 : _b.timestamp) !== before.last) {
     return { ok: false, reason: "the chat changed while it was being summarized; try again" };
   }
@@ -8550,14 +7894,11 @@ var TurnJob = class {
     }
   }
   warn(message) {
-    if (!this.snapshot.warnings.includes(message))
-      this.update({ warnings: [...this.snapshot.warnings, message] });
+    if (!this.snapshot.warnings.includes(message)) this.update({ warnings: [...this.snapshot.warnings, message] });
   }
   stop(reason = "user") {
-    if (this.ended)
-      return;
-    if (!this.stopReason)
-      this.stopReason = reason;
+    if (this.ended) return;
+    if (!this.stopReason) this.stopReason = reason;
     this.controller.abort();
   }
 };
@@ -8568,8 +7909,7 @@ var TurnRegistry = class {
   }
   /** Take the session's lock. Returns null when a turn is already running for it. */
   begin(sessionId, label) {
-    if (this.jobs.has(sessionId))
-      return null;
+    if (this.jobs.has(sessionId)) return null;
     const job = new TurnJob(sessionId, label);
     this.jobs.set(sessionId, job);
     this.emit(sessionId);
@@ -8577,11 +7917,9 @@ var TurnRegistry = class {
   }
   /** Release the lock. Idempotent. */
   end(job) {
-    if (job.ended)
-      return;
+    if (job.ended) return;
     job.ended = true;
-    if (this.jobs.get(job.snapshot.sessionId) === job)
-      this.jobs.delete(job.snapshot.sessionId);
+    if (this.jobs.get(job.snapshot.sessionId) === job) this.jobs.delete(job.snapshot.sessionId);
     this.emit(job.snapshot.sessionId);
   }
   get(sessionId) {
@@ -8601,8 +7939,7 @@ var TurnRegistry = class {
   }
   /** Plugin unload: stop every running turn (each persists what it has as "stopped"). */
   stopAll(reason = "unload") {
-    for (const job of [...this.jobs.values()])
-      job.stop(reason);
+    for (const job of [...this.jobs.values()]) job.stop(reason);
   }
   emit(sessionId) {
     for (const l of this.listeners) {
@@ -8630,8 +7967,7 @@ function lineDiff(before, after) {
   const a = before === "" ? [] : before.split("\n");
   const b = after === "" ? [] : after.split("\n");
   let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start])
-    start++;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
   let endB = b.length;
   while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
@@ -8668,10 +8004,8 @@ function lineDiff(before, after) {
         mid.push({ kind: "add", text: mb[j++] });
       }
     }
-    while (i < n)
-      mid.push({ kind: "del", text: ma[i++] });
-    while (j < m)
-      mid.push({ kind: "add", text: mb[j++] });
+    while (i < n) mid.push({ kind: "del", text: ma[i++] });
+    while (j < m) mid.push({ kind: "add", text: mb[j++] });
   }
   return [...head, ...mid, ...tail];
 }
@@ -8679,10 +8013,8 @@ function diffStats(ops) {
   let added = 0;
   let removed = 0;
   for (const o of ops) {
-    if (o.kind === "add")
-      added++;
-    else if (o.kind === "del")
-      removed++;
+    if (o.kind === "add") added++;
+    else if (o.kind === "del") removed++;
   }
   return { added, removed };
 }
@@ -8691,29 +8023,23 @@ var MAX_SHOWN_LINES = 400;
 function collapseDiff(ops) {
   const keep = new Array(ops.length).fill(false);
   ops.forEach((o, i) => {
-    if (o.kind === "same")
-      return;
-    for (let k = Math.max(0, i - CONTEXT_LINES); k <= Math.min(ops.length - 1, i + CONTEXT_LINES); k++)
-      keep[k] = true;
+    if (o.kind === "same") return;
+    for (let k = Math.max(0, i - CONTEXT_LINES); k <= Math.min(ops.length - 1, i + CONTEXT_LINES); k++) keep[k] = true;
   });
   const out = [];
   let gap = 0;
   ops.forEach((o, i) => {
     if (keep[i]) {
-      if (gap > 0)
-        out.push({ kind: "gap", count: gap });
+      if (gap > 0) out.push({ kind: "gap", count: gap });
       gap = 0;
       out.push(o);
-    } else
-      gap++;
+    } else gap++;
   });
-  if (gap > 0)
-    out.push({ kind: "gap", count: gap });
+  if (gap > 0) out.push({ kind: "gap", count: gap });
   return out;
 }
 function describeWrite(info) {
-  if (info.before === null)
-    return `Create ${info.path}`;
+  if (info.before === null) return `Create ${info.path}`;
   return info.mode === "append" ? `Append to ${info.path}` : `Overwrite ${info.path}`;
 }
 function renderWriteApproval(el, info, decide) {
@@ -8747,14 +8073,13 @@ function renderWriteApproval(el, info, decide) {
     diff.createDiv({ cls: `gstack-write-approval-line gstack-write-approval-${row.kind}`, text: `${sign} ${row.text}` });
     shown++;
   }
-  if (ops.length === 0)
-    diff.createDiv({ cls: "gstack-write-approval-gap", text: "(empty note)" });
+  if (ops.length === 0) diff.createDiv({ cls: "gstack-write-approval-gap", text: "(empty note)" });
   const buttons = el.createDiv({ cls: "gstack-write-approval-buttons" });
   const deny = buttons.createEl("button", { cls: "gstack-write-approval-deny", text: "Deny" });
   const allow = buttons.createEl("button", { cls: "gstack-write-approval-allow mod-cta", text: "Allow write" });
   deny.addEventListener("click", () => decide(false));
   allow.addEventListener("click", () => decide(true));
-  setTimeout(() => deny.focus(), 0);
+  window.setTimeout(() => deny.focus(), 0);
 }
 var WriteApprovalModal = class extends import_obsidian10.Modal {
   constructor(app, info, resolve) {
@@ -8772,8 +8097,7 @@ var WriteApprovalModal = class extends import_obsidian10.Modal {
     (_b = (_a = this.contentEl).empty) == null ? void 0 : _b.call(_a);
   }
   finish(allow) {
-    if (this.decided)
-      return;
+    if (this.decided) return;
     this.decided = true;
     this.resolve(allow);
     this.close();
@@ -8781,8 +8105,7 @@ var WriteApprovalModal = class extends import_obsidian10.Modal {
 };
 function modalWriteConfirmer(app, signal) {
   return (info) => new Promise((resolve) => {
-    if (signal == null ? void 0 : signal.aborted)
-      return resolve(false);
+    if (signal == null ? void 0 : signal.aborted) return resolve(false);
     const modal = new WriteApprovalModal(app, info, resolve);
     signal == null ? void 0 : signal.addEventListener("abort", () => modal.close(), { once: true });
     modal.open();
@@ -8798,19 +8121,16 @@ function noteName(path) {
 function findOpenEditor(app, path) {
   var _a, _b, _c, _d, _e;
   const active = app.workspace.getActiveViewOfType(import_obsidian11.MarkdownView);
-  if (active && ((_a = active.file) == null ? void 0 : _a.path) === path)
-    return active.editor;
+  if (active && ((_a = active.file) == null ? void 0 : _a.path) === path) return active.editor;
   const leaves = (_d = (_c = (_b = app.workspace).getLeavesOfType) == null ? void 0 : _c.call(_b, "markdown")) != null ? _d : [];
   for (const leaf of leaves) {
     const view = leaf.view;
-    if (view && ((_e = view.file) == null ? void 0 : _e.path) === path && view.editor)
-      return view.editor;
+    if (view && ((_e = view.file) == null ? void 0 : _e.path) === path && view.editor) return view.editor;
   }
   return null;
 }
 function joinForAppend(existing, content) {
-  if (existing === "")
-    return content;
+  if (existing === "") return content;
   const sep = existing.endsWith("\n\n") ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
   return existing + sep + content;
 }
@@ -8860,11 +8180,9 @@ async function writeReplyToNote(app, targetPath, content, mode) {
           message: mode === "cursor" ? `${name} isn't open, so the reply was added at the end.` : `Appended to ${name}.`,
           undo: async () => {
             const f = app.vault.getAbstractFileByPath(targetPath);
-            if (!(f instanceof import_obsidian11.TFile))
-              return false;
+            if (!(f instanceof import_obsidian11.TFile)) return false;
             const now = await app.vault.read(f);
-            if (now !== after)
-              return false;
+            if (now !== after) return false;
             await app.vault.modify(f, before);
             return true;
           }
@@ -8913,25 +8231,20 @@ var MAX_FOR_NOTE = 10;
 var MAX_RECENT = 8;
 function relativeTime(ts, now = Date.now()) {
   const s = Math.max(0, Math.round((now - ts) / 1e3));
-  if (s < 60)
-    return "just now";
+  if (s < 60) return "just now";
   const m = Math.round(s / 60);
-  if (m < 60)
-    return `${m} min ago`;
+  if (m < 60) return `${m} min ago`;
   const h = Math.round(m / 60);
-  if (h < 24)
-    return `${h} h ago`;
+  if (h < 24) return `${h} h ago`;
   const d = Math.round(h / 24);
-  if (d < 30)
-    return `${d} d ago`;
+  if (d < 30) return `${d} d ago`;
   return new Date(ts).toLocaleDateString();
 }
 function entry(store, s, currentId, now, withNote) {
   var _a;
   const count = s.messages.length;
   const parts = [relativeTime((_a = s.updatedAt) != null ? _a : s.createdAt, now), `${count} message${count === 1 ? "" : "s"}`];
-  if (withNote)
-    parts.unshift(s.noteTitle || "Scratch");
+  if (withNote) parts.unshift(s.noteTitle || "Scratch");
   return { id: s.id, title: store.getDisplayTitle(s), meta: parts.join(" \xB7 "), current: s.id === currentId };
 }
 function buildSessionMenuModel(store, binding, now = Date.now()) {
@@ -8956,8 +8269,7 @@ function renderSessionMenu(menu, model, h) {
     b.setAttribute("role", "menuitem");
     b.tabIndex = -1;
     b.createSpan({ cls: "gstack-bar2-session-title", text });
-    if (meta)
-      b.createSpan({ cls: "gstack-bar2-session-meta", text: meta });
+    if (meta) b.createSpan({ cls: "gstack-bar2-session-meta", text: meta });
     if (current) {
       b.classList.add("is-current");
       b.setAttribute("aria-current", "true");
@@ -8974,31 +8286,23 @@ function renderSessionMenu(menu, model, h) {
     return g;
   };
   add(menu, "\uFF0B New chat", "gstack-bar2-session-new", h.onNew);
-  if (h.onPromote)
-    add(menu, "Continue this chat in the sidebar", "gstack-bar2-session-promote", h.onPromote);
+  if (h.onPromote) add(menu, "Continue this chat in the sidebar", "gstack-bar2-session-promote", h.onPromote);
   const noteGroup = section(`Chats for ${model.noteLabel}`);
-  if (model.forNote.length === 0)
-    noteGroup.createDiv({ cls: "gstack-bar2-session-empty", text: "No saved chats for this note yet." });
-  for (const e of model.forNote)
-    add(noteGroup, e.title, "", () => h.onPick(e.id), e.meta, e.current);
+  if (model.forNote.length === 0) noteGroup.createDiv({ cls: "gstack-bar2-session-empty", text: "No saved chats for this note yet." });
+  for (const e of model.forNote) add(noteGroup, e.title, "", () => h.onPick(e.id), e.meta, e.current);
   if (model.recent.length > 0) {
     const g = section("Recent chats");
-    for (const e of model.recent)
-      add(g, e.title, "", () => h.onPick(e.id), e.meta, e.current);
+    for (const e of model.recent) add(g, e.title, "", () => h.onPick(e.id), e.meta, e.current);
   }
   menu.addEventListener("keydown", (e) => {
     var _a;
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End")
-      return;
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
-    const i = items.indexOf(document.activeElement);
+    const i = items.indexOf(activeDocument.activeElement);
     let next = 0;
-    if (e.key === "ArrowDown")
-      next = i < 0 ? 0 : (i + 1) % items.length;
-    else if (e.key === "ArrowUp")
-      next = i <= 0 ? items.length - 1 : i - 1;
-    else if (e.key === "End")
-      next = items.length - 1;
+    if (e.key === "ArrowDown") next = i < 0 ? 0 : (i + 1) % items.length;
+    else if (e.key === "ArrowUp") next = i <= 0 ? items.length - 1 : i - 1;
+    else if (e.key === "End") next = items.length - 1;
     (_a = items[next]) == null ? void 0 : _a.focus();
   });
   return items;
@@ -9070,24 +8374,24 @@ var BarChat = class extends import_obsidian12.Component {
     this.embedded = !!config.host;
     this.followLeaf = config.followActiveLeaf !== false;
     this.registry = turnRegistryFor(config.chatStore);
-    this.container = document.createElement("div");
+    this.container = createDiv();
     this.container.className = "gstack-bar2-container" + (this.embedded ? " embedded" : "");
-    this.suggestPopup = document.createElement("div");
+    this.suggestPopup = createDiv();
     this.suggestPopup.className = "gstack-bar2-popup";
     this.suggestPopup.id = `${this.uid}-suggest`;
-    this.suggestPopup.style.display = "none";
+    this.suggestPopup.classList.add("gstack-hidden");
     this.suggestPopup.setAttribute("role", "listbox");
     this.suggestPopup.setAttribute("aria-label", "Skill and note suggestions");
-    this.card = document.createElement("div");
+    this.card = createDiv();
     this.card.className = "gstack-bar2-card" + (this.embedded ? " embedded" : "");
-    this.toolbar = document.createElement("div");
+    this.toolbar = createDiv();
     this.toolbar.className = "gstack-bar2-toolbar";
     this.buildToolbar();
     this.card.appendChild(this.toolbar);
     this.chipsEl = this.card.createDiv({ cls: "gstack-bar2-chips" });
     this.contextPanel = this.card.createDiv({ cls: "gstack-bar2-context-panel" });
     this.contextPanel.id = `${this.uid}-context`;
-    this.contextPanel.style.display = "none";
+    this.contextPanel.classList.add("gstack-hidden");
     this.conversationWrap = this.card.createDiv({ cls: "gstack-bar2-conversation-wrap" });
     this.conversationEl = this.conversationWrap.createDiv({ cls: "gstack-bar2-conversation" });
     this.conversationEl.setAttribute("role", "log");
@@ -9096,25 +8400,23 @@ var BarChat = class extends import_obsidian12.Component {
     this.conversationEl.setAttribute("aria-label", "Conversation");
     this.conversationEl.addEventListener("scroll", () => this.onConversationScroll());
     this.jumpPill = this.conversationWrap.createEl("button", { cls: "gstack-bar2-jump-latest", text: "Jump to latest \u2193" });
-    this.jumpPill.style.display = "none";
+    this.jumpPill.classList.add("gstack-hidden");
     this.jumpPill.addEventListener("click", () => {
       this.stick = true;
       this.scrollToBottom(true);
     });
     this.editBanner = this.card.createDiv({ cls: "gstack-bar2-edit-banner" });
-    this.editBanner.style.display = "none";
-    this.inputRow = document.createElement("div");
+    this.editBanner.classList.add("gstack-hidden");
+    this.inputRow = createDiv();
     this.inputRow.className = "gstack-bar2-input-row";
     this.buildInputRow();
     this.inputRow.appendChild(this.suggestPopup);
     this.card.appendChild(this.inputRow);
     this.container.appendChild(this.card);
-    ((_a = config.host) != null ? _a : document.body).appendChild(this.container);
+    ((_a = config.host) != null ? _a : activeDocument.body).appendChild(this.container);
     this.container.addEventListener("keydown", (e) => this.onContainerKeydown(e));
-    if (this.embedded)
-      this.container.classList.add("visible");
-    else
-      this.setHiddenState(true);
+    if (this.embedded) this.container.classList.add("visible");
+    else this.setHiddenState(true);
     this.load();
     if (!this.embedded) {
       this.installDragHandle();
@@ -9141,34 +8443,29 @@ var BarChat = class extends import_obsidian12.Component {
   show() {
     this.setHiddenState(false);
     if (!this.embedded) {
-      if (!this.config.settings.barGeometry && this.hasCustomGeometry())
-        this.resetGeometry();
+      if (!this.config.settings.barGeometry && this.hasCustomGeometry()) this.resetGeometry();
       this.clampToViewport();
     }
-    if (this.followLeaf)
-      void this.syncToActiveNote();
-    else
-      void this.renderConversation();
+    if (this.followLeaf) void this.syncToActiveNote();
+    else void this.renderConversation();
     this.schedulePreview();
   }
   hide() {
-    if (this.embedded)
-      return;
+    if (this.embedded) return;
     this.setHiddenState(true);
     this.hideSuggestPopup();
     this.closeSessionMenu(false);
   }
   focusInput() {
     this.show();
-    setTimeout(() => this.inputEl.focus(), 50);
+    window.setTimeout(() => this.inputEl.focus(), 50);
   }
   isVisible() {
     return this.container.classList.contains("visible");
   }
   /** Bind this window to a stored session (sidebar list, reload, chat picker). */
   async setSession(sessionId) {
-    if (!this.config.chatStore.getSession(sessionId))
-      return;
+    if (!this.config.chatStore.getSession(sessionId)) return;
     this.bindTo(sessionId, null);
     await this.renderConversation();
   }
@@ -9184,8 +8481,7 @@ var BarChat = class extends import_obsidian12.Component {
   }
   updateSettings(settings) {
     this.config.settings = settings;
-    if (!this.embedded && !settings.barGeometry && this.hasCustomGeometry())
-      this.resetGeometry();
+    if (!this.embedded && !settings.barGeometry && this.hasCustomGeometry()) this.resetGeometry();
     this.sendBtn.title = settings.sendKey === "mod-enter" ? "Send (Ctrl/Cmd+Enter)" : "Send (Enter)";
     this.renderChips();
   }
@@ -9195,32 +8491,27 @@ var BarChat = class extends import_obsidian12.Component {
   }
   destroy() {
     var _a, _b, _c, _d, _e, _f;
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     this.destroyed = true;
     (_a = this.jobUnsubscribe) == null ? void 0 : _a.call(this);
     (_b = this.storeUnsubscribe) == null ? void 0 : _b.call(this);
     (_c = this.registryUnsubscribe) == null ? void 0 : _c.call(this);
     (_d = this.activeLeafUnregister) == null ? void 0 : _d.call(this);
-    if (this.suggestDebounceTimer)
-      clearTimeout(this.suggestDebounceTimer);
-    if (this.previewTimer)
-      clearTimeout(this.previewTimer);
+    if (this.suggestDebounceTimer) window.clearTimeout(this.suggestDebounceTimer);
+    if (this.previewTimer) window.clearTimeout(this.previewTimer);
     this.dropLive();
     (_e = this.resizeObserver) == null ? void 0 : _e.disconnect();
     (_f = this.dragCleanup) == null ? void 0 : _f.call(this);
     this.closeSessionMenu(false);
     this.clearRendered();
     this.container.remove();
-    if (!this.embedded)
-      this.registry.stopAll("unload");
+    if (!this.embedded) this.registry.stopAll("unload");
     this.unload();
   }
   // ── Visibility (A41) ─────────────────────────────────────────────
   setHiddenState(hidden) {
     this.container.classList.toggle("visible", !hidden);
-    if (this.embedded)
-      return;
+    if (this.embedded) return;
     if (hidden) {
       this.container.setAttribute("inert", "");
       this.container.setAttribute("aria-hidden", "true");
@@ -9235,12 +8526,9 @@ var BarChat = class extends import_obsidian12.Component {
     const onPointerDown = (e) => {
       var _a, _b;
       const target = e.target;
-      if (!target)
-        return;
-      if (target.closest("button, input, textarea, .gstack-bar2-toolbar-btn"))
-        return;
-      if (e.button !== 0)
-        return;
+      if (!target) return;
+      if (target.closest("button, input, textarea, .gstack-bar2-toolbar-btn")) return;
+      if (e.button !== 0) return;
       const rect = this.container.getBoundingClientRect();
       dragStart = { x: e.clientX, y: e.clientY, left: rect.left, top: rect.top };
       this.container.classList.add("dragging");
@@ -9249,8 +8537,7 @@ var BarChat = class extends import_obsidian12.Component {
       e.preventDefault();
     };
     const onPointerMove = (e) => {
-      if (!dragStart)
-        return;
+      if (!dragStart) return;
       const cardRect = this.card.getBoundingClientRect();
       const box = clampBox(
         { left: dragStart.left + e.clientX - dragStart.x, top: dragStart.top + e.clientY - dragStart.y, width: cardRect.width, height: cardRect.height },
@@ -9262,8 +8549,7 @@ var BarChat = class extends import_obsidian12.Component {
     };
     const onPointerUp = (e) => {
       var _a, _b;
-      if (!dragStart)
-        return;
+      if (!dragStart) return;
       dragStart = null;
       this.container.classList.remove("dragging");
       try {
@@ -9284,36 +8570,30 @@ var BarChat = class extends import_obsidian12.Component {
     };
   }
   installResizePersistence() {
-    if (typeof ResizeObserver === "undefined")
-      return;
+    if (typeof ResizeObserver === "undefined") return;
     let persistTimer = null;
     this.resizeObserver = new ResizeObserver(() => {
-      if (!this.card.style.width && !this.card.style.height)
-        return;
+      if (!this.card.style.width && !this.card.style.height) return;
       this.container.style.width = `${this.card.getBoundingClientRect().width}px`;
-      if (persistTimer)
-        clearTimeout(persistTimer);
-      persistTimer = setTimeout(() => this.persistGeometry(), 200);
+      if (persistTimer) window.clearTimeout(persistTimer);
+      persistTimer = window.setTimeout(() => this.persistGeometry(), 200);
     });
     this.resizeObserver.observe(this.card);
     this.register(() => {
-      if (persistTimer)
-        clearTimeout(persistTimer);
+      if (persistTimer) window.clearTimeout(persistTimer);
     });
   }
   pinPosition(left, top) {
     this.container.style.left = `${left}px`;
     this.container.style.top = `${top}px`;
-    this.container.style.bottom = "auto";
-    this.container.style.transform = "none";
+    this.container.classList.add("gstack-bar2-pinned");
   }
   hasCustomGeometry() {
     return !!(this.container.style.left || this.card.style.width || this.card.style.height);
   }
   /** Back to the CSS default place and size (settings "Reset bar position"). */
   resetGeometry() {
-    for (const p of ["left", "top", "bottom", "transform", "width"])
-      this.container.style[p] = "";
+    for (const p of ["left", "top", "bottom", "transform", "width"]) this.container.style[p] = "";
     this.card.style.width = "";
     this.card.style.height = "";
   }
@@ -9332,8 +8612,7 @@ var BarChat = class extends import_obsidian12.Component {
   }
   restoreGeometry() {
     const geom = this.config.initialGeometry;
-    if (!geom)
-      return;
+    if (!geom) return;
     const box = clampBox(geom, window.innerWidth, window.innerHeight);
     this.pinPosition(box.left, box.top);
     if (geom.width > 200 && geom.height > 120) {
@@ -9344,8 +8623,7 @@ var BarChat = class extends import_obsidian12.Component {
   }
   /** Keep the floating bar fully on screen (window resize, show) (A79). */
   clampToViewport() {
-    if (this.embedded || !this.hasCustomGeometry())
-      return;
+    if (this.embedded || !this.hasCustomGeometry()) return;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const cardRect = this.card.getBoundingClientRect();
@@ -9357,8 +8635,7 @@ var BarChat = class extends import_obsidian12.Component {
         this.card.style.width = `${sized.width}px`;
         this.container.style.width = `${sized.width}px`;
       }
-      if (this.card.style.height)
-        this.card.style.height = `${sized.height}px`;
+      if (this.card.style.height) this.card.style.height = `${sized.height}px`;
     }
     if (this.container.style.left) {
       const rect = this.container.getBoundingClientRect();
@@ -9383,8 +8660,7 @@ var BarChat = class extends import_obsidian12.Component {
   setDone(message) {
     this.show();
     this.reporterState = "done";
-    if (message)
-      this.appendStatusMessage(message);
+    if (message) this.appendStatusMessage(message);
     this.applyState();
   }
   setError(message) {
@@ -9402,8 +8678,7 @@ var BarChat = class extends import_obsidian12.Component {
   async runSkill(skill, typed) {
     var _a, _b, _c, _d;
     this.setHiddenState(false);
-    if (this.followLeaf)
-      await this.syncToActiveNote();
+    if (this.followLeaf) await this.syncToActiveNote();
     if (this.isBusy()) {
       new import_obsidian12.Notice("ogstack: a reply is still being written in this chat \u2014 wait for it or press Stop.");
       return false;
@@ -9438,10 +8713,8 @@ var BarChat = class extends import_obsidian12.Component {
     this.currentSessionId = sessionId;
     this.draft = sessionId ? null : draft;
     this.reporterState = null;
-    if (this.turnNotes && this.turnNotes.sessionId !== sessionId)
-      this.turnNotes = null;
-    if (this.pendingEdit && this.pendingEdit.sessionId !== sessionId)
-      this.cancelEdit();
+    if (this.turnNotes && this.turnNotes.sessionId !== sessionId) this.turnNotes = null;
+    if (this.pendingEdit && this.pendingEdit.sessionId !== sessionId) this.cancelEdit();
     this.renderSig = "";
     this.attachJob();
     this.updateTitle();
@@ -9469,16 +8742,13 @@ var BarChat = class extends import_obsidian12.Component {
     const same = current ? current.notePath === notePath : !!this.draft && this.draft.notePath === notePath;
     if (!same) {
       const existing = this.config.chatStore.getSessionsForNote(notePath)[0];
-      if (existing)
-        this.bindTo(existing.id, null);
-      else
-        this.bindTo(null, { notePath, noteTitle: (_b = f == null ? void 0 : f.basename) != null ? _b : "Scratch" });
+      if (existing) this.bindTo(existing.id, null);
+      else this.bindTo(null, { notePath, noteTitle: (_b = f == null ? void 0 : f.basename) != null ? _b : "Scratch" });
     }
     await this.renderConversation();
   }
   onActiveLeafChange() {
-    if (!this.isVisible())
-      return;
+    if (!this.isVisible()) return;
     void this.syncToActiveNote();
     this.schedulePreview();
   }
@@ -9492,8 +8762,7 @@ var BarChat = class extends import_obsidian12.Component {
   }
   onStoreChange() {
     var _a;
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     if (this.currentSessionId && !this.config.chatStore.getSession(this.currentSessionId) && !this.isBusy()) {
       this.bindTo(null, this.followLeaf ? this.draftForActiveNote() : (_a = this.draft) != null ? _a : this.draftForActiveNote());
     }
@@ -9505,8 +8774,7 @@ var BarChat = class extends import_obsidian12.Component {
     void this.renderConversation();
   }
   onRegistryChange(sessionId) {
-    if (this.destroyed || sessionId !== this.currentSessionId)
-      return;
+    if (this.destroyed || sessionId !== this.currentSessionId) return;
     this.attachJob();
     if (this.followLeaf && !this.isBusy() && this.isVisible()) {
       void this.syncToActiveNote();
@@ -9519,8 +8787,7 @@ var BarChat = class extends import_obsidian12.Component {
     (_a = this.jobUnsubscribe) == null ? void 0 : _a.call(this);
     this.jobUnsubscribe = null;
     const job = this.registry.get(this.currentSessionId);
-    if (!job)
-      return;
+    if (!job) return;
     this.jobSeenAt(job);
     this.jobUnsubscribe = job.subscribe((s) => this.renderLiveTurn(s));
   }
@@ -9534,39 +8801,33 @@ var BarChat = class extends import_obsidian12.Component {
     return t;
   }
   currentSession() {
-    if (!this.currentSessionId)
-      return void 0;
+    if (!this.currentSessionId) return void 0;
     return this.config.chatStore.getSession(this.currentSessionId);
   }
   bindingNote() {
     const s = this.currentSession();
-    if (s)
-      return { notePath: s.notePath, noteTitle: s.noteTitle };
-    if (this.draft)
-      return this.draft;
+    if (s) return { notePath: s.notePath, noteTitle: s.noteTitle };
+    if (this.draft) return this.draft;
     return this.draftForActiveNote();
   }
   // ── Send pipeline (one dispatcher for typed text, skills and ASK answers) ──
   async handleSend() {
     const raw = this.inputEl.value;
     const text = raw.trim();
-    if (!text || this.isBusy())
-      return;
+    if (!text || this.isBusy()) return;
     if (text.startsWith("/")) {
       const skillName = text.slice(1).split(/\s/)[0];
       const skill = this.config.getSkills().get(skillName);
       if (skill) {
         this.clearInput();
         const ok2 = await this.runSkill(skill, text);
-        if (!ok2)
-          this.restoreInput(raw);
+        if (!ok2) this.restoreInput(raw);
         return;
       }
     }
     this.clearInput();
     const ok = await this.submitUserText(text, { fromInput: true });
-    if (!ok)
-      this.restoreInput(raw);
+    if (!ok) this.restoreInput(raw);
   }
   clearInput() {
     this.inputEl.value = "";
@@ -9575,8 +8836,7 @@ var BarChat = class extends import_obsidian12.Component {
   }
   // A29: a message that was not saved comes back into the input.
   restoreInput(raw) {
-    if (this.destroyed || this.inputEl.value.trim())
-      return;
+    if (this.destroyed || this.inputEl.value.trim()) return;
     this.inputEl.value = raw;
     this.autoResize();
   }
@@ -9599,7 +8859,7 @@ var BarChat = class extends import_obsidian12.Component {
         var _a2;
         return (_a2 = plugin.setActivity) == null ? void 0 : _a2.call(plugin, s, l);
       } : void 0,
-      confirmWrite: (_a = this.config.confirmWrite) != null ? _a : (info, signal) => modalWriteConfirmer(app, signal)(info)
+      confirmWrite: (_a = this.config.confirmWrite) != null ? _a : ((info, signal) => modalWriteConfirmer(app, signal)(info))
     };
   }
   /**
@@ -9637,8 +8897,7 @@ var BarChat = class extends import_obsidian12.Component {
       settings,
       saveSettings: async () => void 0
     };
-    if (runtime.provider === settings.provider)
-      return ensureCloudDisclosure(plugin);
+    if (runtime.provider === settings.provider) return ensureCloudDisclosure(plugin);
     const host = {
       app: plugin.app,
       saveSettings: () => plugin.saveSettings(),
@@ -9665,8 +8924,7 @@ var BarChat = class extends import_obsidian12.Component {
    */
   async submitUserText(text, opts = {}) {
     var _a;
-    if (this.destroyed || this.sending)
-      return false;
+    if (this.destroyed || this.sending) return false;
     const label = (_a = opts.label) != null ? _a : this.sessionLabel();
     const existing = this.currentSession();
     let job = null;
@@ -9685,8 +8943,7 @@ var BarChat = class extends import_obsidian12.Component {
     let persisted = false;
     try {
       const runtime = this.runtimeFor(opts.skill);
-      if (!runtime || !this.checkReady(runtime))
-        return false;
+      if (!runtime || !this.checkReady(runtime)) return false;
       if (!await this.ensureDisclosure(runtime)) {
         new import_obsidian12.Notice("ogstack: not sent \u2014 notes are only sent to a cloud provider after you accept the notice.");
         return false;
@@ -9694,15 +8951,11 @@ var BarChat = class extends import_obsidian12.Component {
       const session = existing != null ? existing : await this.createBoundSession();
       if (!job) {
         job = this.registry.begin(session.id, label);
-        if (!job)
-          return false;
+        if (!job) return false;
       }
-      if (this.currentSessionId === session.id)
-        this.attachJob();
-      if (opts.prepare)
-        await opts.prepare(session.id);
-      if (opts.fromInput)
-        await this.applyPendingEdit(session.id);
+      if (this.currentSessionId === session.id) this.attachJob();
+      if (opts.prepare) await opts.prepare(session.id);
+      if (opts.fromInput) await this.applyPendingEdit(session.id);
       await this.rememberMentionsIn(session.id, text);
       await this.config.chatStore.addMessage(session.id, "user", text);
       persisted = true;
@@ -9717,29 +8970,23 @@ var BarChat = class extends import_obsidian12.Component {
       return persisted;
     } finally {
       this.sending = false;
-      if (job)
-        this.registry.end(job);
-      if (!this.destroyed)
-        this.applyState();
+      if (job) this.registry.end(job);
+      if (!this.destroyed) this.applyState();
     }
   }
   // Retry (failed / unanswered last turn) and Regenerate (last reply): drop the
   // trailing assistant message and run the turn again from the stored user turn.
   async rerunLastTurn() {
     const session = this.currentSession();
-    if (!session || this.isBusy())
-      return;
+    if (!session || this.isBusy()) return;
     const job = this.registry.begin(session.id, this.sessionLabel());
-    if (!job)
-      return;
+    if (!job) return;
     this.turnNotes = null;
     this.stick = true;
     try {
       const runtime = this.runtimeFor();
-      if (!runtime || !this.checkReady(runtime))
-        return;
-      if (!await this.ensureDisclosure(runtime))
-        return;
+      if (!runtime || !this.checkReady(runtime)) return;
+      if (!await this.ensureDisclosure(runtime)) return;
       await dropTrailingAssistant(this.config.chatStore, session.id);
       const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, ...this.turnOptions() });
       this.afterTurn(session.id, outcome);
@@ -9747,27 +8994,21 @@ var BarChat = class extends import_obsidian12.Component {
       new import_obsidian12.Notice(`ogstack: retry failed \u2014 ${describeProviderError(err2)}`);
     } finally {
       this.registry.end(job);
-      if (!this.destroyed)
-        this.applyState();
+      if (!this.destroyed) this.applyState();
     }
   }
   afterTurn(sessionId, outcome) {
     this.lastOutcome = outcome;
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     const lines = outcome.warnings.filter((w) => w !== outcome.errorText);
-    if (outcome.status === "error" && !outcome.persisted && outcome.errorText)
-      lines.push(`\u2715 ${outcome.errorText}`);
-    if (outcome.status === "stopped" && !outcome.persisted)
-      lines.push("Stopped before any reply arrived.");
+    if (outcome.status === "error" && !outcome.persisted && outcome.errorText) lines.push(`\u2715 ${outcome.errorText}`);
+    if (outcome.status === "stopped" && !outcome.persisted) lines.push("Stopped before any reply arrived.");
     this.turnNotes = lines.length > 0 ? { sessionId, lines } : null;
     this.renderSig = "";
     this.renderChips();
     void this.renderConversation().then(() => this.maybeAutoInsert(sessionId, outcome));
-    if (outcome.status === "ok" || outcome.status === "partial")
-      this.maybePromptCompaction();
-    if (sessionId === this.currentSessionId)
-      this.refocusInput();
+    if (outcome.status === "ok" || outcome.status === "partial") this.maybePromptCompaction();
+    if (sessionId === this.currentSessionId) this.refocusInput();
   }
   /**
    * settings.autoInsertReplies: append a finished, successful reply to the
@@ -9779,50 +9020,37 @@ var BarChat = class extends import_obsidian12.Component {
   async maybeAutoInsert(sessionId, outcome) {
     var _a, _b;
     const settings = this.config.settings;
-    if (!settings.autoInsertReplies || this.destroyed)
-      return;
-    if (outcome.status !== "ok" || !outcome.persisted)
-      return;
+    if (!settings.autoInsertReplies || this.destroyed) return;
+    if (outcome.status !== "ok" || !outcome.persisted) return;
     const session = this.config.chatStore.getSession(sessionId);
-    if (!session)
-      return;
+    if (!session) return;
     const last = session.messages[session.messages.length - 1];
-    if (!last || last.role !== "assistant" || last.status && last.status !== "ok")
-      return;
-    if (extractAsks(last.content).length > 0)
-      return;
-    if ((_a = sessionSkill(session, this.config.getSkills())) == null ? void 0 : _a.autoInsert)
-      return;
+    if (!last || last.role !== "assistant" || last.status && last.status !== "ok") return;
+    if (extractAsks(last.content).length > 0) return;
+    if ((_a = sessionSkill(session, this.config.getSkills())) == null ? void 0 : _a.autoInsert) return;
     const target = (_b = session.boundNotePath) != null ? _b : session.notePath;
-    if (isScratchPath(target))
-      return;
+    if (isScratchPath(target)) return;
     const file = this.config.app.vault.getAbstractFileByPath(target);
-    if (!(file instanceof import_obsidian12.TFile) || isExcluded(this.config.app, file, settings))
-      return;
+    if (!(file instanceof import_obsidian12.TFile) || isExcluded(this.config.app, file, settings)) return;
     const content = stripAsks(last.content).trim();
-    if (!content || content === AGENT_NO_TEXT)
-      return;
+    if (!content || content === AGENT_NO_TEXT) return;
     await this.insertIntoNote(content, "end", "Auto-inserted: ");
   }
   // A39: give the keyboard back after a reply, unless the user moved on.
   refocusInput() {
-    if (!this.isVisible())
-      return;
-    const active = document.activeElement;
-    if (!active || active === document.body || this.container.contains(active)) {
-      if (!(active instanceof HTMLElement && active.closest(".gstack-bar2-ask")))
-        this.inputEl.focus();
+    if (!this.isVisible()) return;
+    const active = activeDocument.activeElement;
+    if (!active || active === activeDocument.body || this.container.contains(active)) {
+      if (!((active == null ? void 0 : active.instanceOf(HTMLElement)) && active.closest(".gstack-bar2-ask"))) this.inputEl.focus();
     }
   }
   // A5/A24: remember every resolved [[mention]] on the session (re-injected
   // every turn), and show the ones that failed as warning chips.
   async rememberMentionsIn(sessionId, text) {
     var _a, _b, _c;
-    if (!text.includes("[["))
-      return;
+    if (!text.includes("[[")) return;
     const session = this.config.chatStore.getSession(sessionId);
-    if (!session)
-      return;
+    if (!session) return;
     const activePath = (_b = (_a = this.config.app.workspace.getActiveFile()) == null ? void 0 : _a.path) != null ? _b : null;
     const settings = this.config.settings;
     const r = await resolveMentionsDetailed(text, this.config.app, {
@@ -9842,18 +9070,14 @@ var BarChat = class extends import_obsidian12.Component {
   }
   // ── Edit last message ────────────────────────────────────────────
   lastUserIndex(session) {
-    if (!session)
-      return -1;
-    for (let i = session.messages.length - 1; i >= 0; i--)
-      if (session.messages[i].role === "user")
-        return i;
+    if (!session) return -1;
+    for (let i = session.messages.length - 1; i >= 0; i--) if (session.messages[i].role === "user") return i;
     return -1;
   }
   startEdit() {
     const session = this.currentSession();
     const idx = this.lastUserIndex(session);
-    if (!session || idx < 0 || this.isBusy())
-      return;
+    if (!session || idx < 0 || this.isBusy()) return;
     const original = session.messages[idx].content;
     this.pendingEdit = { sessionId: session.id, index: idx, original };
     this.inputEl.value = original;
@@ -9862,32 +9086,27 @@ var BarChat = class extends import_obsidian12.Component {
     this.editBanner.createSpan({ text: "Editing your last message. Sending replaces it and the reply after it." });
     const cancel = this.editBanner.createEl("button", { cls: "gstack-bar2-action-btn", text: "Cancel" });
     cancel.addEventListener("click", () => this.cancelEdit(true));
-    this.editBanner.style.display = "";
+    this.editBanner.classList.remove("gstack-hidden");
     this.inputEl.focus();
   }
   cancelEdit(clear = false) {
-    if (!this.pendingEdit)
-      return;
+    if (!this.pendingEdit) return;
     const original = this.pendingEdit.original;
     this.pendingEdit = null;
-    this.editBanner.style.display = "none";
+    this.editBanner.classList.add("gstack-hidden");
     this.editBanner.empty();
-    if (clear && this.inputEl.value === original)
-      this.clearInput();
+    if (clear && this.inputEl.value === original) this.clearInput();
   }
   // Edit-last-message: drop the edited user turn and what followed it (the
   // earlier turns, including partial/failed ones, are kept) right before the
   // new text is saved. Skipped when the chat changed since Edit was pressed.
   async applyPendingEdit(sessionId) {
     const edit = this.pendingEdit;
-    if (!edit)
-      return;
+    if (!edit) return;
     this.cancelEdit();
-    if (edit.sessionId !== sessionId)
-      return;
+    if (edit.sessionId !== sessionId) return;
     const session = this.config.chatStore.getSession(sessionId);
-    if (!session || this.lastUserIndex(session) !== edit.index || session.messages[edit.index].content !== edit.original)
-      return;
+    if (!session || this.lastUserIndex(session) !== edit.index || session.messages[edit.index].content !== edit.original) return;
     await this.config.chatStore.replaceSessionMessages(sessionId, session.messages.slice(0, edit.index));
   }
   signature() {
@@ -9902,8 +9121,7 @@ var BarChat = class extends import_obsidian12.Component {
     ].join("|");
   }
   async renderConversation() {
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     if (this.renderInFlight) {
       this.renderDirty = true;
       return;
@@ -9920,8 +9138,7 @@ var BarChat = class extends import_obsidian12.Component {
     }
   }
   clearRendered() {
-    for (const r of this.rendered.msgs)
-      this.removeChild(r.comp);
+    for (const r of this.rendered.msgs) this.removeChild(r.comp);
     this.rendered = { sessionId: null, msgs: [] };
   }
   // A38: reconcile instead of rebuilding. Unchanged leading messages are kept,
@@ -9929,8 +9146,7 @@ var BarChat = class extends import_obsidian12.Component {
   // just finished is rendered into its streaming bubble in place.
   async doRenderConversation() {
     var _a, _b, _c, _d;
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     this.renderSig = this.signature();
     const session = this.currentSession();
     const sid = (_a = session == null ? void 0 : session.id) != null ? _a : null;
@@ -9947,8 +9163,7 @@ var BarChat = class extends import_obsidian12.Component {
       rebuilt = true;
     }
     let keep = 0;
-    while (keep < keys.length && keep < this.rendered.msgs.length && this.rendered.msgs[keep].key === keys[keep])
-      keep++;
+    while (keep < keys.length && keep < this.rendered.msgs.length && this.rendered.msgs[keep].key === keys[keep]) keep++;
     for (const r of this.rendered.msgs.splice(keep)) {
       r.el.remove();
       this.removeChild(r.comp);
@@ -9971,21 +9186,17 @@ var BarChat = class extends import_obsidian12.Component {
           this.streamingEl = null;
           this.dropLive();
         } else {
-          el = document.createElement("div");
-          if ((_d = this.streamingEl) == null ? void 0 : _d.isConnected)
-            this.conversationEl.insertBefore(el, this.streamingEl);
-          else
-            this.conversationEl.appendChild(el);
+          el = createDiv();
+          if ((_d = this.streamingEl) == null ? void 0 : _d.isConnected) this.conversationEl.insertBefore(el, this.streamingEl);
+          else this.conversationEl.appendChild(el);
         }
         this.rendered.msgs.push({ key: keys[i], el, comp });
         await this.renderMessageBody(session, msg, el, comp);
-        if (this.destroyed || this.rendered.sessionId !== sid)
-          return;
+        if (this.destroyed || this.rendered.sessionId !== sid) return;
       }
       this.renderTails(session, this.isBusy());
     }
-    if (job && liveActive)
-      this.renderLiveTurn(job.snapshot, true);
+    if (job && liveActive) this.renderLiveTurn(job.snapshot, true);
     else if (this.streamingEl) {
       this.streamingEl.remove();
       this.streamingEl = null;
@@ -10028,18 +9239,15 @@ var BarChat = class extends import_obsidian12.Component {
     const tools = ((_a = msg.toolCalls) != null ? _a : []).map((t) => ({ ...t, done: true }));
     if (msg.status === "error") {
       el.className = "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-failed";
-      if (tools.length > 0)
-        renderToolCallDetails(el, tools);
+      if (tools.length > 0) renderToolCallDetails(el, tools);
       el.createSpan({ cls: "gstack-bar2-msg-error", text: `\u2715 ${msg.errorText || "The reply failed."}` });
       return;
     }
     el.className = "gstack-bar2-msg gstack-bar2-msg-assistant";
-    if (tools.length > 0)
-      renderToolCallDetails(el, tools);
+    if (tools.length > 0) renderToolCallDetails(el, tools);
     const visible = stripAsks(msg.content);
     const contentEl = el.createDiv({ cls: "gstack-bar2-msg-content" });
-    if (visible)
-      await this.renderSafeMarkdown(visible, contentEl, this.sourcePathFor(session), comp);
+    if (visible) await this.renderSafeMarkdown(visible, contentEl, this.sourcePathFor(session), comp);
     if (msg.status === "partial" || msg.status === "stopped") {
       el.createDiv({
         cls: "gstack-bar2-msg-status gstack-bar2-msg-warning",
@@ -10052,8 +9260,7 @@ var BarChat = class extends import_obsidian12.Component {
   // Insert/Append/Copy/Regenerate on the latest reply, and the ASK form.
   renderTails(session, busy) {
     const msgs = session.messages;
-    if (busy || msgs.length === 0)
-      return;
+    if (busy || msgs.length === 0) return;
     const lastIdx = msgs.length - 1;
     const last = msgs[lastIdx];
     const tails = /* @__PURE__ */ new Map();
@@ -10061,8 +9268,7 @@ var BarChat = class extends import_obsidian12.Component {
       let t = tails.get(i);
       if (!t) {
         const r = this.rendered.msgs[i];
-        if (!r)
-          return null;
+        if (!r) return null;
         t = r.el.createDiv({ cls: "gstack-bar2-msg-tail" });
         tails.set(i, t);
       }
@@ -10072,29 +9278,23 @@ var BarChat = class extends import_obsidian12.Component {
     const userTail = lastUser >= 0 ? tailOf(lastUser) : null;
     if (userTail) {
       const actions = userTail.createDiv({ cls: "gstack-bar2-msg-actions" });
-      if (lastUser === lastIdx)
-        this.retryButton(actions, "Retry");
+      if (lastUser === lastIdx) this.retryButton(actions, "Retry");
       const edit = actions.createEl("button", { cls: "gstack-bar2-action-btn gstack-bar2-edit-btn", text: "Edit" });
       edit.setAttribute("aria-label", "Edit your last message and resend it");
       edit.addEventListener("click", () => this.startEdit());
     }
     if (last.role === "assistant") {
       const tail2 = tailOf(lastIdx);
-      if (tail2 && last.status === "error")
-        this.retryButton(tail2.createDiv({ cls: "gstack-bar2-msg-actions" }), "Retry");
-      else if (tail2 && !stripAsks(last.content))
-        this.retryButton(tail2.createDiv({ cls: "gstack-bar2-msg-actions" }), "Regenerate");
+      if (tail2 && last.status === "error") this.retryButton(tail2.createDiv({ cls: "gstack-bar2-msg-actions" }), "Retry");
+      else if (tail2 && !stripAsks(last.content)) this.retryButton(tail2.createDiv({ cls: "gstack-bar2-msg-actions" }), "Regenerate");
     }
     for (let i = lastIdx; i >= 0; i--) {
       const m = msgs[i];
-      if (m.role !== "assistant" || m.status === "error")
-        continue;
+      if (m.role !== "assistant" || m.status === "error") continue;
       const visible = stripAsks(m.content);
-      if (!visible)
-        continue;
+      if (!visible) continue;
       const tail2 = tailOf(i);
-      if (tail2)
-        this.renderActionButtons(tail2, visible, i === lastIdx);
+      if (tail2) this.renderActionButtons(tail2, visible, i === lastIdx);
       break;
     }
     const asks = last.role === "assistant" ? pendingAsks(last) : [];
@@ -10113,10 +9313,8 @@ var BarChat = class extends import_obsidian12.Component {
   // text is appended, tools/warnings re-drawn only when they change (A38).
   renderLiveTurn(s, fromRender = false) {
     var _a;
-    if (this.destroyed || s.sessionId !== this.currentSessionId)
-      return;
-    if (this.renderInFlight && !fromRender)
-      return;
+    if (this.destroyed || s.sessionId !== this.currentSessionId) return;
+    if (this.renderInFlight && !fromRender) return;
     if (!this.streamingEl || !this.streamingEl.isConnected || !this.live) {
       (_a = this.streamingEl) == null ? void 0 : _a.remove();
       this.dropLive();
@@ -10148,26 +9346,21 @@ var BarChat = class extends import_obsidian12.Component {
     const live = this.live;
     if (s.warnings.length !== live.warnCount) {
       live.warnings.empty();
-      for (const w of s.warnings)
-        live.warnings.createDiv({ cls: "gstack-bar2-msg-status gstack-bar2-msg-warning", text: `\u26A0 ${w}` });
+      for (const w of s.warnings) live.warnings.createDiv({ cls: "gstack-bar2-msg-status gstack-bar2-msg-warning", text: `\u26A0 ${w}` });
       live.warnCount = s.warnings.length;
     }
     const toolSig = s.toolCalls.map((t) => `${t.id}:${t.done ? 1 : 0}`).join(",");
     if (toolSig !== live.toolSig) {
       live.tools.empty();
-      if (s.toolCalls.length > 0)
-        renderToolCallDetails(live.tools, s.toolCalls);
+      if (s.toolCalls.length > 0) renderToolCallDetails(live.tools, s.toolCalls);
       live.toolSig = toolSig;
     }
     const visible = stripAsksForStreaming(s.text);
     live.text.classList.toggle("gstack-bar2-agent-text", s.agent);
-    if (s.label === COMPACT_LABEL)
-      live.status.textContent = "Compacting older messages\u2026";
-    else if (s.phase === "preparing" && !visible)
-      live.status.textContent = s.label.startsWith("/") ? `Preparing ${s.label}\u2026` : "Gathering note context\u2026";
-    else
-      live.status.textContent = "";
-    live.status.style.display = live.status.textContent ? "" : "none";
+    if (s.label === COMPACT_LABEL) live.status.textContent = "Compacting older messages\u2026";
+    else if (s.phase === "preparing" && !visible) live.status.textContent = s.label.startsWith("/") ? `Preparing ${s.label}\u2026` : "Gathering note context\u2026";
+    else live.status.textContent = "";
+    live.status.classList.toggle("gstack-hidden", !live.status.textContent);
     if (visible !== live.shown) {
       live.shown = visible;
       this.syncLiveTail(live);
@@ -10185,15 +9378,12 @@ var BarChat = class extends import_obsidian12.Component {
     var _a;
     const live = this.live;
     this.live = null;
-    if (!live)
-      return;
-    if (live.timer)
-      clearTimeout(live.timer);
+    if (!live) return;
+    if (live.timer) window.clearTimeout(live.timer);
     live.timer = null;
     (_a = live.observer) == null ? void 0 : _a.disconnect();
     live.observer = null;
-    if (live.comp)
-      this.removeChild(live.comp);
+    if (live.comp) this.removeChild(live.comp);
     live.comp = null;
   }
   // Between markdown renders, text that arrived since the last render shows as
@@ -10209,29 +9399,26 @@ var BarChat = class extends import_obsidian12.Component {
   // LIVE_RENDER_MS ago, else once at the end of the window. Only this bubble is
   // re-rendered; earlier messages are never touched.
   scheduleLiveMarkdown(live) {
-    if (live.timer || live.rendering || live.shown === live.renderedText)
-      return;
+    if (live.timer || live.rendering || live.shown === live.renderedText) return;
     const wait = Math.max(0, live.lastRenderAt + LIVE_RENDER_MS - Date.now());
     if (wait === 0) {
       void this.renderLiveMarkdown(live);
       return;
     }
-    live.timer = setTimeout(() => {
+    live.timer = window.setTimeout(() => {
       live.timer = null;
       void this.renderLiveMarkdown(live);
     }, wait);
   }
   async renderLiveMarkdown(live) {
-    if (this.destroyed || this.live !== live || live.rendering)
-      return;
+    if (this.destroyed || this.live !== live || live.rendering) return;
     const text = live.shown;
-    if (!text.trim() || text === live.renderedText)
-      return;
+    if (!text.trim() || text === live.renderedText) return;
     const session = this.currentSession();
     live.rendering = true;
     live.lastRenderAt = Date.now();
     const comp = this.addChild(new import_obsidian12.Component());
-    const scratch = document.createElement("div");
+    const scratch = createDiv();
     try {
       await import_obsidian12.MarkdownRenderer.render(this.config.app, defangMarkdown(text), scratch, session ? this.sourcePathFor(session) : "", comp);
       neutralizeRendered(scratch);
@@ -10246,8 +9433,7 @@ var BarChat = class extends import_obsidian12.Component {
     if (scratch.childNodes.length > 0) {
       live.body.replaceChildren(...Array.from(scratch.childNodes));
       live.renderedText = text;
-      if (live.comp)
-        this.removeChild(live.comp);
+      if (live.comp) this.removeChild(live.comp);
       live.comp = comp;
       if (!live.observer && typeof MutationObserver !== "undefined") {
         live.observer = new MutationObserver(() => {
@@ -10261,8 +9447,7 @@ var BarChat = class extends import_obsidian12.Component {
     } else {
       this.removeChild(comp);
     }
-    if (live.shown !== live.renderedText)
-      this.scheduleLiveMarkdown(live);
+    if (live.shown !== live.renderedText) this.scheduleLiveMarkdown(live);
     this.scrollToBottom();
   }
   retryButton(actions, label) {
@@ -10277,8 +9462,7 @@ var BarChat = class extends import_obsidian12.Component {
     appendBtn.addEventListener("click", () => void this.insertIntoNote(content, "end"));
     const copyBtn = actions.createEl("button", { cls: "gstack-bar2-action-btn", text: "Copy" });
     copyBtn.addEventListener("click", () => void copyWithFeedback(copyBtn, content, "Copy"));
-    if (withRegenerate)
-      this.retryButton(actions, "Regenerate");
+    if (withRegenerate) this.retryButton(actions, "Regenerate");
   }
   // ── Toolbar / chips / input ──────────────────────────────────────
   toolbarButton(icon, label, title2, onClick, extraCls = "") {
@@ -10319,14 +9503,12 @@ var BarChat = class extends import_obsidian12.Component {
   }
   updateTitle() {
     var _a, _b;
-    if (!this.titleEl)
-      return;
+    if (!this.titleEl) return;
     const session = this.currentSession();
     const baseTitle = session ? session.title || session.noteTitle : (_b = (_a = this.draft) == null ? void 0 : _a.noteTitle) != null ? _b : "ogstack";
     const scratch = session ? isScratchPath(session.notePath) : !!this.draft && isScratchPath(this.draft.notePath);
     const display = scratch && (baseTitle === "Scratch" || !baseTitle) ? "Scratch chat" : baseTitle || "ogstack";
-    if (this.titleEl.textContent === display)
-      return;
+    if (this.titleEl.textContent === display) return;
     this.titleEl.empty();
     this.titleEl.createSpan({ text: display });
     this.titleEl.title = display;
@@ -10335,8 +9517,7 @@ var BarChat = class extends import_obsidian12.Component {
   chipReport() {
     const sent = contextReportFor(this.currentSessionId);
     const prev = this.preview && this.preview.key === this.previewKey() ? this.preview.report : null;
-    if (sent && prev)
-      return prev.computedAt > sent.computedAt ? prev : sent;
+    if (sent && prev) return prev.computedAt > sent.computedAt ? prev : sent;
     return sent != null ? sent : prev;
   }
   previewKey() {
@@ -10345,8 +9526,7 @@ var BarChat = class extends import_obsidian12.Component {
   }
   // A31/A32/A24: context, model, skill, mention warnings and last-run chips.
   renderChips() {
-    if (this.destroyed || !this.chipsEl)
-      return;
+    if (this.destroyed || !this.chipsEl) return;
     const el = this.chipsEl;
     el.empty();
     const report = this.chipReport();
@@ -10366,15 +9546,11 @@ var BarChat = class extends import_obsidian12.Component {
     el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-model-chip", text: `${rt.provider} \xB7 ${model}` }).title = `Provider and model for the next message${rt.overridden ? " (set by the skill)" : ""}
 ${priceTooltip(rt.provider, rt.model)}`;
     const session = this.currentSession();
-    if (session == null ? void 0 : session.agentSkillName)
-      el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-skill-chip", text: `agent /${session.agentSkillName}` });
-    else if (session == null ? void 0 : session.skillName)
-      el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-skill-chip", text: `/${session.skillName}` });
+    if (session == null ? void 0 : session.agentSkillName) el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-skill-chip", text: `agent /${session.agentSkillName}` });
+    else if (session == null ? void 0 : session.skillName) el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-skill-chip", text: `/${session.skillName}` });
     const warnings = /* @__PURE__ */ new Set();
-    if (this.mentionWarnings && this.mentionWarnings.sessionId === this.currentSessionId)
-      this.mentionWarnings.lines.forEach((l) => warnings.add(l));
-    if (report)
-      mentionProblems(report).forEach((l) => warnings.add(l));
+    if (this.mentionWarnings && this.mentionWarnings.sessionId === this.currentSessionId) this.mentionWarnings.lines.forEach((l) => warnings.add(l));
+    if (report) mentionProblems(report).forEach((l) => warnings.add(l));
     for (const w of warnings) {
       const chip = el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-chip-warning", text: `\u26A0 ${w}` });
       chip.setAttribute("role", "status");
@@ -10384,14 +9560,12 @@ ${priceTooltip(rt.provider, rt.model)}`;
       el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-run-chip", text: `Last run: ${runInfoLabel(run)}` }).title = `${run.provider} \xB7 ${run.model}
 ${priceTooltip(run.provider, run.model)}`;
     }
-    if (this.contextOpen)
-      this.renderContextPanelBody(report);
+    if (this.contextOpen) this.renderContextPanelBody(report);
   }
   toggleContextPanel() {
     this.contextOpen = !this.contextOpen;
-    this.contextPanel.style.display = this.contextOpen ? "" : "none";
-    if (this.contextOpen && !this.chipReport())
-      void this.refreshPreview();
+    this.contextPanel.classList.toggle("gstack-hidden", !this.contextOpen);
+    if (this.contextOpen && !this.chipReport()) void this.refreshPreview();
     this.renderChips();
   }
   renderContextPanelBody(report) {
@@ -10417,26 +9591,21 @@ ${priceTooltip(run.provider, run.model)}`;
   }
   async openNote(path) {
     const f = this.config.app.vault.getAbstractFileByPath(path);
-    if (!(f instanceof import_obsidian12.TFile))
-      return;
+    if (!(f instanceof import_obsidian12.TFile)) return;
     await this.config.app.workspace.getLeaf("tab").openFile(f);
   }
   schedulePreview() {
-    if (this.destroyed)
-      return;
-    if (this.previewTimer)
-      clearTimeout(this.previewTimer);
-    this.previewTimer = setTimeout(() => {
+    if (this.destroyed) return;
+    if (this.previewTimer) window.clearTimeout(this.previewTimer);
+    this.previewTimer = window.setTimeout(() => {
       this.previewTimer = null;
-      if (this.isVisible() && !this.isBusy())
-        void this.refreshPreview();
+      if (this.isVisible() && !this.isBusy()) void this.refreshPreview();
     }, PREVIEW_DELAY_MS);
   }
   /** Dry-run the context the next message would send (no model call). */
   async refreshPreview() {
     var _a;
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     const seq = ++this.previewSeq;
     const key = this.previewKey();
     const session = (_a = this.currentSession()) != null ? _a : this.draftStandIn();
@@ -10446,8 +9615,7 @@ ${priceTooltip(run.provider, run.model)}`;
         session,
         this.turnOptions()
       );
-      if (this.destroyed || seq !== this.previewSeq || key !== this.previewKey())
-        return;
+      if (this.destroyed || seq !== this.previewSeq || key !== this.previewKey()) return;
       this.preview = { key, report };
       this.renderChips();
     } catch (e) {
@@ -10465,15 +9633,12 @@ ${priceTooltip(run.provider, run.model)}`;
     this.inputEl.focus();
   }
   toggleSessionMenu() {
-    if (this.sessionMenu)
-      this.closeSessionMenu(true);
-    else
-      this.openSessionMenu();
+    if (this.sessionMenu) this.closeSessionMenu(true);
+    else this.openSessionMenu();
   }
   openSessionMenu() {
     var _a, _b;
-    if (this.embedded || this.sessionMenu)
-      return;
+    if (this.embedded || this.sessionMenu) return;
     const menu = this.card.createDiv({ cls: "gstack-bar2-session-menu" });
     menu.setAttribute("role", "menu");
     menu.setAttribute("aria-label", "Chats");
@@ -10497,31 +9662,28 @@ ${priceTooltip(run.provider, run.model)}`;
     });
     const onDocDown = (e) => {
       const t = e.target;
-      if (t && (menu.contains(t) || this.sessionBtn.contains(t)))
-        return;
+      if (t && (menu.contains(t) || this.sessionBtn.contains(t))) return;
       this.closeSessionMenu(false);
     };
-    document.addEventListener("mousedown", onDocDown, true);
-    this.menuCleanup = () => document.removeEventListener("mousedown", onDocDown, true);
+    const doc = activeDocument;
+    doc.addEventListener("mousedown", onDocDown, true);
+    this.menuCleanup = () => doc.removeEventListener("mousedown", onDocDown, true);
     this.sessionBtn.setAttribute("aria-expanded", "true");
     (_b = (_a = items.find((b) => b.classList.contains("is-current"))) != null ? _a : items[0]) == null ? void 0 : _b.focus();
   }
   closeSessionMenu(returnFocus) {
     var _a, _b, _c;
-    if (!this.sessionMenu)
-      return;
+    if (!this.sessionMenu) return;
     this.sessionMenu.remove();
     this.sessionMenu = null;
     (_a = this.menuCleanup) == null ? void 0 : _a.call(this);
     this.menuCleanup = null;
     (_b = this.sessionBtn) == null ? void 0 : _b.setAttribute("aria-expanded", "false");
-    if (returnFocus)
-      (_c = this.sessionBtn) == null ? void 0 : _c.focus();
+    if (returnFocus) (_c = this.sessionBtn) == null ? void 0 : _c.focus();
   }
   async pickSession(id) {
     this.closeSessionMenu(false);
-    if (this.sending)
-      return;
+    if (this.sending) return;
     await this.setSession(id);
     this.inputEl.focus();
   }
@@ -10538,15 +9700,13 @@ ${priceTooltip(run.provider, run.model)}`;
     let leaf = workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE)[0];
     if (!leaf) {
       const right = workspace.getRightLeaf(false);
-      if (!right)
-        return;
+      if (!right) return;
       await right.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
       leaf = right;
     }
-    workspace.revealLeaf(leaf);
+    void workspace.revealLeaf(leaf);
     const view = leaf.view;
-    if (id && typeof (view == null ? void 0 : view.openSession) === "function")
-      await view.openSession(id);
+    if (id && typeof (view == null ? void 0 : view.openSession) === "function") await view.openSession(id);
     this.hide();
   }
   buildInputRow() {
@@ -10560,9 +9720,8 @@ ${priceTooltip(run.provider, run.model)}`;
     this.inputEl.setAttribute("aria-expanded", "false");
     this.inputEl.addEventListener("input", () => {
       this.autoResize();
-      if (this.suggestDebounceTimer)
-        clearTimeout(this.suggestDebounceTimer);
-      this.suggestDebounceTimer = setTimeout(() => this.handleInputForSuggest(), 70);
+      if (this.suggestDebounceTimer) window.clearTimeout(this.suggestDebounceTimer);
+      this.suggestDebounceTimer = window.setTimeout(() => this.handleInputForSuggest(), 70);
     });
     this.inputEl.addEventListener("keydown", (e) => this.handleKeydown(e));
     this.sendBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-send", text: "\u2191" });
@@ -10572,22 +9731,19 @@ ${priceTooltip(run.provider, run.model)}`;
     this.stopBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-stop", text: "\u25A0" });
     this.stopBtn.title = "Stop (Esc)";
     this.stopBtn.setAttribute("aria-label", "Stop generation");
-    this.stopBtn.style.display = "none";
+    this.stopBtn.classList.add("gstack-hidden");
     this.stopBtn.addEventListener("click", () => this.stopStream());
   }
   autoResize() {
-    this.inputEl.style.height = "auto";
-    this.inputEl.style.height = Math.min(this.inputEl.scrollHeight, 120) + "px";
+    autosizeTextarea(this.inputEl);
   }
   // ── Keyboard ─────────────────────────────────────────────────────
   isSendChord(e) {
-    if (this.config.settings.sendKey === "mod-enter")
-      return (e.metaKey || e.ctrlKey) && !e.shiftKey;
+    if (this.config.settings.sendKey === "mod-enter") return (e.metaKey || e.ctrlKey) && !e.shiftKey;
     return !e.shiftKey;
   }
   handleKeydown(e) {
-    if (e.key === "Enter" && (e.isComposing || e.keyCode === 229))
-      return;
+    if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return;
     if (this.filteredEntries.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -10626,8 +9782,7 @@ ${priceTooltip(run.provider, run.model)}`;
   // A39: Escape anywhere in the window: close the open menu/panel, stop a
   // running reply, cancel an edit, or hide the floating bar.
   onContainerKeydown(e) {
-    if (e.key !== "Escape" || e.defaultPrevented)
-      return;
+    if (e.key !== "Escape" || e.defaultPrevented) return;
     if (this.sessionMenu) {
       e.preventDefault();
       this.closeSessionMenu(true);
@@ -10683,7 +9838,7 @@ ${priceTooltip(run.provider, run.model)}`;
       this.hideSuggestPopup();
       return;
     }
-    this.suggestPopup.style.display = "";
+    this.suggestPopup.classList.remove("gstack-hidden");
     this.inputEl.setAttribute("aria-expanded", "true");
     entries.forEach((entry2, i) => {
       const item = this.suggestPopup.createDiv({ cls: "gstack-bar2-popup-item" });
@@ -10691,11 +9846,11 @@ ${priceTooltip(run.provider, run.model)}`;
       item.setAttribute("role", "option");
       item.setAttribute("aria-selected", "false");
       if (entry2.kind === "skill") {
-        item.createEl("span", { text: `/${entry2.skill.name}`, cls: "gstack-bar2-popup-name" });
-        item.createEl("span", { text: entry2.skill.description, cls: "gstack-bar2-popup-desc" });
+        item.createSpan({ text: `/${entry2.skill.name}`, cls: "gstack-bar2-popup-name" });
+        item.createSpan({ text: entry2.skill.description, cls: "gstack-bar2-popup-desc" });
       } else {
-        item.createEl("span", { text: `@${entry2.file.basename}`, cls: "gstack-bar2-popup-name gstack-bar2-popup-note" });
-        item.createEl("span", { text: entry2.file.path, cls: "gstack-bar2-popup-desc" });
+        item.createSpan({ text: `@${entry2.file.basename}`, cls: "gstack-bar2-popup-name gstack-bar2-popup-note" });
+        item.createSpan({ text: entry2.file.path, cls: "gstack-bar2-popup-desc" });
       }
       item.addEventListener("mousedown", (e) => {
         e.preventDefault();
@@ -10710,18 +9865,14 @@ ${priceTooltip(run.provider, run.model)}`;
       const isSel = i === this.selectedSuggestIdx;
       el.classList.toggle("selected", isSel);
       el.setAttribute("aria-selected", String(isSel));
-      if (isSel)
-        (_a = el.scrollIntoView) == null ? void 0 : _a.call(el, { block: "nearest" });
+      if (isSel) (_a = el.scrollIntoView) == null ? void 0 : _a.call(el, { block: "nearest" });
     });
-    if (this.selectedSuggestIdx >= 0)
-      this.inputEl.setAttribute("aria-activedescendant", `${this.uid}-opt-${this.selectedSuggestIdx}`);
-    else
-      this.inputEl.removeAttribute("aria-activedescendant");
+    if (this.selectedSuggestIdx >= 0) this.inputEl.setAttribute("aria-activedescendant", `${this.uid}-opt-${this.selectedSuggestIdx}`);
+    else this.inputEl.removeAttribute("aria-activedescendant");
   }
   applySuggestEntry(entry2) {
     var _a;
-    if (!entry2)
-      return;
+    if (!entry2) return;
     const before = this.inputEl.value.slice(0, this.triggerPos);
     const after = this.inputEl.value.slice((_a = this.inputEl.selectionStart) != null ? _a : this.inputEl.value.length);
     if (entry2.kind === "skill") {
@@ -10735,7 +9886,7 @@ ${priceTooltip(run.provider, run.model)}`;
   }
   hideSuggestPopup() {
     var _a, _b;
-    this.suggestPopup.style.display = "none";
+    this.suggestPopup.classList.add("gstack-hidden");
     this.filteredEntries = [];
     this.selectedSuggestIdx = -1;
     (_a = this.inputEl) == null ? void 0 : _a.setAttribute("aria-expanded", "false");
@@ -10743,27 +9894,22 @@ ${priceTooltip(run.provider, run.model)}`;
   }
   // ── State (derived, A28) ─────────────────────────────────────────
   computeState() {
-    if (this.isBusy())
-      return "streaming";
+    if (this.isBusy()) return "streaming";
     const session = this.currentSession();
-    if (isAwaitingAnswer(session))
-      return "waiting-ask";
+    if (isAwaitingAnswer(session)) return "waiting-ask";
     const last = session == null ? void 0 : session.messages[session.messages.length - 1];
-    if ((last == null ? void 0 : last.role) === "assistant" && last.status === "error")
-      return "error";
-    if (this.reporterState)
-      return this.reporterState;
+    if ((last == null ? void 0 : last.role) === "assistant" && last.status === "error") return "error";
+    if (this.reporterState) return this.reporterState;
     return last ? "done" : "idle";
   }
   applyState() {
     var _a, _b, _c, _d;
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     const state = this.computeState();
     const busy = this.isBusy();
     this.card.dataset.state = state;
-    this.stopBtn.style.display = busy ? "" : "none";
-    this.sendBtn.style.display = busy ? "none" : "";
+    this.stopBtn.classList.toggle("gstack-hidden", !busy);
+    this.sendBtn.classList.toggle("gstack-hidden", busy);
     this.conversationEl.setAttribute("aria-busy", String(busy));
     const session = this.currentSession();
     const hasConvo = !!session && session.messages.length > 0;
@@ -10777,26 +9923,22 @@ ${priceTooltip(run.provider, run.model)}`;
   onConversationScroll() {
     const el = this.conversationEl;
     this.stick = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
-    if (this.stick)
-      this.jumpPill.style.display = "none";
+    if (this.stick) this.jumpPill.classList.add("gstack-hidden");
   }
   /** Follow new content only while the user is at the bottom; otherwise offer "Jump to latest". */
   scrollToBottom(force = false) {
-    if (force)
-      this.stick = true;
+    if (force) this.stick = true;
     if (!this.stick) {
-      this.jumpPill.style.display = "";
+      this.jumpPill.classList.remove("gstack-hidden");
       return;
     }
-    this.jumpPill.style.display = "none";
-    if (this.scrollPending)
-      return;
+    this.jumpPill.classList.add("gstack-hidden");
+    if (this.scrollPending) return;
     this.scrollPending = true;
-    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 0);
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => window.setTimeout(cb, 0);
     raf(() => {
       this.scrollPending = false;
-      if (this.stick)
-        this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
+      if (this.stick) this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
     });
   }
   appendStatusMessage(text, isError = false) {
@@ -10823,8 +9965,7 @@ ${priceTooltip(run.provider, run.model)}`;
         lines.push("**You:**", "", msg.content.trim(), "");
         continue;
       }
-      if (msg.status === "error")
-        continue;
+      if (msg.status === "error") continue;
       lines.push("**Assistant:**", "");
       if (msg.toolCalls && msg.toolCalls.length > 0) {
         lines.push("```text");
@@ -10834,10 +9975,8 @@ ${priceTooltip(run.provider, run.model)}`;
         lines.push("```", "");
       }
       const visible = stripAsks(msg.content).trim();
-      if (visible)
-        lines.push(visible, "");
-      if (msg.status === "partial" || msg.status === "stopped")
-        lines.push(`*(${msg.errorText || msg.status})*`, "");
+      if (visible) lines.push(visible, "");
+      if (msg.status === "partial" || msg.status === "stopped") lines.push(`*(${msg.errorText || msg.status})*`, "");
     }
     await this.insertIntoNote(lines.join("\n").trimEnd() + "\n", "end");
   }
@@ -10848,34 +9987,35 @@ ${priceTooltip(run.provider, run.model)}`;
     const session = this.currentSession();
     const target = session ? (_a = session.boundNotePath) != null ? _a : session.notePath : (_b = this.draft) == null ? void 0 : _b.notePath;
     const result = await writeReplyToNote(this.config.app, isScratchPath(target) ? null : target != null ? target : null, content, mode);
-    if (this.destroyed)
-      return;
+    if (this.destroyed) return;
     const line = this.appendStatusMessage(prefix + result.message, !result.ok);
     line.classList.add("gstack-bar2-undo");
     if (result.undo) {
       const undo = result.undo;
       const btn = line.createEl("button", { cls: "gstack-bar2-action-btn", text: "Undo" });
-      btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        const ok = await undo();
-        btn.remove();
-        line.appendChild(document.createTextNode(ok ? " Undone." : " Couldn't undo: the note changed since."));
+      btn.addEventListener("click", () => {
+        void (async () => {
+          btn.disabled = true;
+          const ok = await undo();
+          btn.remove();
+          line.appendChild(activeDocument.createTextNode(ok ? " Undone." : " Couldn't undo: the note changed since."));
+        })();
       });
     }
   }
   // ── Compaction (A7/A15) ──────────────────────────────────────────
   maybePromptCompaction() {
     const tokens = sessionTokens(this.currentSession());
-    if (tokens < this.config.settings.compactionThreshold)
-      return;
-    if (this.toolbar.querySelector(".gstack-bar2-compact-prompt"))
-      return;
+    if (tokens < this.config.settings.compactionThreshold) return;
+    if (this.toolbar.querySelector(".gstack-bar2-compact-prompt")) return;
     const prompt = this.toolbar.createDiv({ cls: "gstack-bar2-compact-prompt" });
     prompt.createSpan({ text: `Chat is getting long (~${tokens} tokens).` });
     const yes = prompt.createEl("button", { cls: "gstack-bar2-toolbar-btn mod-cta", text: "Compact" });
-    yes.addEventListener("click", async () => {
-      prompt.remove();
-      await this.compactConversation();
+    yes.addEventListener("click", () => {
+      void (async () => {
+        prompt.remove();
+        await this.compactConversation();
+      })();
     });
     const dismiss = prompt.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "Dismiss" });
     dismiss.addEventListener("click", () => prompt.remove());
@@ -10891,14 +10031,11 @@ ${priceTooltip(run.provider, run.model)}`;
       return;
     }
     const job = this.registry.begin(session.id, COMPACT_LABEL);
-    if (!job)
-      return;
+    if (!job) return;
     try {
       const main = this.runtimeFor(null);
-      if (!main || !this.checkReady(main))
-        return;
-      if (!await this.ensureDisclosure(main))
-        return;
+      if (!main || !this.checkReady(main)) return;
+      if (!await this.ensureDisclosure(main)) return;
       const result = await compactSession(
         { app: this.config.app, settings: this.config.settings, store: this.config.chatStore },
         job,
@@ -10920,8 +10057,7 @@ ${priceTooltip(run.provider, run.model)}`;
 };
 function hashString(s) {
   let h = 5381;
-  for (let i = 0; i < s.length; i++)
-    h = (h << 5) + h + s.charCodeAt(i) | 0;
+  for (let i = 0; i < s.length; i++) h = (h << 5) + h + s.charCodeAt(i) | 0;
   return (h >>> 0).toString(36);
 }
 function messageKey(m) {
@@ -10938,7 +10074,7 @@ async function copyWithFeedback(btn, text, label) {
   }
   btn.textContent = ok ? "Copied" : "Copy failed";
   btn.setAttribute("aria-live", "polite");
-  setTimeout(() => {
+  window.setTimeout(() => {
     btn.textContent = label;
   }, 1500);
   return ok;
@@ -10946,10 +10082,9 @@ async function copyWithFeedback(btn, text, label) {
 function addCodeCopyButtons(root) {
   root.querySelectorAll("pre").forEach((pre) => {
     var _a;
-    if (pre.querySelector(".copy-code-button, .gstack-bar2-code-copy"))
-      return;
+    if (pre.querySelector(".copy-code-button, .gstack-bar2-code-copy")) return;
     const code = (_a = pre.querySelector("code")) != null ? _a : pre;
-    const btn = document.createElement("button");
+    const btn = createEl("button");
     btn.className = "gstack-bar2-code-copy";
     btn.type = "button";
     btn.textContent = "Copy";
@@ -10964,8 +10099,7 @@ function addCodeCopyButtons(root) {
 }
 function formatToolInputForLog(input) {
   const keys = Object.keys(input);
-  if (keys.length === 0)
-    return "";
+  if (keys.length === 0) return "";
   return keys.map((k) => {
     const v = input[k];
     const s = typeof v === "string" ? truncateForLog(v, 40) : JSON.stringify(v);
@@ -10973,8 +10107,7 @@ function formatToolInputForLog(input) {
   }).join(", ");
 }
 function truncateForLog(s, n) {
-  if (s.length <= n)
-    return s;
+  if (s.length <= n) return s;
   return s.slice(0, n - 1) + "\u2026";
 }
 
@@ -10988,11 +10121,9 @@ function mainModelChoice(settings) {
   return { provider, model: own || DEFAULT_MODELS[provider], isDefault: own === "" };
 }
 function describeScoutChoice(settings) {
-  if (!settings.scoutEnabled)
-    return "Note ranking is off, so no ranking model is used.";
+  if (!settings.scoutEnabled) return "Note ranking is off, so no ranking model is used.";
   const t = resolveScoutTarget(settings);
-  if (!t)
-    return "The ranking provider is not recognised. Pick one in Settings \u2192 ogstack.";
+  if (!t) return "The ranking provider is not recognised. Pick one in Settings \u2192 ogstack.";
   const model = t.model ? `\u201C${t.model}\u201D` : "the provider's own default model";
   return `Note ranking will use ${model} on ${t.provider}${t.inherited ? " (same provider as your main one)" : ""}.`;
 }
@@ -11030,57 +10161,56 @@ var import_obsidian14 = require("obsidian");
 var FloatingInput = class {
   constructor(_config = { mode: "progress" }) {
     this.hideTimer = null;
-    this.wrap = document.createElement("div");
+    this.wrap = createDiv();
     this.wrap.className = "gstack-fi-progress-wrap";
-    this.panel = document.createElement("div");
+    this.panel = createDiv();
     this.panel.className = "gstack-fi-panel";
     this.wrap.appendChild(this.panel);
-    this.statusEl = document.createElement("div");
+    this.statusEl = createDiv();
     this.statusEl.className = "gstack-fi-status";
-    this.statusEl.style.display = "none";
+    this.statusEl.classList.add("gstack-hidden");
     this.panel.appendChild(this.statusEl);
-    document.body.appendChild(this.wrap);
+    activeDocument.body.appendChild(this.wrap);
   }
   render(cls, iconClass, icon, message) {
+    const hidden = this.statusEl.classList.contains("gstack-hidden");
     this.statusEl.className = cls;
+    this.statusEl.classList.toggle("gstack-hidden", hidden);
     this.statusEl.replaceChildren();
     if (iconClass !== null) {
-      const el = document.createElement("span");
+      const el = createSpan();
       el.className = iconClass;
-      if (icon)
-        el.textContent = icon;
+      if (icon) el.textContent = icon;
       this.statusEl.appendChild(el);
     }
-    const text = document.createElement("span");
+    const text = createSpan();
     text.textContent = message;
     this.statusEl.appendChild(text);
   }
   setRunning(message) {
     if (this.hideTimer) {
-      clearTimeout(this.hideTimer);
+      window.clearTimeout(this.hideTimer);
       this.hideTimer = null;
     }
-    this.statusEl.style.display = "flex";
     this.statusEl.className = "gstack-fi-status loading";
     this.statusEl.replaceChildren();
-    const spinner = document.createElement("div");
+    const spinner = createDiv();
     spinner.className = "gstack-fi-spinner";
-    const text = document.createElement("span");
+    const text = createSpan();
     text.textContent = message;
     this.statusEl.append(spinner, text);
   }
   setDone(message = "done \u2713") {
     this.render("gstack-fi-status done", "gstack-fi-check", "\u2713", message);
-    this.hideTimer = setTimeout(() => this.destroy(), 2e3);
+    this.hideTimer = window.setTimeout(() => this.destroy(), 2e3);
   }
   setError(message) {
     this.render("gstack-fi-status error", "gstack-fi-x", "\u2715", message);
     this.wrap.addEventListener("click", () => this.destroy(), { once: true });
-    this.hideTimer = setTimeout(() => this.destroy(), 5e3);
+    this.hideTimer = window.setTimeout(() => this.destroy(), 5e3);
   }
   destroy() {
-    if (this.hideTimer)
-      clearTimeout(this.hideTimer);
+    if (this.hideTimer) window.clearTimeout(this.hideTimer);
     this.wrap.remove();
   }
 };
@@ -11089,8 +10219,7 @@ var FloatingInput = class {
 var import_obsidian13 = require("obsidian");
 function advance(cursor, token) {
   const lines = token.split("\n");
-  if (lines.length === 1)
-    return { line: cursor.line, ch: cursor.ch + token.length };
+  if (lines.length === 1) return { line: cursor.line, ch: cursor.ch + token.length };
   return { line: cursor.line + lines.length - 1, ch: lines[lines.length - 1].length };
 }
 async function routeOutput(tokens, ctx, app, getEditor, options = {}) {
@@ -11110,8 +10239,7 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
   let cursor = editor.getCursor();
   let received = 0;
   for await (const token of tokens) {
-    if ((_b = options.signal) == null ? void 0 : _b.aborted)
-      return "stopped";
+    if ((_b = options.signal) == null ? void 0 : _b.aborted) return "stopped";
     received++;
     const current = app.workspace.getActiveFile();
     if ((current == null ? void 0 : current.path) !== ctx.activeNotePath) {
@@ -11126,10 +10254,8 @@ async function routeInline(tokens, ctx, app, getEditor, options) {
     }
     cursor = advance(cursor, token);
   }
-  if ((_c = options.signal) == null ? void 0 : _c.aborted)
-    return "stopped";
-  if (received === 0)
-    new import_obsidian13.Notice("ogstack: the model returned no text");
+  if ((_c = options.signal) == null ? void 0 : _c.aborted) return "stopped";
+  if (received === 0) new import_obsidian13.Notice("ogstack: the model returned no text");
   return "completed";
 }
 async function routeNewNote(tokens, ctx, app, options) {
@@ -11138,13 +10264,11 @@ async function routeNewNote(tokens, ctx, app, options) {
   let cursor = { line: 0, ch: 0 };
   let received = 0;
   for await (const token of tokens) {
-    if ((_a = options.signal) == null ? void 0 : _a.aborted)
-      return "stopped";
+    if ((_a = options.signal) == null ? void 0 : _a.aborted) return "stopped";
     received++;
     if (!editor) {
       const opened = await createOutputNote(ctx, app);
-      if (!opened)
-        return "stopped";
+      if (!opened) return "stopped";
       editor = opened;
       cursor = editor.getCursor();
     }
@@ -11156,10 +10280,8 @@ async function routeNewNote(tokens, ctx, app, options) {
     }
     cursor = advance(cursor, token);
   }
-  if ((_b = options.signal) == null ? void 0 : _b.aborted)
-    return "stopped";
-  if (received === 0)
-    new import_obsidian13.Notice("ogstack: the model returned no text");
+  if ((_b = options.signal) == null ? void 0 : _b.aborted) return "stopped";
+  if (received === 0) new import_obsidian13.Notice("ogstack: the model returned no text");
   return "completed";
 }
 async function createOutputNote(ctx, app) {
@@ -11200,23 +10322,18 @@ var inlineMutex = /* @__PURE__ */ new Map();
 var scoutFailureNotified = false;
 var MAX_DETAIL = 160;
 function extractErrorDetail(body) {
-  if (typeof body !== "string" || !body.trim())
-    return "";
+  if (typeof body !== "string" || !body.trim()) return "";
   const text = body.trim();
   if (text.startsWith("{") || text.startsWith("[")) {
     try {
       const j = JSON.parse(text);
       const pick = (o) => {
-        if (typeof o === "string")
-          return o;
+        if (typeof o === "string") return o;
         if (o && typeof o === "object") {
           const r = o;
-          if (typeof r.message === "string")
-            return r.message;
-          if (r.error !== void 0)
-            return pick(r.error);
-          if (typeof r.detail === "string")
-            return r.detail;
+          if (typeof r.message === "string") return r.message;
+          if (r.error !== void 0) return pick(r.error);
+          if (typeof r.detail === "string") return r.detail;
         }
         return "";
       };
@@ -11238,15 +10355,13 @@ function describeProviderError2(err2, settings, opts = {}) {
   if (opts.timedOut || e.name === "TimeoutError") {
     return "the provider took too long to respond \u2014 try again, or lower the token budget";
   }
-  if (e.name === "AbortError")
-    return "the request was cancelled";
+  if (e.name === "AbortError") return "the request was cancelled";
   const status = typeof e.status === "number" ? e.status : void 0;
   const detail = extractErrorDetail(e.body) || extractErrorDetail(e.message);
   if (status === 401 || status === 403) {
     return `the API key for ${provider} was rejected \u2014 check it in Settings \u2192 ogstack`;
   }
-  if (status === 429)
-    return "the provider is rate limiting requests \u2014 wait a moment and try again";
+  if (status === 429) return "the provider is rate limiting requests \u2014 wait a moment and try again";
   if (status !== void 0 && status >= 500) {
     return `the provider is having trouble right now (HTTP ${status}) \u2014 try again shortly`;
   }
@@ -11256,8 +10371,7 @@ function describeProviderError2(err2, settings, opts = {}) {
   if (provider === "ollama" && (status === 0 || status === void 0)) {
     return `Ollama is not reachable at ${settings.ollamaHost}`;
   }
-  if (detail)
-    return detail;
+  if (detail) return detail;
   return `could not reach ${provider}`;
 }
 function stopNotice(info) {
@@ -11319,10 +10433,8 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
   const external = options.signal;
   const onExternalAbort = () => controller.abort();
   if (external) {
-    if (external.aborted)
-      controller.abort();
-    else
-      external.addEventListener("abort", onExternalAbort, { once: true });
+    if (external.aborted) controller.abort();
+    else external.addEventListener("abort", onExternalAbort, { once: true });
   }
   const signal = controller.signal;
   const setActivity = (_c = options.plugin) == null ? void 0 : _c.setActivity;
@@ -11342,11 +10454,9 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
     const contextOptions = { signal };
     if (liveEditor && viewsActiveNote) {
       const liveText = typeof liveEditor.getValue === "function" ? liveEditor.getValue() : void 0;
-      if (typeof liveText === "string")
-        contextOptions.liveText = liveText;
+      if (typeof liveText === "string") contextOptions.liveText = liveText;
       const selection = typeof liveEditor.getSelection === "function" ? liveEditor.getSelection() : void 0;
-      if (typeof selection === "string" && selection.trim())
-        contextOptions.selection = selection;
+      if (typeof selection === "string" && selection.trim()) contextOptions.selection = selection;
     }
     const ctx = await buildVaultContext(
       app,
@@ -11367,8 +10477,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
       const scoutResults = await scoutContext(ctx.candidates, ctx, app, settings, {
         signal,
         onFailure: (reason) => {
-          if (scoutFailureNotified)
-            return;
+          if (scoutFailureNotified) return;
           scoutFailureNotified = true;
           new import_obsidian14.Notice(
             `ogstack: smart note ranking is unavailable (${clip3(String(reason))}) \u2014 using plain link order. Check \u201CRanking model\u201D in Settings \u2192 ogstack.`
@@ -11402,8 +10511,7 @@ async function runSkill(skill, app, settings, reporter, options = {}) {
       getEditor2,
       { signal }
     );
-    if (stopNote)
-      new import_obsidian14.Notice(stopNote);
+    if (stopNote) new import_obsidian14.Notice(stopNote);
     if (result === "stopped") {
       bar.setError("ogstack: stopped before the reply finished");
       setActivity == null ? void 0 : setActivity("error");
@@ -11465,8 +10573,7 @@ function stringMap(v) {
   const out = {};
   if (v && typeof v === "object" && !Array.isArray(v)) {
     for (const [k, val] of Object.entries(v)) {
-      if (typeof val === "string")
-        out[k] = val;
+      if (typeof val === "string") out[k] = val;
     }
   }
   return out;
@@ -11493,11 +10600,9 @@ function migrateSettings(raw) {
 }
 var LEGACY_SCOUT_MODEL2 = "gemini-2.0-flash-lite";
 function normalizeLegacyScout(settings) {
-  if (settings.scoutModel !== LEGACY_SCOUT_MODEL2)
-    return settings;
+  if (settings.scoutModel !== LEGACY_SCOUT_MODEL2) return settings;
   const effective = settings.scoutProvider === "inherit" || !settings.scoutProvider ? settings.provider : settings.scoutProvider;
-  if (effective !== "gemini" && effective !== "gemini-cli")
-    settings.scoutModel = "";
+  if (effective !== "gemini" && effective !== "gemini-cli") settings.scoutModel = "";
   return settings;
 }
 var PROVIDER_LABELS = {
@@ -11529,8 +10634,7 @@ function modelPlaceholder(provider) {
   return DEFAULT_MODELS[provider] || CLI_PLACEHOLDERS[provider] || "";
 }
 function scoutModelHint(provider) {
-  if (provider === "ollama")
-    return "a small local model such as llama3.2";
+  if (provider === "ollama") return "a small local model such as llama3.2";
   return defaultScoutModel(provider);
 }
 var FAMILY_LABELS = {
@@ -11541,16 +10645,11 @@ var FAMILY_LABELS = {
 };
 function modelFamily(model) {
   const m = model.trim().toLowerCase();
-  if (!m)
-    return null;
-  if (m.startsWith("claude"))
-    return "claude";
-  if (/^(gpt-|chatgpt|codex|o[1-9](-|$))/.test(m))
-    return "openai";
-  if (m.startsWith("gemini"))
-    return "gemini";
-  if (m.startsWith("grok"))
-    return "grok";
+  if (!m) return null;
+  if (m.startsWith("claude")) return "claude";
+  if (/^(gpt-|chatgpt|codex|o[1-9](-|$))/.test(m)) return "openai";
+  if (m.startsWith("gemini")) return "gemini";
+  if (m.startsWith("grok")) return "grok";
   return null;
 }
 function providerFamily(provider) {
@@ -11572,11 +10671,9 @@ function providerFamily(provider) {
 }
 function modelMismatchWarning(provider, model) {
   const fam = modelFamily(model);
-  if (!fam)
-    return null;
+  if (!fam) return null;
   const own = providerFamily(provider);
-  if (own === fam)
-    return null;
+  if (own === fam) return null;
   const name = model.trim();
   if (own === null) {
     return `\u201C${name}\u201D looks like a ${FAMILY_LABELS[fam]} cloud model, but ${PROVIDER_LABELS[provider]} runs local models. Pick a model you have pulled, or clear the field.`;
@@ -11590,8 +10687,7 @@ function isLoopbackHost(hostname) {
 var DEFAULT_OLLAMA_HOST = "http://localhost:11434";
 function validateOllamaHost(raw) {
   const v = raw.trim();
-  if (!v)
-    return { ok: true, value: DEFAULT_OLLAMA_HOST };
+  if (!v) return { ok: true, value: DEFAULT_OLLAMA_HOST };
   if (!/^https?:\/\//i.test(v)) {
     return { ok: false, value: v, message: "Host must start with http:// or https://" };
   }
@@ -11615,8 +10711,7 @@ function parseFolderList(text) {
   const out = [];
   for (const part of text.split(/[,\n]/)) {
     const f = part.trim().replace(/^\/+|\/+$/g, "");
-    if (f && !out.includes(f))
-      out.push(f);
+    if (f && !out.includes(f)) out.push(f);
   }
   return out;
 }
@@ -11629,7 +10724,7 @@ async function pingProvider(makeProvider, describeAs, timeoutMs) {
   let timedOut = false;
   let timer;
   const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => {
+    timer = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
       reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
@@ -11654,8 +10749,7 @@ async function pingProvider(makeProvider, describeAs, timeoutMs) {
   } catch (err2) {
     return { ok: false, level: "err", message: describeProviderError2(err2, describeAs, { timedOut }) };
   } finally {
-    if (timer)
-      clearTimeout(timer);
+    if (timer) window.clearTimeout(timer);
     controller.abort();
     void run.catch(() => void 0);
   }
@@ -11692,20 +10786,17 @@ async function testConnection(settings, cwd, timeoutMs = TEST_TIMEOUT_MS) {
     const r = await pingProvider(() => getProvider(settings, cwd), settings, timeoutMs);
     results.push({ ...r, message: `Main provider: ${r.message}` });
   }
-  if (settings.scoutEnabled)
-    results.push(await testScoutConnection(settings, cwd, timeoutMs));
+  if (settings.scoutEnabled) results.push(await testScoutConnection(settings, cwd, timeoutMs));
   return results;
 }
 var CLI_DESKTOP_NOTE = "Command-line providers (Claude Code, Codex, Gemini CLI) run a program on your computer, so they only work in Obsidian Desktop. On mobile, pick an API provider (Claude, OpenAI, Gemini, Grok) or a reachable Ollama server.";
 function providerChoices(current, withInherit = false) {
   const desktop = isDesktop();
   const out = [];
-  if (withInherit)
-    out.push(["inherit", "Inherit from main provider"]);
+  if (withInherit) out.push(["inherit", "Inherit from main provider"]);
   for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
     if (isCliProvider(value) && !desktop) {
-      if (value === current)
-        out.push([value, `${label} \u2014 desktop only, not available on mobile`]);
+      if (value === current) out.push([value, `${label} \u2014 desktop only, not available on mobile`]);
       continue;
     }
     out.push([value, label]);
@@ -11771,10 +10862,8 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
   }
   // Debounced write: text fields and sliders (audit A70).
   saveSoon() {
-    if (this.plugin.scheduleSaveSettings)
-      this.plugin.scheduleSaveSettings();
-    else
-      void this.plugin.saveSettings();
+    if (this.plugin.scheduleSaveSettings) this.plugin.scheduleSaveSettings();
+    else void this.plugin.saveSettings();
   }
   hide() {
     var _a, _b;
@@ -11794,26 +10883,19 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
       ["", fallback ? `Default (${fallback})` : "Default (the command-line tool picks its own)"]
     ];
     const names = isOllama && listing && !listing.error ? listing.models : modelSuggestions(provider);
-    for (const m of names)
-      options.push([m, m]);
+    for (const m of names) options.push([m, m]);
     const current = opts.current();
-    if (current && !names.includes(current))
-      options.push([current, `${current} (custom)`]);
+    if (current && !names.includes(current)) options.push([current, `${current} (custom)`]);
     let desc = "Suggested models. You can also type any model name in the field above.";
     if (isOllama) {
-      if (!listing)
-        desc = "Press Refresh to list the models installed on your Ollama server. You can also type any model name in the field above.";
-      else if (listing.error)
-        desc = `Could not load the model list: ${listing.error}. Start Ollama and press Refresh, or type a model name above.`;
-      else if (listing.models.length === 0)
-        desc = `No models are installed on ${host} yet. Run \u201Collama pull llama3.2\u201D in a terminal, then press Refresh.`;
-      else
-        desc = `${listing.models.length} model${listing.models.length === 1 ? "" : "s"} installed on ${host}. You can also type any model name above.`;
+      if (!listing) desc = "Press Refresh to list the models installed on your Ollama server. You can also type any model name in the field above.";
+      else if (listing.error) desc = `Could not load the model list: ${listing.error}. Start Ollama and press Refresh, or type a model name above.`;
+      else if (listing.models.length === 0) desc = `No models are installed on ${host} yet. Run \u201Collama pull llama3.2\u201D in a terminal, then press Refresh.`;
+      else desc = `${listing.models.length} model${listing.models.length === 1 ? "" : "s"} installed on ${host}. You can also type any model name above.`;
     }
     setting.setDesc(desc);
     setting.addDropdown((dd) => {
-      for (const [value, label] of options)
-        dd.addOption(value, label);
+      for (const [value, label] of options) dd.addOption(value, label);
       dd.setValue(current);
       dd.onChange((value) => opts.choose(value));
     });
@@ -11841,8 +10923,7 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     var _a;
     try {
       const file = this.app.workspace.getActiveFile();
-      if (!file)
-        return "";
+      if (!file) return "";
       return (_a = await this.app.vault.cachedRead(file)) != null ? _a : "";
     } catch (e) {
       return "";
@@ -11861,8 +10942,7 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     for (const id of Object.keys(PROVIDER_LABELS)) {
       const inUse = id === settings.provider || (scout == null ? void 0 : scout.provider) === id;
       const ready = isCloudProvider(id) && getApiKey(settings, id).trim() !== "";
-      if (inUse || ready)
-        shown.push(id);
+      if (inUse || ready) shown.push(id);
     }
     for (const id of shown) {
       const row = new import_obsidian15.Setting(containerEl).setName(PROVIDER_LABELS[id]);
@@ -11908,8 +10988,7 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     }
     const sizeRow = new import_obsidian15.Setting(containerEl).setName("Request size").setDesc(estimatePrompt(settings).text);
     void this.activeNoteText().then((text) => {
-      if (!text)
-        return;
+      if (!text) return;
       const est = estimatePrompt(settings, text);
       sizeRow.setDesc(est.text);
       sizeRow.settingEl.classList.toggle("mod-warning", est.level !== "ok");
@@ -11946,7 +11025,7 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     const secure = ((_b = (_a = this.plugin).usesSecretStorage) == null ? void 0 : _b.call(_a)) === true;
     const disclaimerEl = containerEl.createEl("p", {
       cls: "gstack-api-disclaimer",
-      text: secure ? "Your API keys are kept in Obsidian's secret storage, not in data.json." : "\u26A0 Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key \u2014 exclude this file if you share the vault."
+      text: secure ? "Your API keys are kept in Obsidian's secret storage, not in data.json." : "\u26A0 Security notice: API keys are stored in plaintext in the plugin's data.json file inside your vault's config folder. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key \u2014 exclude this file if you share the vault."
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
     this.renderKeyStorage(containerEl);
@@ -12050,8 +11129,8 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
       "How much linked-note text (in tokens) is added to each request. When the budget is used up, the lowest-ranked notes are left out. Your active note is always included in full, so a request can be larger than this."
     );
     maxTokensSetting.addSlider((slider) => {
-      const valueEl = maxTokensSetting.settingEl.createEl("span", { text: String(settings.maxTokens) });
-      valueEl.style.marginLeft = "8px";
+      const valueEl = maxTokensSetting.settingEl.createSpan({ text: String(settings.maxTokens) });
+      valueEl.classList.add("gstack-setting-slider-value");
       slider.setLimits(1e3, 16e3, 500).setValue(settings.maxTokens).onChange((value) => {
         valueEl.innerText = String(value);
         settings.maxTokens = value;
@@ -12060,8 +11139,8 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     });
     const outTokensSetting = new import_obsidian15.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply (in tokens). If a reply hits this limit you get a notice that it was cut off. A skill can set its own limit with max_output_tokens in its SKILL.md.");
     outTokensSetting.addSlider((slider) => {
-      const valueEl = outTokensSetting.settingEl.createEl("span", { text: String(settings.maxOutputTokens) });
-      valueEl.style.marginLeft = "8px";
+      const valueEl = outTokensSetting.settingEl.createSpan({ text: String(settings.maxOutputTokens) });
+      valueEl.classList.add("gstack-setting-slider-value");
       slider.setLimits(1024, 32768, 1024).setValue(settings.maxOutputTokens).onChange((value) => {
         valueEl.innerText = String(value);
         settings.maxOutputTokens = value;
@@ -12070,8 +11149,8 @@ var GStackSettingTab = class extends import_obsidian15.PluginSettingTab {
     });
     const decaySetting = new import_obsidian15.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are ranked lower when assembling context.");
     decaySetting.addSlider((slider) => {
-      const valueEl = decaySetting.settingEl.createEl("span", { text: `${settings.contextDecayDays} days` });
-      valueEl.style.marginLeft = "8px";
+      const valueEl = decaySetting.settingEl.createSpan({ text: `${settings.contextDecayDays} days` });
+      valueEl.classList.add("gstack-setting-slider-value");
       slider.setLimits(1, 90, 1).setValue(settings.contextDecayDays).onChange((value) => {
         valueEl.innerText = `${value} days`;
         settings.contextDecayDays = value;
@@ -12310,43 +11389,38 @@ function onboardingSignature(input) {
 }
 function renderOnboarding(container, input, actions) {
   const { steps, complete } = computeOnboarding(input);
-  if (complete)
-    return;
+  if (complete) return;
   const box = container.createDiv({ cls: "gstack-onboarding" });
   box.setAttribute("role", "region");
   box.setAttribute("aria-label", "Getting started");
-  box.createEl("div", { text: "Get started with ogstack", cls: "gstack-onboarding-title" });
+  box.createDiv({ text: "Get started with ogstack", cls: "gstack-onboarding-title" });
   const doneCount = steps.filter((s) => s.done).length;
-  box.createEl("div", { text: `${doneCount} of ${steps.length} done`, cls: "gstack-onboarding-progress" });
+  box.createDiv({ text: `${doneCount} of ${steps.length} done`, cls: "gstack-onboarding-progress" });
   const list = box.createEl("ol", { cls: "gstack-onboarding-steps" });
   list.setAttribute("role", "list");
   steps.forEach((step, i) => {
     const li = list.createEl("li", { cls: "gstack-onboarding-step" + (step.done ? " is-done" : "") });
     li.setAttribute("role", "listitem");
     li.setAttribute("data-step", step.id);
-    li.createEl("span", { text: step.done ? "\u2713" : String(i + 1), cls: "gstack-onboarding-mark" }).setAttribute(
+    li.createSpan({ text: step.done ? "\u2713" : String(i + 1), cls: "gstack-onboarding-mark" }).setAttribute(
       "aria-label",
       step.done ? "Done" : "Not done yet"
     );
     const body = li.createDiv({ cls: "gstack-onboarding-body" });
-    body.createEl("div", { text: step.title, cls: "gstack-onboarding-step-title" });
-    body.createEl("div", { text: step.hint, cls: "gstack-onboarding-hint" });
+    body.createDiv({ text: step.title, cls: "gstack-onboarding-step-title" });
+    body.createDiv({ text: step.hint, cls: "gstack-onboarding-hint" });
     if (step.detail) {
-      const detail = body.createEl("div", { text: step.detail, cls: "gstack-onboarding-detail" });
+      const detail = body.createDiv({ text: step.detail, cls: "gstack-onboarding-detail" });
       detail.setAttribute("role", "status");
     }
     if (!step.done) {
       const btn = body.createEl("button", { text: step.actionLabel, cls: "gstack-onboarding-btn" });
       btn.setAttribute("aria-label", `${step.actionLabel}: ${step.title}`);
-      if (step.id === "connection" && input.connection.state === "testing")
-        btn.disabled = true;
+      if (step.id === "connection" && input.connection.state === "testing") btn.disabled = true;
       btn.addEventListener("click", () => {
-        if (step.id === "credentials")
-          actions.openSettings();
-        else if (step.id === "connection")
-          actions.testConnection();
-        else
-          actions.startChat();
+        if (step.id === "credentials") actions.openSettings();
+        else if (step.id === "connection") actions.testConnection();
+        else actions.startChat();
       });
     }
   });
@@ -12357,8 +11431,7 @@ var import_obsidian16 = require("obsidian");
 var PINNED_GROUP_KEY = "__pinned__";
 function groupLabel(session) {
   var _a;
-  if (session.notePath === SCRATCH_NOTE_PATH)
-    return "No note";
+  if (session.notePath === SCRATCH_NOTE_PATH) return "No note";
   const base = session.noteTitle || ((_a = session.notePath.split("/").pop()) == null ? void 0 : _a.replace(/\.md$/, "")) || "Untitled";
   return session.orphaned ? `${base} (note deleted)` : base;
 }
@@ -12366,12 +11439,10 @@ function groupSessions(sessions) {
   const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt);
   const groups = [];
   const pinned = sorted.filter((s) => s.pinned);
-  if (pinned.length)
-    groups.push({ key: PINNED_GROUP_KEY, label: "Pinned", sessions: pinned });
+  if (pinned.length) groups.push({ key: PINNED_GROUP_KEY, label: "Pinned", sessions: pinned });
   const byNote = /* @__PURE__ */ new Map();
   for (const s of sorted) {
-    if (s.pinned)
-      continue;
+    if (s.pinned) continue;
     let g = byNote.get(s.notePath);
     if (!g) {
       g = { key: `note:${s.notePath}`, label: groupLabel(s), sessions: [] };
@@ -12390,17 +11461,15 @@ function renderSessionList(container, sessions, host, relativeTime3) {
     section.setAttribute("aria-label", group.label);
     const head = section.createEl("button", { cls: "gstack-session-group-head" });
     head.setAttribute("aria-expanded", String(!collapsed));
-    head.createEl("span", { text: collapsed ? "\u25B8" : "\u25BE", cls: "gstack-session-group-chevron" });
-    head.createEl("span", { text: group.label, cls: "gstack-session-group-label" });
-    head.createEl("span", { text: String(group.sessions.length), cls: "gstack-session-group-count" });
+    head.createSpan({ text: collapsed ? "\u25B8" : "\u25BE", cls: "gstack-session-group-chevron" });
+    head.createSpan({ text: group.label, cls: "gstack-session-group-label" });
+    head.createSpan({ text: String(group.sessions.length), cls: "gstack-session-group-count" });
     head.addEventListener("click", () => host.toggleCollapsed(group.key));
-    if (collapsed)
-      continue;
+    if (collapsed) continue;
     const list = section.createDiv({ cls: "gstack-session-list" });
     list.setAttribute("role", "list");
     list.setAttribute("aria-label", group.label);
-    for (const s of group.sessions)
-      renderRow(list, s, host, relativeTime3);
+    for (const s of group.sessions) renderRow(list, s, host, relativeTime3);
   }
 }
 function renderRow(list, session, host, relativeTime3) {
@@ -12414,14 +11483,13 @@ function renderRow(list, session, host, relativeTime3) {
   item.setAttribute("aria-label", `Open chat: ${title2}${live ? " (replying)" : ""}`);
   const info = item.createDiv({ cls: "gstack-session-info" });
   const titleRow = info.createDiv({ cls: "gstack-session-title-row" });
-  const titleEl = titleRow.createEl("div", { text: title2, cls: "gstack-session-title" });
-  if (live)
-    titleRow.createEl("span", { text: "replying\u2026", cls: "gstack-session-live" });
+  const titleEl = titleRow.createDiv({ text: title2, cls: "gstack-session-title" });
+  if (live) titleRow.createSpan({ text: "replying\u2026", cls: "gstack-session-live" });
   const last = session.messages[session.messages.length - 1];
   const preview = live ? "Writing a reply\u2026" : last && last.status === "error" ? `\u2715 ${last.errorText || "The reply failed"}` : store.previewOf(session, 72) || "No messages yet";
-  info.createEl("div", { text: preview, cls: "gstack-session-preview" });
+  info.createDiv({ text: preview, cls: "gstack-session-preview" });
   const meta = item.createDiv({ cls: "gstack-session-meta" });
-  const timeEl = meta.createEl("span", { text: relativeTime3(session.updatedAt), cls: "gstack-session-time" });
+  const timeEl = meta.createSpan({ text: relativeTime3(session.updatedAt), cls: "gstack-session-time" });
   timeEl.title = new Date(session.updatedAt).toLocaleString();
   const actions = meta.createDiv({ cls: "gstack-session-actions" });
   const pin = actions.createEl("button", { cls: "gstack-session-pin" + (session.pinned ? " is-active" : "") });
@@ -12446,10 +11514,9 @@ function renderRow(list, session, host, relativeTime3) {
     host.trash(session.id);
   });
   const startRename = () => {
-    if (item.querySelector(".gstack-session-rename-input"))
-      return;
+    if (item.querySelector(".gstack-session-rename-input")) return;
     host.editing(true);
-    const input = document.createElement("input");
+    const input = createEl("input");
     input.type = "text";
     input.className = "gstack-session-rename-input";
     input.value = title2;
@@ -12459,13 +11526,11 @@ function renderRow(list, session, host, relativeTime3) {
     input.select();
     let finished = false;
     const finish2 = (commit) => {
-      if (finished)
-        return;
+      if (finished) return;
       finished = true;
       host.editing(false);
       const next = input.value.trim();
-      if (commit && next !== title2)
-        void host.rename(session.id, next);
+      if (commit && next !== title2) void host.rename(session.id, next);
       else {
         input.replaceWith(titleEl);
         item.focus();
@@ -12495,8 +11560,7 @@ function renderRow(list, session, host, relativeTime3) {
   item.addEventListener("click", () => host.open(session.id));
   item.addEventListener("keydown", (e) => {
     var _a, _b, _c;
-    if (e.target !== item)
-      return;
+    if (e.target !== item) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       host.open(session.id);
@@ -12558,34 +11622,27 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
   }
   async onOpen() {
     this.storeUnsubscribe = this.plugin.chatStore.onChange(() => {
-      if (this.screen.name === "sessions")
-        this.refreshSessions();
+      if (this.screen.name === "sessions") this.refreshSessions();
     });
     this.registryUnsubscribe = turnRegistryFor(this.plugin.chatStore).onChange(() => {
-      if (this.screen.name === "sessions")
-        this.refreshSessions();
+      if (this.screen.name === "sessions") this.refreshSessions();
     });
-    this.relativeTimeInterval = setInterval(() => {
-      if (this.screen.name !== "sessions")
-        return;
+    this.relativeTimeInterval = window.setInterval(() => {
+      if (this.screen.name !== "sessions") return;
       const root = this.containerEl.children[1];
-      if (!root)
-        return;
+      if (!root) return;
       const sessions = this.plugin.chatStore.getSessions();
       const sessionsById = new Map(sessions.map((s) => [s.id, s]));
       root.querySelectorAll(".gstack-session-item").forEach((item) => {
         const sessionId = item.getAttribute("data-session-id");
         const s = sessionId ? sessionsById.get(sessionId) : null;
         const timeEl = item.querySelector(".gstack-session-time");
-        if (s && timeEl)
-          timeEl.textContent = relativeTime2(s.updatedAt);
+        if (s && timeEl) timeEl.textContent = relativeTime2(s.updatedAt);
       });
     }, 6e4);
-    this.onboardingInterval = setInterval(() => {
-      if (this.screen.name !== "sessions")
-        return;
-      if (onboardingSignature(this.onboardingInput()) !== this.onboardingSig)
-        this.refreshSessions();
+    this.onboardingInterval = window.setInterval(() => {
+      if (this.screen.name !== "sessions") return;
+      if (onboardingSignature(this.onboardingInput()) !== this.onboardingSig) this.refreshSessions();
     }, 3e3);
     await this.render();
   }
@@ -12617,7 +11674,7 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
   // ── Sessions screen ──────────────────────────────────────────
   renderSessionsScreen(root) {
     const header = root.createDiv({ cls: "gstack-chat-header" });
-    header.createEl("span", { text: "ogstack", cls: "gstack-chat-title" });
+    header.createSpan({ text: "ogstack", cls: "gstack-chat-title" });
     const exportBtn = header.createEl("button", { cls: "gstack-chat-icon-btn gstack-export-btn" });
     (0, import_obsidian17.setIcon)(exportBtn, "download");
     exportBtn.title = "Export all chats to a note";
@@ -12626,7 +11683,9 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
     const newBtn = header.createEl("button", { cls: "gstack-chat-icon-btn", text: "+" });
     newBtn.title = "New chat for active note";
     newBtn.setAttribute("aria-label", "Start new chat for active note");
-    newBtn.addEventListener("click", () => this.startNewChat());
+    newBtn.addEventListener("click", () => {
+      void this.startNewChat();
+    });
     const store = this.plugin.chatStore;
     const hadSessions = store.getSessions().length > 0;
     const body = root.createDiv({ cls: "gstack-chat-body" });
@@ -12638,9 +11697,8 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
       search.setAttribute("aria-label", "Search chats");
       search.value = this.query;
       search.addEventListener("input", () => {
-        if (this.searchTimer)
-          clearTimeout(this.searchTimer);
-        this.searchTimer = setTimeout(() => {
+        if (this.searchTimer) window.clearTimeout(this.searchTimer);
+        this.searchTimer = window.setTimeout(() => {
           this.searchTimer = null;
           this.query = search.value;
           this.refreshSessions();
@@ -12665,8 +11723,7 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
   }
   // Rebuilds the list area only, keeping the search box (and its focus) alive.
   refreshSessions() {
-    if (this.screen.name !== "sessions")
-      return;
+    if (this.screen.name !== "sessions") return;
     if (this.editingTitle) {
       this.pendingRefresh = true;
       return;
@@ -12687,24 +11744,20 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
   }
   captureFocus(scope) {
     var _a;
-    const active = document.activeElement;
-    if (!active || !scope.contains(active))
-      return null;
+    const active = activeDocument.activeElement;
+    if (!active || !scope.contains(active)) return null;
     const row = active.closest(".gstack-session-item");
     const id = row == null ? void 0 : row.getAttribute("data-session-id");
-    if (!row || !id)
-      return null;
+    if (!row || !id) return null;
     const cls = active === row ? "" : (_a = Array.from(active.classList).find((c) => c.startsWith("gstack-session-"))) != null ? _a : "";
     return { id, cls };
   }
   restoreFocus(scope, f) {
-    if (!f)
-      return;
+    if (!f) return;
     const row = Array.from(scope.querySelectorAll(".gstack-session-item")).find(
       (el) => el.getAttribute("data-session-id") === f.id
     );
-    if (!row)
-      return;
+    if (!row) return;
     (f.cls && row.querySelector(`.${f.cls}`) || row).focus();
   }
   onboardingInput() {
@@ -12738,7 +11791,7 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
   }
   renderSessionsEmpty(container) {
     const empty = container.createDiv({ cls: "gstack-chat-empty" });
-    empty.createEl("div", { text: "\u2726", cls: "gstack-chat-empty-icon" });
+    empty.createDiv({ text: "\u2726", cls: "gstack-chat-empty-icon" });
     empty.createEl("p", { text: "No conversations yet.", cls: "gstack-chat-empty-title" });
     empty.createEl("p", { text: "Open a note with linked notes, then click + to start a chat about it.", cls: "gstack-chat-empty-sub" });
     const tips = empty.createDiv({ cls: "gstack-chat-empty-tips" });
@@ -12749,8 +11802,8 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
     ];
     for (const [label, desc] of rows) {
       const row = tips.createDiv({ cls: "gstack-chat-tip-row" });
-      row.createEl("span", { text: label, cls: "gstack-chat-tip-label" });
-      row.createEl("span", { text: desc, cls: "gstack-chat-tip-desc" });
+      row.createSpan({ text: label, cls: "gstack-chat-tip-label" });
+      row.createSpan({ text: desc, cls: "gstack-chat-tip-desc" });
     }
   }
   // Chats whose note was deleted are never removed automatically (A18): the
@@ -12766,7 +11819,7 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
     const banner = container.createDiv({ cls: "gstack-orphan-banner" });
     banner.setAttribute("role", "region");
     banner.setAttribute("aria-label", "Chats for deleted notes");
-    banner.createEl("div", { text: `${n} ${noun} to notes that no longer exist.`, cls: "gstack-orphan-text" });
+    banner.createDiv({ text: `${n} ${noun} to notes that no longer exist.`, cls: "gstack-orphan-text" });
     const actions = banner.createDiv({ cls: "gstack-orphan-actions" });
     if (!this.orphanConfirm) {
       const btn = actions.createEl("button", { text: "Clean up chats for deleted notes", cls: "gstack-orphan-btn" });
@@ -12776,7 +11829,7 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
       });
       return;
     }
-    banner.createEl("div", {
+    banner.createDiv({
       text: `Permanently delete ${n} ${n === 1 ? "chat" : "chats"}? This cannot be undone.`,
       cls: "gstack-orphan-confirm"
     });
@@ -12801,10 +11854,8 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
       isLive: (id) => turnRegistryFor(store).isBusy(id),
       isCollapsed: (key) => this.collapsed.has(key),
       toggleCollapsed: (key) => {
-        if (this.collapsed.has(key))
-          this.collapsed.delete(key);
-        else
-          this.collapsed.add(key);
+        if (this.collapsed.has(key)) this.collapsed.delete(key);
+        else this.collapsed.add(key);
         this.refreshSessions();
       },
       open: (id) => this.openSession(id),
@@ -12825,34 +11876,30 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
     var _a;
     const store = this.plugin.chatStore;
     const session = store.getSession(id);
-    if (!session)
-      return;
+    if (!session) return;
     const title2 = store.getDisplayTitle(session);
     (_a = turnRegistryFor(store).get(id)) == null ? void 0 : _a.stop("user");
     const token = await store.trashSession(id);
-    if (!token)
-      return;
+    if (!token) return;
     const toastId = ++this.toastSeq;
-    const timer = setTimeout(() => this.dismissToast(toastId), TOAST_MS);
+    const timer = window.setTimeout(() => this.dismissToast(toastId), TOAST_MS);
     this.toasts.push({ id: toastId, message: `Deleted "${title2}"`, token, timer });
     this.renderToasts();
   }
   dismissToast(id) {
     const t = this.toasts.find((x) => x.id === id);
-    if (t)
-      clearTimeout(t.timer);
+    if (t) window.clearTimeout(t.timer);
     this.toasts = this.toasts.filter((x) => x.id !== id);
     this.renderToasts();
   }
   renderToasts() {
     var _a;
     const el = (_a = this.shell) == null ? void 0 : _a.toastEl;
-    if (!el)
-      return;
+    if (!el) return;
     el.empty();
     for (const t of this.toasts) {
       const row = el.createDiv({ cls: "gstack-toast" });
-      row.createEl("span", { text: t.message, cls: "gstack-toast-text" });
+      row.createSpan({ text: t.message, cls: "gstack-toast-text" });
       const undo = row.createEl("button", { text: "Undo", cls: "gstack-toast-btn" });
       undo.setAttribute("aria-label", `Undo: ${t.message}`);
       undo.addEventListener("click", () => void this.undoDelete(t.id));
@@ -12863,12 +11910,10 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
   }
   async undoDelete(toastId) {
     const t = this.toasts.find((x) => x.id === toastId);
-    if (!t)
-      return;
+    if (!t) return;
     this.dismissToast(toastId);
     const restored = await this.plugin.chatStore.restoreSession(t.token);
-    if (!restored)
-      new import_obsidian17.Notice("Too late to undo: that chat is gone.");
+    if (!restored) new import_obsidian17.Notice("Too late to undo: that chat is gone.");
   }
   // Writes every chat to one note in _agent/ (clipboard if the vault write fails).
   async exportAllChats() {
@@ -12881,12 +11926,10 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
     const vault = this.plugin.app.vault;
     try {
       const folder = "_agent";
-      if (!await vault.adapter.exists(folder))
-        await vault.adapter.mkdir(folder);
+      if (!await vault.adapter.exists(folder)) await vault.adapter.mkdir(folder);
       const stamp = localDate(/* @__PURE__ */ new Date());
       let path = `${folder}/chats-export-${stamp}.md`;
-      for (let n = 2; await vault.adapter.exists(path); n++)
-        path = `${folder}/chats-export-${stamp}-${n}.md`;
+      for (let n = 2; await vault.adapter.exists(path); n++) path = `${folder}/chats-export-${stamp}-${n}.md`;
       await vault.create(path, text);
       new import_obsidian17.Notice(`Exported chats to ${path}`);
       return path;
@@ -12910,8 +11953,7 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
     }
   }
   async runConnectionTest() {
-    if (this.connection.state === "testing")
-      return;
+    if (this.connection.state === "testing") return;
     this.connection = { state: "testing" };
     this.refreshSessions();
     let next;
@@ -12953,21 +11995,17 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
         void this.render();
       }
     });
-    if (screen.name === "chat")
-      void this.embeddedBar.setSession(screen.sessionId);
-    else
-      void this.embeddedBar.startDraft(screen.notePath, screen.noteTitle);
+    if (screen.name === "chat") void this.embeddedBar.setSession(screen.sessionId);
+    else void this.embeddedBar.startDraft(screen.notePath, screen.noteTitle);
   }
   // A narrow sidebar gets `gstack-narrow` so CSS can collapse toolbar labels (A42).
   observeWidth(hostEl) {
     var _a, _b;
     const apply = (width) => {
-      if (width > 0)
-        hostEl.classList.toggle("gstack-narrow", width < NARROW_WIDTH_PX);
+      if (width > 0) hostEl.classList.toggle("gstack-narrow", width < NARROW_WIDTH_PX);
     };
     apply((_b = (_a = hostEl.getBoundingClientRect) == null ? void 0 : _a.call(hostEl).width) != null ? _b : 0);
-    if (typeof ResizeObserver === "undefined")
-      return;
+    if (typeof ResizeObserver === "undefined") return;
     this.hostObserver = new ResizeObserver((entries) => {
       var _a2, _b2, _c;
       const w = (_c = (_b2 = (_a2 = entries[0]) == null ? void 0 : _a2.contentRect) == null ? void 0 : _b2.width) != null ? _c : hostEl.getBoundingClientRect().width;
@@ -13015,19 +12053,18 @@ var OgstackSidebarView = class extends import_obsidian17.ItemView {
     (_b = this.registryUnsubscribe) == null ? void 0 : _b.call(this);
     this.registryUnsubscribe = null;
     if (this.relativeTimeInterval) {
-      clearInterval(this.relativeTimeInterval);
+      window.clearInterval(this.relativeTimeInterval);
       this.relativeTimeInterval = null;
     }
     if (this.onboardingInterval) {
-      clearInterval(this.onboardingInterval);
+      window.clearInterval(this.onboardingInterval);
       this.onboardingInterval = null;
     }
     if (this.searchTimer) {
-      clearTimeout(this.searchTimer);
+      window.clearTimeout(this.searchTimer);
       this.searchTimer = null;
     }
-    for (const t of this.toasts)
-      clearTimeout(t.timer);
+    for (const t of this.toasts) window.clearTimeout(t.timer);
     this.toasts = [];
     this.shell = null;
   }
@@ -13041,14 +12078,10 @@ function relativeTime2(ts) {
   const m = Math.floor(diff / 6e4);
   const h = Math.floor(diff / 36e5);
   const d = Math.floor(diff / 864e5);
-  if (m < 1)
-    return "just now";
-  if (m < 60)
-    return `${m}m ago`;
-  if (h < 24)
-    return `${h}h ago`;
-  if (d < 7)
-    return `${d}d ago`;
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  if (h < 24) return `${h}h ago`;
+  if (d < 7) return `${d}d ago`;
   return new Date(ts).toLocaleDateString();
 }
 
@@ -13135,30 +12168,24 @@ function hasEmptyToolSet(skill) {
   const list = skill.allowedTools;
   return !!list && list.length > 0 && unknownToolNames(skill).length === list.length;
 }
-var FRONTMATTER_RX = /^﻿?---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/;
+var FRONTMATTER_RX = /^\uFEFF?---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/;
 function diagnoseFrontmatter(content) {
   var _a;
   const match = content.match(FRONTMATTER_RX);
-  if (!match)
-    return ["no-frontmatter"];
+  if (!match) return ["no-frontmatter"];
   const parsed = parseYamlFrontmatter((_a = match[1]) != null ? _a : "");
-  if (!parsed)
-    return ["invalid-yaml"];
+  if (!parsed) return ["invalid-yaml"];
   const problems = [];
-  if (!parsed.name)
-    problems.push("missing-name");
-  if (!parsed.description)
-    problems.push("missing-description");
+  if (!parsed.name) problems.push("missing-name");
+  if (!parsed.description) problems.push("missing-description");
   return problems;
 }
 function parseFrontmatter(content) {
   var _a;
   const match = content.match(FRONTMATTER_RX);
-  if (!match)
-    return null;
+  if (!match) return null;
   const parsed = parseYamlFrontmatter((_a = match[1]) != null ? _a : "");
-  if (!parsed)
-    return null;
+  if (!parsed) return null;
   const fm = {};
   const known = [
     "name",
@@ -13186,8 +12213,7 @@ function parseFrontmatter(content) {
     "max-output-tokens": "max_output_tokens"
   };
   for (const k of known) {
-    if (k in parsed)
-      fm[k] = parsed[k];
+    if (k in parsed) fm[k] = parsed[k];
   }
   for (const [alias, canonical] of Object.entries(aliases)) {
     if (alias in parsed && !(canonical in fm)) {
@@ -13234,24 +12260,17 @@ function parseSKILL(content, sourcePath) {
     maxRounds,
     sourcePath
   };
-  if ((_a = fm.provider) == null ? void 0 : _a.trim())
-    skill.provider = fm.provider.trim();
-  if ((_b = fm.model) == null ? void 0 : _b.trim())
-    skill.model = fm.model.trim();
-  if (!isNaN(maxOutRaw) && maxOutRaw > 0)
-    skill.maxOutputTokens = Math.min(maxOutRaw, MAX_OUTPUT_TOKENS_CEILING);
-  if ((_c = fm.version) == null ? void 0 : _c.trim())
-    skill.version = fm.version.trim();
-  if ((_d = fm.source) == null ? void 0 : _d.trim())
-    skill.source = fm.source.trim();
+  if ((_a = fm.provider) == null ? void 0 : _a.trim()) skill.provider = fm.provider.trim();
+  if ((_b = fm.model) == null ? void 0 : _b.trim()) skill.model = fm.model.trim();
+  if (!isNaN(maxOutRaw) && maxOutRaw > 0) skill.maxOutputTokens = Math.min(maxOutRaw, MAX_OUTPUT_TOKENS_CEILING);
+  if ((_c = fm.version) == null ? void 0 : _c.trim()) skill.version = fm.version.trim();
+  if ((_d = fm.source) == null ? void 0 : _d.trim()) skill.source = fm.source.trim();
   return skill;
 }
 function parseAllowedTools(raw) {
-  if (!raw)
-    return null;
+  if (!raw) return null;
   const stripped = raw.trim().replace(/^\[|\]$/g, "");
-  if (!stripped)
-    return null;
+  if (!stripped) return null;
   const tools = stripped.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
   return tools.length > 0 ? tools : null;
 }
@@ -13262,8 +12281,7 @@ function pathDepth(path) {
 }
 function compareSkillPaths(a, b) {
   const d = pathDepth(a) - pathDepth(b);
-  if (d !== 0)
-    return d;
+  if (d !== 0) return d;
   return a < b ? -1 : a > b ? 1 : 0;
 }
 function resolveDuplicates(entries) {
@@ -13279,12 +12297,12 @@ function resolveDuplicates(entries) {
   const collisions = /* @__PURE__ */ new Map();
   for (const [name, list] of byName) {
     winners.push(list[0]);
-    if (list.length > 1)
-      collisions.set(name, list.map((e) => e.path));
+    if (list.length > 1) collisions.set(name, list.map((e) => e.path));
   }
   return { winners, collisions };
 }
 function createSkillLoader(app, pluginDir, registrar, host) {
+  void pluginDir;
   const registeredSkills = /* @__PURE__ */ new Map();
   const unregisterFns = /* @__PURE__ */ new Map();
   const builtinNames = /* @__PURE__ */ new Set();
@@ -13294,9 +12312,8 @@ function createSkillLoader(app, pluginDir, registrar, host) {
   let queue = Promise.resolve();
   let debounceTimer = null;
   function debounce(fn) {
-    if (debounceTimer)
-      clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(fn, DEBOUNCE_MS);
+    if (debounceTimer) window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(fn, DEBOUNCE_MS);
   }
   function unregisterSkill(name) {
     const fn = unregisterFns.get(name);
@@ -13335,8 +12352,7 @@ function createSkillLoader(app, pluginDir, registrar, host) {
       try {
         const content = await app.vault.adapter.read(filePath);
         const skill = parseSKILL(content, filePath);
-        if (!skill)
-          continue;
+        if (!skill) continue;
         if (!isSafeSkillName(skill.name)) {
           console.warn(`ogstack: skipping skill with unsafe name "${skill.name}" at ${filePath}`);
           issues.push(`skill "${skill.name}" (${filePath}) has an unsafe name; use letters, digits, - and _ (max 40)`);
@@ -13358,12 +12374,10 @@ function createSkillLoader(app, pluginDir, registrar, host) {
     const newCollisions = /* @__PURE__ */ new Map();
     for (const { name, content } of BUILTIN_SKILL_FILES) {
       const skill = parseSKILL(content, name);
-      if (!skill)
-        continue;
+      if (!skill) continue;
       skill.sourcePath = "built-in";
       builtinNames.add(skill.name);
-      if (!disabled.has(skill.name))
-        desired.set(skill.name, skill);
+      if (!disabled.has(skill.name)) desired.set(skill.name, skill);
     }
     const customs = await readCustomSkills(issues);
     const { winners, collisions: dupes } = resolveDuplicates(customs);
@@ -13382,8 +12396,7 @@ function createSkillLoader(app, pluginDir, registrar, host) {
         );
         continue;
       }
-      if (disabled.has(w.name))
-        continue;
+      if (disabled.has(w.name)) continue;
       desired.set(w.name, w.skill);
     }
     collisions = newCollisions;
@@ -13397,22 +12410,17 @@ function createSkillLoader(app, pluginDir, registrar, host) {
       }
     }
     for (const name of [...registeredSkills.keys()]) {
-      if (!desired.has(name))
-        unregisterSkill(name);
+      if (!desired.has(name)) unregisterSkill(name);
     }
     for (const [name, skill] of desired) {
       const existing = registeredSkills.get(name);
-      if (existing && JSON.stringify(existing) === JSON.stringify(skill))
-        continue;
-      if (existing)
-        unregisterSkill(name);
+      if (existing && JSON.stringify(existing) === JSON.stringify(skill)) continue;
+      if (existing) unregisterSkill(name);
       registerSkill(skill);
     }
     const fresh = issues.filter((m) => !notified.has(m));
-    for (const m of fresh)
-      notified.add(m);
-    if (fresh.length > 0)
-      new import_obsidian18.Notice(`ogstack: ${fresh.join("\n")}`);
+    for (const m of fresh) notified.add(m);
+    if (fresh.length > 0) new import_obsidian18.Notice(`ogstack: ${fresh.join("\n")}`);
   }
   function enqueue() {
     const run = queue.then(() => reconcile());
@@ -13420,10 +12428,8 @@ function createSkillLoader(app, pluginDir, registrar, host) {
     return run;
   }
   function onVaultEvent(path, isModify) {
-    if (!started || typeof path !== "string")
-      return;
-    if (!isSkillRelatedPath(path, isModify))
-      return;
+    if (!started || typeof path !== "string") return;
+    if (!isSkillRelatedPath(path, isModify)) return;
     debounce(() => {
       void enqueue().catch((err2) => console.warn("ogstack: skill reload failed", err2));
     });
@@ -13448,8 +12454,7 @@ function createSkillLoader(app, pluginDir, registrar, host) {
       return collisions;
     },
     destroy() {
-      if (debounceTimer)
-        clearTimeout(debounceTimer);
+      if (debounceTimer) window.clearTimeout(debounceTimer);
       app.vault.offref(watcherRef);
       app.vault.offref(modifyRef);
       app.vault.offref(deleteRef);
@@ -13460,10 +12465,8 @@ function createSkillLoader(app, pluginDir, registrar, host) {
 function isSkillRelatedPath(path, isModify = false) {
   const inFolder = path === CUSTOM_SKILLS_FOLDER || path.startsWith(CUSTOM_SKILLS_FOLDER + "/");
   const isSkillMd = path === "SKILL.md" || path.endsWith("/SKILL.md");
-  if (!inFolder && !isSkillMd)
-    return false;
-  if (isModify && !path.toLowerCase().endsWith(".md"))
-    return false;
+  if (!inFolder && !isSkillMd) return false;
+  if (isModify && !path.toLowerCase().endsWith(".md")) return false;
   return true;
 }
 async function listSkillFiles(app, folder = CUSTOM_SKILLS_FOLDER) {
@@ -13473,8 +12476,7 @@ async function listSkillFiles(app, folder = CUSTOM_SKILLS_FOLDER) {
 var MAX_SKILL_DEPTH = 5;
 async function discoverSkillFiles(app, folder, depth) {
   const out = [];
-  if (depth > MAX_SKILL_DEPTH)
-    return out;
+  if (depth > MAX_SKILL_DEPTH) return out;
   let listing;
   try {
     listing = await app.vault.adapter.list(folder);
@@ -13483,8 +12485,7 @@ async function discoverSkillFiles(app, folder, depth) {
   }
   for (const filePath of listing.files) {
     const lower = filePath.toLowerCase();
-    if (!lower.endsWith(".md"))
-      continue;
+    if (!lower.endsWith(".md")) continue;
     if (depth === 0) {
       out.push(filePath);
     } else if (lower.endsWith("/skill.md")) {
@@ -13505,8 +12506,7 @@ var import_obsidian19 = require("obsidian");
 function toHex(buf) {
   const bytes = new Uint8Array(buf);
   let out = "";
-  for (let i = 0; i < bytes.length; i++)
-    out += bytes[i].toString(16).padStart(2, "0");
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
   return out;
 }
 function utf8Bytes(text) {
@@ -13514,8 +12514,7 @@ function utf8Bytes(text) {
 }
 function subtle() {
   const s = typeof crypto !== "undefined" ? crypto.subtle : void 0;
-  if (!s)
-    throw new Error("Web Crypto is not available in this environment");
+  if (!s) throw new Error("Web Crypto is not available in this environment");
   return s;
 }
 async function sha256Hex(data) {
@@ -13551,18 +12550,13 @@ function isSafeVaultPath(p) {
   return typeof p === "string" && p.startsWith(`${AGENT_ROOT}/`) && p.length <= 400 && REPO_PATH_RX.test(p) && !p.includes("..");
 }
 function parseFile(raw) {
-  if (!raw || typeof raw !== "object")
-    return null;
+  if (!raw || typeof raw !== "object") return null;
   const f = raw;
-  if (typeof f.name !== "string" || !isSafeRepoPath(f.path) || !isSafeVaultPath(f.installedPath))
-    return null;
-  if (typeof f.sha256 !== "string" || !HEX64_RX.test(f.sha256))
-    return null;
+  if (typeof f.name !== "string" || !isSafeRepoPath(f.path) || !isSafeVaultPath(f.installedPath)) return null;
+  if (typeof f.sha256 !== "string" || !HEX64_RX.test(f.sha256)) return null;
   const blob = f.blobSha === null || f.blobSha === void 0 ? null : f.blobSha;
-  if (blob !== null && !isFullSha(blob))
-    return null;
-  if (!isFullSha(f.commit) || typeof f.installedAt !== "string")
-    return null;
+  if (blob !== null && !isFullSha(blob)) return null;
+  if (!isFullSha(f.commit) || typeof f.installedAt !== "string") return null;
   return {
     name: f.name,
     path: f.path,
@@ -13581,22 +12575,16 @@ function parseManifest(text) {
   } catch (e) {
     return null;
   }
-  if (!raw || typeof raw !== "object")
-    return null;
+  if (!raw || typeof raw !== "object") return null;
   const m = raw;
-  if (m.version !== MANIFEST_VERSION)
-    return null;
-  if (!isRepoSlug(m.repo))
-    return null;
-  if (!isFullSha(m.commit))
-    return null;
-  if (!Array.isArray(m.files))
-    return null;
+  if (m.version !== MANIFEST_VERSION) return null;
+  if (!isRepoSlug(m.repo)) return null;
+  if (!isFullSha(m.commit)) return null;
+  if (!Array.isArray(m.files)) return null;
   const files = [];
   for (const f of m.files) {
     const parsed = parseFile(f);
-    if (parsed)
-      files.push(parsed);
+    if (parsed) files.push(parsed);
   }
   return {
     version: MANIFEST_VERSION,
@@ -13609,10 +12597,8 @@ function parseManifest(text) {
 function mergeManifest(prev, repo, commit, written, now) {
   const keep = prev && prev.repo === repo ? prev.files : [];
   const byPath = /* @__PURE__ */ new Map();
-  for (const f of keep)
-    byPath.set(f.installedPath, f);
-  for (const f of written)
-    byPath.set(f.installedPath, f);
+  for (const f of keep) byPath.set(f.installedPath, f);
+  for (const f of written) byPath.set(f.installedPath, f);
   const files = [...byPath.values()].sort((a, b) => a.installedPath.localeCompare(b.installedPath));
   return { version: MANIFEST_VERSION, repo, commit, installedAt: now, files };
 }
@@ -13621,8 +12607,7 @@ function serializeManifest(m) {
 }
 async function readManifest(adapter, manifestPath) {
   try {
-    if (!await adapter.exists(manifestPath))
-      return null;
+    if (!await adapter.exists(manifestPath)) return null;
     return parseManifest(await adapter.read(manifestPath));
   } catch (e) {
     return null;
@@ -13646,11 +12631,9 @@ async function findManifestFor(adapter, filePath, cache) {
     }
     if (manifest) {
       const entry2 = manifest.files.find((f) => f.installedPath === filePath);
-      if (entry2)
-        return { manifestPath, manifest, entry: entry2 };
+      if (entry2) return { manifestPath, manifest, entry: entry2 };
     }
-    if (dir === AGENT_ROOT)
-      break;
+    if (dir === AGENT_ROOT) break;
     dir = dirname(dir);
   }
   return null;
@@ -13667,10 +12650,8 @@ function describeManifestPlan(opts) {
 
 // src/skills/github.ts
 function assertRepo(repo, sha) {
-  if (!isRepoSlug(repo))
-    throw new Error("invalid repository name");
-  if (!isFullSha(sha))
-    throw new Error("a full 40-character commit SHA is required");
+  if (!isRepoSlug(repo)) throw new Error("invalid repository name");
+  if (!isFullSha(sha)) throw new Error("a full 40-character commit SHA is required");
 }
 async function fetchRepoTree(repo, sha) {
   assertRepo(repo, sha);
@@ -13679,14 +12660,12 @@ async function fetchRepoTree(repo, sha) {
     headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
   });
   const body = res.json;
-  if (!body || !Array.isArray(body.tree))
-    throw new Error("unexpected GitHub response");
+  if (!body || !Array.isArray(body.tree)) throw new Error("unexpected GitHub response");
   return body.tree;
 }
 async function fetchRepoFile(repo, sha, path) {
   assertRepo(repo, sha);
-  if (!isSafeRepoPath(path))
-    throw new Error("unsafe file path");
+  if (!isSafeRepoPath(path)) throw new Error("unsafe file path");
   const res = await (0, import_obsidian19.requestUrl)({ url: `https://raw.githubusercontent.com/${repo}/${sha}/${path}` });
   const buf = res.arrayBuffer;
   if (buf && typeof buf.byteLength === "number") {
@@ -13695,8 +12674,7 @@ async function fetchRepoFile(repo, sha, path) {
   return res.text;
 }
 async function checkBlob(content, expected) {
-  if (!expected)
-    return "unverified";
+  if (!expected) return "unverified";
   return await gitBlobSha(content) === expected ? "ok" : "mismatch";
 }
 
@@ -13718,14 +12696,11 @@ function planGstackInstall(tree) {
   let skipped = 0;
   let total = 0;
   for (const e of tree) {
-    if (e.type !== "blob" || !e.path.endsWith("/SKILL.md") || e.path === "SKILL.md")
-      continue;
-    if (e.path.startsWith("test/"))
-      continue;
+    if (e.type !== "blob" || !e.path.endsWith("/SKILL.md") || e.path === "SKILL.md") continue;
+    if (e.path.startsWith("test/")) continue;
     const parts = e.path.split("/");
     const name = (_a = parts[parts.length - 2]) != null ? _a : "";
-    if (GSTACK_RESERVED.has(name))
-      continue;
+    if (GSTACK_RESERVED.has(name)) continue;
     const size = typeof e.size === "number" ? e.size : 0;
     if (!SKILL_NAME_RX2.test(name) || !SAFE_PATH_RX.test(e.path) || e.path.includes("..") || size > GSTACK_MAX_SKILL_BYTES || entries.length >= GSTACK_MAX_SKILLS || total + size > GSTACK_MAX_TOTAL_BYTES) {
       skipped++;
@@ -13733,8 +12708,7 @@ function planGstackInstall(tree) {
     }
     total += size;
     const entry2 = { path: e.path, name, size };
-    if (typeof e.sha === "string" && /^[0-9a-f]{40}$/.test(e.sha))
-      entry2.sha = e.sha;
+    if (typeof e.sha === "string" && /^[0-9a-f]{40}$/.test(e.sha)) entry2.sha = e.sha;
     entries.push(entry2);
   }
   entries.sort((a, b) => a.path.localeCompare(b.path));
@@ -13742,11 +12716,9 @@ function planGstackInstall(tree) {
 }
 function parseSkillName(content) {
   const m = content.match(/^---\r?\n[\s\S]*?^name:\s*(.+?)\s*$/m);
-  if (!m)
-    return null;
+  if (!m) return null;
   const name = m[1].trim().replace(/^["']|["']$/g, "");
-  if (GSTACK_RESERVED.has(name) || !SKILL_NAME_RX2.test(name))
-    return null;
+  if (GSTACK_RESERVED.has(name) || !SKILL_NAME_RX2.test(name)) return null;
   return name;
 }
 async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
@@ -13767,7 +12739,7 @@ function describeGstackInstall(plan, commit = GSTACK_PINNED_SHA) {
 async function writeGstackSkills(app, entries, fetchText = fetchGstackFile, opts = {}) {
   var _a, _b;
   const commit = (_a = opts.commit) != null ? _a : GSTACK_PINNED_SHA;
-  const now = (_b = opts.now) != null ? _b : () => (/* @__PURE__ */ new Date()).toISOString();
+  const now = (_b = opts.now) != null ? _b : (() => (/* @__PURE__ */ new Date()).toISOString());
   const adapter = app.vault.adapter;
   if (!await adapter.exists(GSTACK_FOLDER)) {
     try {
@@ -13827,8 +12799,7 @@ async function writeGstackSkills(app, entries, fetchText = fetchGstackFile, opts
   return { written, skipped, mismatched, files };
 }
 async function saveGstackManifest(app, files, commit = GSTACK_PINNED_SHA, now = (/* @__PURE__ */ new Date()).toISOString()) {
-  if (files.length === 0)
-    return;
+  if (files.length === 0) return;
   const adapter = app.vault.adapter;
   const prev = await readManifest(adapter, GSTACK_MANIFEST_PATH);
   await writeManifest(adapter, GSTACK_MANIFEST_PATH, mergeManifest(prev, GSTACK_REPO_SLUG, commit, files, now));
@@ -13854,34 +12825,26 @@ var SKIP_BASENAMES = /* @__PURE__ */ new Set([
 ]);
 function githubUrlToRaw(url) {
   const blobMatch = url.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)\/blob\/(.+)$/);
-  if (blobMatch)
-    return `https://raw.githubusercontent.com/${blobMatch[1]}/${blobMatch[2]}`;
-  if (url.startsWith("https://raw.githubusercontent.com/"))
-    return url;
+  if (blobMatch) return `https://raw.githubusercontent.com/${blobMatch[1]}/${blobMatch[2]}`;
+  if (url.startsWith("https://raw.githubusercontent.com/")) return url;
   return null;
 }
 function repoOwnerFromUrl(url) {
   const m = url.match(/github\.com\/([^/]+\/[^/]+?)(?:\.git)?(?:[/?#]|$)/);
-  if (!m)
-    return null;
+  if (!m) return null;
   return m[1];
 }
 function classifyGithubUrl(url) {
-  if (!url)
-    return "unknown";
-  if (githubUrlToRaw(url))
-    return "file";
-  if (repoOwnerFromUrl(url))
-    return "repo";
+  if (!url) return "unknown";
+  if (githubUrlToRaw(url)) return "file";
+  if (repoOwnerFromUrl(url)) return "repo";
   return "unknown";
 }
 function isLikelySkillPath(path) {
   const filename = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   const basename3 = filename.replace(/\.md$/, "");
-  if (SKIP_BASENAMES.has(basename3))
-    return false;
-  if (filename === "skill.md")
-    return true;
+  if (SKIP_BASENAMES.has(basename3)) return false;
+  if (filename === "skill.md") return true;
   return filename.endsWith(".md");
 }
 var SCAN_CAP = 100;
@@ -13900,7 +12863,7 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
     this.onImported = onImported;
   }
   later(fn, ms) {
-    this.timers.push(setTimeout(fn, ms));
+    this.timers.push(window.setTimeout(fn, ms));
   }
   onOpen() {
     const { contentEl } = this;
@@ -13917,13 +12880,13 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
     });
     urlInput.type = "text";
     const status = contentEl.createEl("p", { cls: "gstack-import-status" });
-    const previewEl = contentEl.createEl("div", { cls: "gstack-import-preview" });
-    const btnRow = contentEl.createEl("div", { cls: "gstack-import-btn-row" });
+    const previewEl = contentEl.createDiv({ cls: "gstack-import-preview" });
+    const btnRow = contentEl.createDiv({ cls: "gstack-import-btn-row" });
     const btnImport = btnRow.createEl("button", { text: "Import", cls: "gstack-import-btn mod-cta" });
     const btnPickFiles = btnRow.createEl("button", { text: "Import local files\u2026", cls: "gstack-import-btn" });
     btnPickFiles.title = "Pick one or more SKILL.md files from disk";
     const btnCancelScan = btnRow.createEl("button", { text: "Cancel scan", cls: "gstack-import-btn" });
-    btnCancelScan.style.display = "none";
+    btnCancelScan.classList.add("gstack-hidden");
     const fileInput = btnRow.createEl("input", {
       attr: { type: "file", multiple: "true", accept: ".md,text/markdown" },
       cls: "gstack-hidden"
@@ -13937,109 +12900,107 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
       status.textContent = msg;
     };
     const showCancel = (on) => {
-      btnCancelScan.style.display = on ? "" : "none";
+      btnCancelScan.classList.toggle("gstack-hidden", !on);
     };
     const updateBtnLabel = () => {
       const kind = classifyGithubUrl(urlInput.value.trim());
       btnImport.textContent = kind === "file" ? "Import this file" : kind === "repo" ? "Scan repo for skills" : "Import";
     };
     urlInput.addEventListener("input", updateBtnLabel);
-    fileInput.addEventListener("change", async () => {
-      var _a;
-      const files = Array.from((_a = fileInput.files) != null ? _a : []);
-      if (files.length === 0)
-        return;
-      btnImport.disabled = true;
-      btnPickFiles.disabled = true;
-      previewEl.empty();
-      setStatus(`Reading ${files.length} file${files.length === 1 ? "" : "s"}\u2026`);
-      try {
-        const imported = await this.importLocalFiles(files, previewEl);
-        if (imported.cancelled) {
-          setStatus("Cancelled \u2014 nothing was imported.");
-        } else if (imported.ok === 0 && imported.errors.length > 0) {
-          setStatus(`No skills imported. ${imported.errors[0]}`);
-        } else {
-          const tail = imported.errors.length > 0 ? ` \xB7 ${imported.errors.length} skipped` : "";
-          setStatus(`\u2713 Imported ${imported.ok} skill${imported.ok === 1 ? "" : "s"} \u2192 ${AGENT_FOLDER2}/${tail}`);
-          if (imported.ok > 0)
-            this.onImported();
-          if (imported.errors.length === 0)
-            this.later(() => this.close(), 1800);
-        }
-        if (imported.errors.length > 0) {
-          const errList = previewEl.createDiv({ cls: "gstack-import-error-list" });
-          errList.createEl("div", { text: "Skipped files:", cls: "gstack-import-error-header" });
-          for (const e of imported.errors)
-            errList.createEl("div", { text: `\u2022 ${e}`, cls: "gstack-import-error-item" });
-        }
-      } finally {
-        btnImport.disabled = false;
-        btnPickFiles.disabled = false;
-        fileInput.value = "";
-      }
-    });
-    btnImport.addEventListener("click", async () => {
-      const url = urlInput.value.trim();
-      if (!url) {
-        setStatus("Paste a GitHub URL first.");
-        return;
-      }
-      const kind = classifyGithubUrl(url);
-      if (kind === "unknown") {
-        setStatus("Error: Not a recognized GitHub URL. Expected https://github.com/owner/repo or \u2026/blob/branch/path.md");
-        return;
-      }
-      btnImport.disabled = true;
-      previewEl.empty();
-      if (kind === "file") {
-        setStatus("Fetching\u2026");
+    fileInput.addEventListener("change", () => {
+      void (async () => {
+        var _a;
+        const files = Array.from((_a = fileInput.files) != null ? _a : []);
+        if (files.length === 0) return;
+        btnImport.disabled = true;
+        btnPickFiles.disabled = true;
+        previewEl.empty();
+        setStatus(`Reading ${files.length} file${files.length === 1 ? "" : "s"}\u2026`);
         try {
-          const fetched = await this.fetchSkillFile(url);
-          if (this.closed)
-            return;
-          setStatus("Review the skill below, then confirm the import.");
-          await this.renderSinglePreview(previewEl, fetched, setStatus, () => {
+          const imported = await this.importLocalFiles(files, previewEl);
+          if (imported.cancelled) {
+            setStatus("Cancelled \u2014 nothing was imported.");
+          } else if (imported.ok === 0 && imported.errors.length > 0) {
+            setStatus(`No skills imported. ${imported.errors[0]}`);
+          } else {
+            const tail = imported.errors.length > 0 ? ` \xB7 ${imported.errors.length} skipped` : "";
+            setStatus(`\u2713 Imported ${imported.ok} skill${imported.ok === 1 ? "" : "s"} \u2192 ${AGENT_FOLDER2}/${tail}`);
+            if (imported.ok > 0) this.onImported();
+            if (imported.errors.length === 0) this.later(() => this.close(), 1800);
+          }
+          if (imported.errors.length > 0) {
+            const errList = previewEl.createDiv({ cls: "gstack-import-error-list" });
+            errList.createDiv({ text: "Skipped files:", cls: "gstack-import-error-header" });
+            for (const e of imported.errors) errList.createDiv({ text: `\u2022 ${e}`, cls: "gstack-import-error-item" });
+          }
+        } finally {
+          btnImport.disabled = false;
+          btnPickFiles.disabled = false;
+          fileInput.value = "";
+        }
+      })();
+    });
+    btnImport.addEventListener("click", () => {
+      void (async () => {
+        const url = urlInput.value.trim();
+        if (!url) {
+          setStatus("Paste a GitHub URL first.");
+          return;
+        }
+        const kind = classifyGithubUrl(url);
+        if (kind === "unknown") {
+          setStatus("Error: Not a recognized GitHub URL. Expected https://github.com/owner/repo or \u2026/blob/branch/path.md");
+          return;
+        }
+        btnImport.disabled = true;
+        previewEl.empty();
+        if (kind === "file") {
+          setStatus("Fetching\u2026");
+          try {
+            const fetched = await this.fetchSkillFile(url);
+            if (this.closed) return;
+            setStatus("Review the skill below, then confirm the import.");
+            await this.renderSinglePreview(previewEl, fetched, setStatus, () => {
+              btnImport.disabled = false;
+            });
+          } catch (e) {
+            setStatus(`Error: ${e.message}`);
             btnImport.disabled = false;
-          });
+          }
+          return;
+        }
+        setStatus("Fetching repo tree\u2026");
+        this.scanCancelled = false;
+        showCancel(true);
+        try {
+          const skills = await this.scanRepo(url, setStatus);
+          if (this.closed) return;
+          if (skills.length === 0) {
+            setStatus(
+              (this.scanCancelled ? "Scan cancelled. " : "") + "No valid skill files found (looked for .md files with name + description frontmatter)." + this.lastScanNote
+            );
+            btnImport.disabled = false;
+            return;
+          }
+          setStatus(
+            `${this.scanCancelled ? "Scan cancelled \u2014 " : ""}Found ${skills.length} skill${skills.length === 1 ? "" : "s"} \u2014 select which to import:` + this.lastScanNote
+          );
+          await this.renderPreview(previewEl, skills, setStatus);
+          btnImport.disabled = false;
         } catch (e) {
           setStatus(`Error: ${e.message}`);
           btnImport.disabled = false;
+        } finally {
+          showCancel(false);
         }
-        return;
-      }
-      setStatus("Fetching repo tree\u2026");
-      this.scanCancelled = false;
-      showCancel(true);
-      try {
-        const skills = await this.scanRepo(url, setStatus);
-        if (this.closed)
-          return;
-        if (skills.length === 0) {
-          setStatus(
-            (this.scanCancelled ? "Scan cancelled. " : "") + "No valid skill files found (looked for .md files with name + description frontmatter)." + this.lastScanNote
-          );
-          btnImport.disabled = false;
-          return;
-        }
-        setStatus(
-          `${this.scanCancelled ? "Scan cancelled \u2014 " : ""}Found ${skills.length} skill${skills.length === 1 ? "" : "s"} \u2014 select which to import:` + this.lastScanNote
-        );
-        await this.renderPreview(previewEl, skills, setStatus);
-        btnImport.disabled = false;
-      } catch (e) {
-        setStatus(`Error: ${e.message}`);
-        btnImport.disabled = false;
-      } finally {
-        showCancel(false);
-      }
+      })();
     });
   }
   // In-modal yes/no step (native confirm() is blocked or ugly in Obsidian).
   askConfirm(container, message, confirmLabel) {
     return new Promise((resolve) => {
       const box = container.createDiv({ cls: "gstack-import-confirm" });
-      box.createEl("div", { text: message, cls: "gstack-import-error-header" });
+      box.createDiv({ text: message, cls: "gstack-import-error-header" });
       const row = box.createDiv({ cls: "gstack-import-actions" });
       const yes = row.createEl("button", { text: confirmLabel, cls: "gstack-import-btn mod-cta" });
       const no = row.createEl("button", { text: "Cancel", cls: "gstack-import-btn" });
@@ -14070,8 +13031,7 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
         lines.push("Warning: none of these are ogstack tools, so the skill would run with no tools.");
       } else {
         const unknown = unknownToolNames(skill);
-        if (unknown.length > 0)
-          lines.push(`Ignored (not ogstack tools): ${unknown.join(", ")}`);
+        if (unknown.length > 0) lines.push(`Ignored (not ogstack tools): ${unknown.join(", ")}`);
       }
       if (skill.allowedTools.some((t) => WRITE_TOOLS.has(t))) {
         lines.push("Can create or edit notes when agent writes are enabled in settings.");
@@ -14087,13 +13047,13 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
     const exists = await this.skillExists(skill.name);
     const card = container.createDiv({ cls: "gstack-import-item" });
     const info = card.createDiv({ cls: "gstack-import-item-info" });
-    info.createEl("div", { text: skill.name, cls: "gstack-import-item-name" });
-    info.createEl("div", { text: skill.description, cls: "gstack-import-item-desc" });
+    info.createDiv({ text: skill.name, cls: "gstack-import-item-name" });
+    info.createDiv({ text: skill.description, cls: "gstack-import-item-desc" });
     for (const line of this.describeCapabilities(skill)) {
-      info.createEl("div", { text: line, cls: "gstack-import-item-path" });
+      info.createDiv({ text: line, cls: "gstack-import-item-path" });
     }
     if (exists) {
-      info.createEl("div", {
+      info.createDiv({
         text: `A skill named "${skill.name}" already exists and will be replaced.`,
         cls: "gstack-import-error-header"
       });
@@ -14109,28 +13069,28 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
       setStatus("");
       reenable();
     });
-    importBtn.addEventListener("click", async () => {
-      importBtn.disabled = true;
-      cancelBtn.disabled = true;
-      try {
-        await this.writeSkillFile(skill.name, content);
-        setStatus(`\u2713 Imported "${skill.name}" \u2192 ${AGENT_FOLDER2}/${skill.name}.md`);
-        this.onImported();
-        this.later(() => this.close(), 1800);
-      } catch (e) {
-        setStatus(`Error: could not write "${skill.name}" \u2014 ${e.message}`);
-        importBtn.disabled = false;
-        cancelBtn.disabled = false;
-      }
+    importBtn.addEventListener("click", () => {
+      void (async () => {
+        importBtn.disabled = true;
+        cancelBtn.disabled = true;
+        try {
+          await this.writeSkillFile(skill.name, content);
+          setStatus(`\u2713 Imported "${skill.name}" \u2192 ${AGENT_FOLDER2}/${skill.name}.md`);
+          this.onImported();
+          this.later(() => this.close(), 1800);
+        } catch (e) {
+          setStatus(`Error: could not write "${skill.name}" \u2014 ${e.message}`);
+          importBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      })();
     });
   }
   async renderPreview(container, skills, setStatus) {
     container.empty();
     const selected = new Set(skills.map((s) => s.path));
     const existing = /* @__PURE__ */ new Set();
-    for (const sk of skills)
-      if (await this.skillExists(sk.name))
-        existing.add(sk.path);
+    for (const sk of skills) if (await this.skillExists(sk.name)) existing.add(sk.path);
     const list = container.createDiv({ cls: "gstack-import-list" });
     const actions = container.createDiv({ cls: "gstack-import-actions" });
     const importBtn = actions.createEl("button", { text: "", cls: "gstack-import-btn mod-cta" });
@@ -14144,67 +13104,64 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
       checkbox.type = "checkbox";
       checkbox.checked = true;
       const info = row.createDiv({ cls: "gstack-import-item-info" });
-      info.createEl("div", { text: skill.name, cls: "gstack-import-item-name" });
-      info.createEl("div", { text: skill.description, cls: "gstack-import-item-desc" });
-      info.createEl("div", { text: skill.path, cls: "gstack-import-item-path" });
+      info.createDiv({ text: skill.name, cls: "gstack-import-item-name" });
+      info.createDiv({ text: skill.description, cls: "gstack-import-item-desc" });
+      info.createDiv({ text: skill.path, cls: "gstack-import-item-path" });
       if (existing.has(skill.path)) {
-        info.createEl("div", { text: "Already installed \u2014 will be replaced", cls: "gstack-import-error-header" });
+        info.createDiv({ text: "Already installed \u2014 will be replaced", cls: "gstack-import-error-header" });
       }
       checkbox.addEventListener("change", () => {
-        if (checkbox.checked)
-          selected.add(skill.path);
-        else
-          selected.delete(skill.path);
+        if (checkbox.checked) selected.add(skill.path);
+        else selected.delete(skill.path);
         refreshLabel();
       });
     }
     refreshLabel();
-    importBtn.addEventListener("click", async () => {
-      importBtn.disabled = true;
-      const picked = skills.filter((s) => selected.has(s.path));
-      const overwriting = picked.filter((s) => existing.has(s.path));
-      if (overwriting.length > 0) {
-        const ok = await this.askConfirm(
-          container,
-          `${overwriting.length} existing skill${overwriting.length === 1 ? "" : "s"} will be overwritten: ${overwriting.map((s) => s.name).join(", ")}`,
-          "Overwrite and import"
-        );
-        if (!ok) {
-          refreshLabel();
-          return;
+    importBtn.addEventListener("click", () => {
+      void (async () => {
+        importBtn.disabled = true;
+        const picked = skills.filter((s) => selected.has(s.path));
+        const overwriting = picked.filter((s) => existing.has(s.path));
+        if (overwriting.length > 0) {
+          const ok = await this.askConfirm(
+            container,
+            `${overwriting.length} existing skill${overwriting.length === 1 ? "" : "s"} will be overwritten: ${overwriting.map((s) => s.name).join(", ")}`,
+            "Overwrite and import"
+          );
+          if (!ok) {
+            refreshLabel();
+            return;
+          }
         }
-      }
-      setStatus(`Importing ${picked.length}\u2026`);
-      await this.ensureAgentFolder();
-      let count = 0;
-      let rejected = 0;
-      const failures = [];
-      const written = /* @__PURE__ */ new Set();
-      for (const sk of picked) {
-        if (!isSafeSkillName(sk.name)) {
-          rejected++;
-          continue;
+        setStatus(`Importing ${picked.length}\u2026`);
+        await this.ensureAgentFolder();
+        let count = 0;
+        let rejected = 0;
+        const failures = [];
+        const written = /* @__PURE__ */ new Set();
+        for (const sk of picked) {
+          if (!isSafeSkillName(sk.name)) {
+            rejected++;
+            continue;
+          }
+          if (written.has(sk.name)) {
+            failures.push(`${sk.name} (${sk.path}) \u2014 another selected file already uses this name`);
+            continue;
+          }
+          try {
+            await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${sk.name}.md`, sk.rawContent);
+            written.add(sk.name);
+            count++;
+          } catch (e) {
+            failures.push(`${sk.name} \u2014 ${e.message}`);
+          }
         }
-        if (written.has(sk.name)) {
-          failures.push(`${sk.name} (${sk.path}) \u2014 another selected file already uses this name`);
-          continue;
-        }
-        try {
-          await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${sk.name}.md`, sk.rawContent);
-          written.add(sk.name);
-          count++;
-        } catch (e) {
-          failures.push(`${sk.name} \u2014 ${e.message}`);
-        }
-      }
-      const tail = (rejected > 0 ? ` (${rejected} rejected \u2014 unsafe name)` : "") + (failures.length > 0 ? ` \xB7 ${failures.length} failed: ${failures.join("; ")}` : "");
-      setStatus(`${failures.length > 0 ? "" : "\u2713 "}Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER2}/${tail}`);
-      if (count > 0)
-        this.onImported();
-      if (failures.length === 0)
-        this.later(() => this.close(), 1800);
-      else
-        refreshLabel();
+        const tail = (rejected > 0 ? ` (${rejected} rejected \u2014 unsafe name)` : "") + (failures.length > 0 ? ` \xB7 ${failures.length} failed: ${failures.join("; ")}` : "");
+        setStatus(`${failures.length > 0 ? "" : "\u2713 "}Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER2}/${tail}`);
+        if (count > 0) this.onImported();
+        if (failures.length === 0) this.later(() => this.close(), 1800);
+        else refreshLabel();
+      })();
     });
   }
   async ensureAgentFolder() {
@@ -14247,17 +13204,14 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
       }
     }
     const existing = [];
-    for (const p of parsed)
-      if (await this.skillExists(p.skill.name))
-        existing.push(p.skill.name);
+    for (const p of parsed) if (await this.skillExists(p.skill.name)) existing.push(p.skill.name);
     if (existing.length > 0) {
       const yes = await this.askConfirm(
         confirmHost,
         `${existing.length} existing skill${existing.length === 1 ? "" : "s"} will be overwritten: ${existing.join(", ")}`,
         "Overwrite and import"
       );
-      if (!yes)
-        return { ok: 0, errors, cancelled: true };
+      if (!yes) return { ok: 0, errors, cancelled: true };
     }
     for (const p of parsed) {
       try {
@@ -14271,15 +13225,12 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
   }
   async fetchSkillFile(url) {
     const rawUrl = githubUrlToRaw(url);
-    if (!rawUrl)
-      throw new Error("Not a recognized GitHub URL");
+    if (!rawUrl) throw new Error("Not a recognized GitHub URL");
     const res = await (0, import_obsidian20.requestUrl)({ url: rawUrl });
-    if (res.status !== 200)
-      throw new Error(`HTTP ${res.status}`);
+    if (res.status !== 200) throw new Error(`HTTP ${res.status}`);
     const content = res.text;
     const skill = parseSKILL(content, rawUrl);
-    if (!skill)
-      throw new Error("File has no valid skill frontmatter (name + description required)");
+    if (!skill) throw new Error("File has no valid skill frontmatter (name + description required)");
     if (!isSafeSkillName(skill.name)) {
       throw new Error(
         `Skill name "${skill.name}" is unsafe \u2014 must match [a-zA-Z0-9_-], 1-40 chars, no slashes or dots.`
@@ -14290,8 +13241,7 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
   async scanRepo(repoUrl, setStatus) {
     var _a, _b, _c;
     const ownerRepo = repoOwnerFromUrl(repoUrl);
-    if (!ownerRepo)
-      throw new Error("Not a GitHub repo URL");
+    if (!ownerRepo) throw new Error("Not a GitHub repo URL");
     const encRepo = encodePath(ownerRepo);
     this.lastScanNote = "";
     let repoRes;
@@ -14331,20 +13281,16 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
     }
     const discovered = [];
     for (let i = 0; i < candidates.length; i++) {
-      if (this.scanCancelled || this.closed)
-        break;
+      if (this.scanCancelled || this.closed) break;
       const filePath = candidates[i];
       setStatus(`Scanning ${i + 1}/${candidates.length} \xB7 ${discovered.length} skill${discovered.length === 1 ? "" : "s"} found: ${filePath}`);
       try {
         const rawUrl = `https://raw.githubusercontent.com/${encRepo}/${encBranch}/${encodePath(filePath)}`;
         const res = await (0, import_obsidian20.requestUrl)({ url: rawUrl });
-        if (res.status !== 200)
-          continue;
+        if (res.status !== 200) continue;
         const skill = parseSKILL(res.text, filePath);
-        if (!skill)
-          continue;
-        if (!isSafeSkillName(skill.name))
-          continue;
+        if (!skill) continue;
+        if (!isSafeSkillName(skill.name)) continue;
         discovered.push({
           path: filePath,
           name: skill.name,
@@ -14359,8 +13305,7 @@ var ImportSkillModal = class extends import_obsidian20.Modal {
   onClose() {
     this.closed = true;
     this.scanCancelled = true;
-    for (const t of this.timers)
-      clearTimeout(t);
+    for (const t of this.timers) window.clearTimeout(t);
     this.timers = [];
     this.contentEl.empty();
   }
@@ -14372,19 +13317,16 @@ var import_obsidian21 = require("obsidian");
 // src/skills/diff.ts
 var MAX_CELLS = 4e6;
 function splitLines(text) {
-  if (text === "")
-    return [];
+  if (text === "") return [];
   const lines = text.split("\n");
-  if (lines[lines.length - 1] === "")
-    lines.pop();
+  if (lines[lines.length - 1] === "") lines.pop();
   return lines;
 }
 function diffLines(oldText, newText) {
   const a = splitLines(oldText.replace(/\r\n/g, "\n"));
   const b = splitLines(newText.replace(/\r\n/g, "\n"));
   let start = 0;
-  while (start < a.length && start < b.length && a[start] === b[start])
-    start++;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
   let endA = a.length;
   let endB = b.length;
   while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
@@ -14392,17 +13334,14 @@ function diffLines(oldText, newText) {
     endB--;
   }
   const ops = [];
-  for (let i = 0; i < start; i++)
-    ops.push({ type: "eq", line: a[i] });
+  for (let i = 0; i < start; i++) ops.push({ type: "eq", line: a[i] });
   const midA = a.slice(start, endA);
   const midB = b.slice(start, endB);
   const n = midA.length;
   const m = midB.length;
   if (n === 0 || m === 0 || (n + 1) * (m + 1) > MAX_CELLS) {
-    for (const l of midA)
-      ops.push({ type: "del", line: l });
-    for (const l of midB)
-      ops.push({ type: "add", line: l });
+    for (const l of midA) ops.push({ type: "del", line: l });
+    for (const l of midB) ops.push({ type: "add", line: l });
   } else {
     const w = m + 1;
     const lcs = new Uint32Array((n + 1) * w);
@@ -14426,23 +13365,18 @@ function diffLines(oldText, newText) {
         j++;
       }
     }
-    while (i < n)
-      ops.push({ type: "del", line: midA[i++] });
-    while (j < m)
-      ops.push({ type: "add", line: midB[j++] });
+    while (i < n) ops.push({ type: "del", line: midA[i++] });
+    while (j < m) ops.push({ type: "add", line: midB[j++] });
   }
-  for (let i = endA; i < a.length; i++)
-    ops.push({ type: "eq", line: a[i] });
+  for (let i = endA; i < a.length; i++) ops.push({ type: "eq", line: a[i] });
   return ops;
 }
 function diffStats2(ops) {
   let added = 0;
   let removed = 0;
   for (const o of ops) {
-    if (o.type === "add")
-      added++;
-    else if (o.type === "del")
-      removed++;
+    if (o.type === "add") added++;
+    else if (o.type === "del") removed++;
   }
   return { added, removed };
 }
@@ -14450,14 +13384,11 @@ function unifiedDiff(oldText, newText, opts = {}) {
   var _a, _b, _c;
   const context = Math.max(0, (_a = opts.context) != null ? _a : 3);
   const ops = diffLines(oldText, newText);
-  if (!ops.some((o2) => o2.type !== "eq"))
-    return "";
+  if (!ops.some((o2) => o2.type !== "eq")) return "";
   const keep = new Array(ops.length).fill(false);
   for (let i2 = 0; i2 < ops.length; i2++) {
-    if (ops[i2].type === "eq")
-      continue;
-    for (let k = Math.max(0, i2 - context); k <= Math.min(ops.length - 1, i2 + context); k++)
-      keep[k] = true;
+    if (ops[i2].type === "eq") continue;
+    for (let k = Math.max(0, i2 - context); k <= Math.min(ops.length - 1, i2 + context); k++) keep[k] = true;
   }
   const oldNo = [];
   const newNo = [];
@@ -14466,10 +13397,8 @@ function unifiedDiff(oldText, newText, opts = {}) {
   for (const op of ops) {
     oldNo.push(o);
     newNo.push(n);
-    if (op.type !== "add")
-      o++;
-    if (op.type !== "del")
-      n++;
+    if (op.type !== "add") o++;
+    if (op.type !== "del") n++;
   }
   const out = [`--- ${(_b = opts.oldLabel) != null ? _b : "installed"}`, `+++ ${(_c = opts.newLabel) != null ? _c : "update"}`];
   let i = 0;
@@ -14479,16 +13408,14 @@ function unifiedDiff(oldText, newText, opts = {}) {
       continue;
     }
     let j = i;
-    while (j < ops.length && keep[j])
-      j++;
+    while (j < ops.length && keep[j]) j++;
     const hunk = ops.slice(i, j);
     const oldCount = hunk.filter((x) => x.type !== "add").length;
     const newCount = hunk.filter((x) => x.type !== "del").length;
     const oldStart = oldCount === 0 ? oldNo[i] - 1 : oldNo[i];
     const newStart = newCount === 0 ? newNo[i] - 1 : newNo[i];
     out.push(`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`);
-    for (const x of hunk)
-      out.push((x.type === "add" ? "+" : x.type === "del" ? "-" : " ") + x.line);
+    for (const x of hunk) out.push((x.type === "add" ? "+" : x.type === "del" ? "-" : " ") + x.line);
     i = j;
   }
   return out.join("\n");
@@ -14508,10 +13435,8 @@ async function checkSkillUpdate(app, ref, deps = defaultUpdateDeps) {
   const adapter = app.vault.adapter;
   try {
     const commit = deps.resolveTarget(ref);
-    if (!commit)
-      return { kind: "no-target" };
-    if (!isSafeRepoPath(entry2.path))
-      return { kind: "error", message: "the manifest lists an unsafe path" };
+    if (!commit) return { kind: "no-target" };
+    if (!isSafeRepoPath(entry2.path)) return { kind: "error", message: "the manifest lists an unsafe path" };
     let local;
     try {
       local = await adapter.read(entry2.installedPath);
@@ -14522,8 +13447,7 @@ async function checkSkillUpdate(app, ref, deps = defaultUpdateDeps) {
     const locallyEdited = localHash !== entry2.sha256;
     const tree = await deps.fetchTree(manifest.repo, commit);
     const node = tree.find((t) => t.type === "blob" && t.path === entry2.path);
-    if (!node)
-      return { kind: "missing-upstream", commit };
+    if (!node) return { kind: "missing-upstream", commit };
     if (typeof node.size === "number" && node.size > GSTACK_MAX_SKILL_BYTES) {
       return { kind: "error", message: "the updated file is larger than the 64 KB limit" };
     }
@@ -14540,8 +13464,7 @@ async function checkSkillUpdate(app, ref, deps = defaultUpdateDeps) {
       return { kind: "error", message: "the updated file is not a valid skill with the same name, so it was refused" };
     }
     const remoteHash = await sha256Hex(remote);
-    if (remoteHash === localHash)
-      return { kind: "up-to-date", commit, locallyEdited };
+    if (remoteHash === localHash) return { kind: "up-to-date", commit, locallyEdited };
     const ops = diffLines(local, remote);
     const { added, removed } = diffStats2(ops);
     return {
@@ -14623,8 +13546,7 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     const token = ++this.renderToken;
     const skills = await this.scan();
     const refs = await this.loadManifestRefs(skills);
-    if (token !== this.renderToken)
-      return;
+    if (token !== this.renderToken) return;
     this.manifestRefs = refs;
     const { contentEl } = this;
     contentEl.empty();
@@ -14650,17 +13572,14 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
       groups.set(s.group, list);
     }
     const groupNames = [...groups.keys()].sort((a, b) => {
-      if (a === AGENT_FOLDER3)
-        return -1;
-      if (b === AGENT_FOLDER3)
-        return 1;
+      if (a === AGENT_FOLDER3) return -1;
+      if (b === AGENT_FOLDER3) return 1;
       return a.localeCompare(b);
     });
     for (const g of groupNames) {
       const label = g === AGENT_FOLDER3 ? `${AGENT_FOLDER3}/` : `${g}/`;
       listEl.createEl("h4", { text: label, cls: "gstack-manage-skills-group" });
-      for (const skill of (_b = groups.get(g)) != null ? _b : [])
-        this.renderRow(listEl, skill, disabled.has(skill.name));
+      for (const skill of (_b = groups.get(g)) != null ? _b : []) this.renderRow(listEl, skill, disabled.has(skill.name));
     }
   }
   renderRow(parent, skill, isDisabled) {
@@ -14669,29 +13588,26 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     const info = row.createDiv({ cls: "gstack-manage-skills-info" });
     const nameEl = info.createDiv({ cls: "gstack-manage-skills-name" });
     nameEl.createSpan({ text: skill.name });
-    if (skill.agent)
-      nameEl.createSpan({ text: " agent", cls: "gstack-manage-skills-tag" });
-    if (skill.version)
-      nameEl.createSpan({ text: ` v${skill.version}`, cls: "gstack-manage-skills-tag" });
-    if (isDisabled)
-      nameEl.createSpan({ text: " disabled", cls: "gstack-manage-skills-tag" });
+    if (skill.agent) nameEl.createSpan({ text: " agent", cls: "gstack-manage-skills-tag" });
+    if (skill.version) nameEl.createSpan({ text: ` v${skill.version}`, cls: "gstack-manage-skills-tag" });
+    if (isDisabled) nameEl.createSpan({ text: " disabled", cls: "gstack-manage-skills-tag" });
     if (skill.shadowed) {
       nameEl.createSpan({ text: " not loaded", cls: "gstack-manage-skills-tag" });
     } else if (skill.duplicates.length > 0) {
       nameEl.createSpan({ text: " duplicate name", cls: "gstack-manage-skills-tag" });
     }
-    info.createEl("div", { text: skill.description, cls: "gstack-manage-skills-desc-line" });
-    info.createEl("div", { text: skill.filePath, cls: "gstack-manage-skills-path" });
+    info.createDiv({ text: skill.description, cls: "gstack-manage-skills-desc-line" });
+    info.createDiv({ text: skill.filePath, cls: "gstack-manage-skills-path" });
     if (skill.source) {
-      info.createEl("div", { text: `Source: ${skill.source}`, cls: "gstack-manage-skills-path" });
+      info.createDiv({ text: `Source: ${skill.source}`, cls: "gstack-manage-skills-path" });
     }
     if (skill.shadowed && skill.shadowedBy) {
-      info.createEl("div", {
+      info.createDiv({
         text: `Ignored: the name "${skill.name}" is already used by ${skill.shadowedBy}. Rename it in the frontmatter to load both.`,
         cls: "gstack-manage-skills-path"
       });
     } else if (skill.duplicates.length > 0) {
-      info.createEl("div", {
+      info.createDiv({
         text: `Also declared by: ${skill.duplicates.join(", ")}`,
         cls: "gstack-manage-skills-path"
       });
@@ -14704,23 +13620,27 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     }
     if (this.confirmingPath === skill.filePath) {
       const target = (_a = skill.folderPath) != null ? _a : skill.filePath;
-      info.createEl("div", {
+      info.createDiv({
         text: `Delete "${skill.name}"? This removes ${target} from your vault and can't be undone from inside ogstack.`,
         cls: "gstack-manage-skills-desc-line"
       });
       const actions2 = row.createDiv({ cls: "gstack-manage-skills-actions" });
       const yes = actions2.createEl("button", { text: "Confirm delete", cls: "gstack-manage-skills-btn mod-warning" });
       yes.setAttribute("aria-label", `Confirm delete ${skill.name}`);
-      yes.addEventListener("click", async () => {
-        yes.disabled = true;
-        await this.deleteSkill(skill);
-        this.confirmingPath = null;
-        await this.render();
+      yes.addEventListener("click", () => {
+        void (async () => {
+          yes.disabled = true;
+          await this.deleteSkill(skill);
+          this.confirmingPath = null;
+          await this.render();
+        })();
       });
       const no = actions2.createEl("button", { text: "Cancel", cls: "gstack-manage-skills-btn" });
-      no.addEventListener("click", async () => {
-        this.confirmingPath = null;
-        await this.render();
+      no.addEventListener("click", () => {
+        void (async () => {
+          this.confirmingPath = null;
+          await this.render();
+        })();
       });
       return;
     }
@@ -14731,30 +13651,34 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
         cls: "gstack-manage-skills-btn"
       });
       toggleBtn.setAttribute("aria-label", `${isDisabled ? "Enable" : "Disable"} ${skill.name}`);
-      toggleBtn.addEventListener("click", async () => {
-        toggleBtn.disabled = true;
-        await this.setDisabled(skill.name, !isDisabled);
-        await this.render();
+      toggleBtn.addEventListener("click", () => {
+        void (async () => {
+          toggleBtn.disabled = true;
+          await this.setDisabled(skill.name, !isDisabled);
+          await this.render();
+        })();
       });
     }
     if (ref) {
       const checkBtn = actions.createEl("button", { text: "Check for updates", cls: "gstack-manage-skills-btn" });
       checkBtn.setAttribute("aria-label", `Check for updates to ${skill.name}`);
-      checkBtn.addEventListener("click", async () => {
-        await this.runCheck(skill, ref);
+      checkBtn.addEventListener("click", () => {
+        void this.runCheck(skill, ref);
       });
     }
     const openBtn = actions.createEl("button", { text: "Open", cls: "gstack-manage-skills-btn" });
     openBtn.setAttribute("aria-label", `Open ${skill.name} SKILL.md`);
     openBtn.addEventListener("click", () => {
-      this.app.workspace.openLinkText(skill.filePath, "", true);
+      void this.app.workspace.openLinkText(skill.filePath, "", true);
       this.close();
     });
     const delBtn = actions.createEl("button", { text: "Delete", cls: "gstack-manage-skills-btn mod-warning" });
     delBtn.setAttribute("aria-label", `Delete ${skill.name}`);
-    delBtn.addEventListener("click", async () => {
-      this.confirmingPath = skill.filePath;
-      await this.render();
+    delBtn.addEventListener("click", () => {
+      void (async () => {
+        this.confirmingPath = skill.filePath;
+        await this.render();
+      })();
     });
   }
   // Which skills have a manifest entry. Manifests are read once per folder per render.
@@ -14764,8 +13688,7 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     for (const s of skills) {
       try {
         const ref = await findManifestFor(this.app.vault.adapter, s.filePath, cache);
-        if (ref)
-          out.set(s.filePath, ref);
+        if (ref) out.set(s.filePath, ref);
       } catch (e) {
       }
     }
@@ -14775,8 +13698,7 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     this.updateViews.set(skill.filePath, { kind: "checking" });
     await this.render();
     const result = await checkSkillUpdate(this.app, ref, this.updateDeps);
-    if (this.closed)
-      return;
+    if (this.closed) return;
     this.updateViews.set(skill.filePath, { kind: "result", result });
     await this.render();
   }
@@ -14785,16 +13707,14 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     await this.render();
     try {
       await applySkillUpdate(this.app, ref, update, this.updateDeps);
-      if (this.closed)
-        return;
+      if (this.closed) return;
       this.updateViews.set(skill.filePath, {
         kind: "done",
         message: `Updated to commit ${update.commit.slice(0, 7)}.`
       });
       this.onChanged();
     } catch (err2) {
-      if (this.closed)
-        return;
+      if (this.closed) return;
       this.updateViews.set(skill.filePath, {
         kind: "result",
         result: { kind: "error", message: `could not update: ${err2.message}` }
@@ -14807,32 +13727,34 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     const actions = row.createDiv({ cls: "gstack-manage-skills-actions" });
     const close = (label) => {
       const b = actions.createEl("button", { text: label, cls: "gstack-manage-skills-btn" });
-      b.addEventListener("click", async () => {
-        this.updateViews.delete(skill.filePath);
-        await this.render();
+      b.addEventListener("click", () => {
+        void (async () => {
+          this.updateViews.delete(skill.filePath);
+          await this.render();
+        })();
       });
     };
     if (view.kind === "checking") {
-      panel.createEl("div", { text: "Checking GitHub\u2026", cls: "gstack-manage-skills-desc-line" });
+      panel.createDiv({ text: "Checking GitHub\u2026", cls: "gstack-manage-skills-desc-line" });
       return;
     }
     if (view.kind === "applying") {
-      panel.createEl("div", { text: "Updating\u2026", cls: "gstack-manage-skills-desc-line" });
+      panel.createDiv({ text: "Updating\u2026", cls: "gstack-manage-skills-desc-line" });
       return;
     }
     if (view.kind === "done") {
-      panel.createEl("div", { text: view.message, cls: "gstack-manage-skills-desc-line" });
+      panel.createDiv({ text: view.message, cls: "gstack-manage-skills-desc-line" });
       close("Done");
       return;
     }
     const r = view.result;
     if (r.kind === "available") {
-      panel.createEl("div", {
+      panel.createDiv({
         text: `Update available: commit ${ref.entry.commit.slice(0, 7)} to ${r.commit.slice(0, 7)} (+${r.added} -${r.removed} lines). Review the changes; nothing is written until you confirm.`,
         cls: "gstack-manage-skills-desc-line"
       });
       if (r.locallyEdited) {
-        panel.createEl("div", {
+        panel.createDiv({
           text: "Warning: you have edited this skill since it was installed. Updating replaces your edits with the downloaded version.",
           cls: "gstack-manage-skills-warning"
         });
@@ -14840,16 +13762,18 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
       const pre = panel.createEl("pre", { cls: "gstack-manage-skills-diff" });
       for (const line of r.diff.split("\n")) {
         const kind = line.startsWith("@@") ? "hunk" : line.startsWith("+++") || line.startsWith("---") ? "meta" : line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : "ctx";
-        pre.createEl("div", { text: line, cls: `gstack-diff-line gstack-diff-${kind}` });
+        pre.createDiv({ text: line, cls: `gstack-diff-line gstack-diff-${kind}` });
       }
       const apply = actions.createEl("button", {
         text: r.locallyEdited ? "Overwrite my edits and update" : "Apply update",
         cls: r.locallyEdited ? "gstack-manage-skills-btn mod-warning" : "gstack-manage-skills-btn mod-cta"
       });
       apply.setAttribute("aria-label", `Apply update to ${skill.name}`);
-      apply.addEventListener("click", async () => {
-        apply.disabled = true;
-        await this.runApply(skill, ref, r);
+      apply.addEventListener("click", () => {
+        void (async () => {
+          apply.disabled = true;
+          await this.runApply(skill, ref, r);
+        })();
       });
       close("Cancel");
       return;
@@ -14864,7 +13788,7 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     } else {
       msg = `Could not check: ${r.message}`;
     }
-    panel.createEl("div", { text: msg, cls: "gstack-manage-skills-desc-line" });
+    panel.createDiv({ text: msg, cls: "gstack-manage-skills-desc-line" });
     close("Close");
   }
   disabledSet() {
@@ -14874,13 +13798,10 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
   }
   async setDisabled(name, off) {
     var _a, _b;
-    if (!this.host)
-      return;
+    if (!this.host) return;
     const next = this.disabledSet();
-    if (off)
-      next.add(name);
-    else
-      next.delete(name);
+    if (off) next.add(name);
+    else next.delete(name);
     this.host.settings.disabledSkills = [...next].sort();
     try {
       await ((_b = (_a = this.host).saveSettings) == null ? void 0 : _b.call(_a));
@@ -14893,16 +13814,14 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
   async scan() {
     var _a;
     const adapter = this.app.vault.adapter;
-    if (!await adapter.exists(AGENT_FOLDER3))
-      return [];
+    if (!await adapter.exists(AGENT_FOLDER3)) return [];
     const paths = await listSkillFiles(this.app);
     const parsed = [];
     for (const filePath of paths) {
       try {
         const content = await adapter.read(filePath);
         const skill = parseSKILL(content, filePath);
-        if (!skill)
-          continue;
+        if (!skill) continue;
         parsed.push({
           path: filePath,
           name: skill.name,
@@ -14918,8 +13837,7 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
     const builtinNames = /* @__PURE__ */ new Set();
     for (const b of BUILTIN_SKILL_FILES) {
       const s = parseSKILL(b.content, b.name);
-      if (s)
-        builtinNames.add(s.name);
+      if (s) builtinNames.add(s.name);
     }
     const out = [];
     for (const p of parsed) {
@@ -14932,8 +13850,7 @@ var ManageSkillsModal = class extends import_obsidian21.Modal {
       if (basename2(p.path).toLowerCase() === "skill.md") {
         const dir = dirname2(p.path);
         const sharesFolder = parsed.some((o) => o.path !== p.path && o.path.startsWith(dir + "/"));
-        if (dir !== AGENT_FOLDER3 && dir.startsWith(AGENT_FOLDER3 + "/") && !sharesFolder)
-          folderPath = dir;
+        if (dir !== AGENT_FOLDER3 && dir.startsWith(AGENT_FOLDER3 + "/") && !sharesFolder) folderPath = dir;
       }
       const container = dirname2(folderPath != null ? folderPath : p.path);
       out.push({
@@ -14995,13 +13912,11 @@ async function lintSkills(target) {
   var _a;
   const app = resolveApp(target);
   const issues = [];
-  if (!await app.vault.adapter.exists(CUSTOM_SKILLS_FOLDER))
-    return issues;
+  if (!await app.vault.adapter.exists(CUSTOM_SKILLS_FOLDER)) return issues;
   const builtinNames = /* @__PURE__ */ new Set();
   for (const b of BUILTIN_SKILL_FILES) {
     const s = parseSKILL(b.content, b.name);
-    if (s)
-      builtinNames.add(s.name);
+    if (s) builtinNames.add(s.name);
   }
   const parsed = [];
   for (const path of await listSkillFiles(app)) {
@@ -15017,11 +13932,9 @@ async function lintSkills(target) {
       const { code, message } = PROBLEM_MESSAGES[p];
       issues.push({ path, severity: "error", code, message });
     }
-    if (problems.length > 0)
-      continue;
+    if (problems.length > 0) continue;
     const skill = parseSKILL(content, path);
-    if (!skill)
-      continue;
+    if (!skill) continue;
     parsed.push({ name: skill.name, path });
     if (!isSafeSkillName(skill.name)) {
       issues.push({
@@ -15089,8 +14002,7 @@ async function lintSkills(target) {
   return issues.sort((a, b) => rank[a.severity] - rank[b.severity] || a.path.localeCompare(b.path));
 }
 function formatLintReport(issues) {
-  if (issues.length === 0)
-    return "ogstack: no skill problems found.";
+  if (issues.length === 0) return "ogstack: no skill problems found.";
   const errors = issues.filter((i) => i.severity === "error").length;
   const warnings = issues.filter((i) => i.severity === "warning").length;
   const head = `ogstack skill lint: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}, ${issues.length - errors - warnings} note${issues.length - errors - warnings === 1 ? "" : "s"}`;
@@ -15121,8 +14033,8 @@ var SkillLintModal = class extends import_obsidian22.Modal {
       const nameEl = info.createDiv({ cls: "gstack-manage-skills-name" });
       nameEl.createSpan({ text: (_a = issue.skill) != null ? _a : issue.path });
       nameEl.createSpan({ text: ` ${issue.severity}`, cls: "gstack-manage-skills-tag" });
-      info.createEl("div", { text: issue.message, cls: "gstack-manage-skills-desc-line" });
-      info.createEl("div", { text: issue.path, cls: "gstack-manage-skills-path" });
+      info.createDiv({ text: issue.message, cls: "gstack-manage-skills-desc-line" });
+      info.createDiv({ text: issue.path, cls: "gstack-manage-skills-path" });
     }
   }
   onClose() {
@@ -15171,7 +14083,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
     this.addSettingTab(new GStackSettingTab(this.app, this));
     this.registerView(SIDEBAR_VIEW_TYPE2, (leaf) => new OgstackSidebarView(leaf, this));
     this.addRibbonIcon("wand-2", "ogstack", () => this.toggleSidebar());
-    const pluginDir = (_a = this.manifest.dir) != null ? _a : `.obsidian/plugins/${this.manifest.id}`;
+    const pluginDir = (_a = this.manifest.dir) != null ? _a : `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
     this.skillLoader = createSkillLoader(
       this.app,
       pluginDir,
@@ -15189,7 +14101,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
       this
     );
     this.statusIndicator = this.addStatusBarItem();
-    this.statusIndicator.style.display = "none";
+    this.statusIndicator.classList.add("gstack-hidden");
     this.statusIndicator.addClass("gstack-statusbar-clickable");
     (_c = (_b = this.statusIndicator).setAttribute) == null ? void 0 : _c.call(_b, "aria-label", "Open the ogstack chat");
     this.registerDomEvent(this.statusIndicator, "click", () => {
@@ -15212,10 +14124,9 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
         var _a2, _b2, _c2;
         await this.openSidebar();
         const v = (_a2 = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE2)[0]) == null ? void 0 : _a2.view;
-        if (!v)
-          return;
+        if (!v) return;
         if (id) {
-          await v.openSession(id);
+          v.openSession(id);
         } else {
           const f = this.app.workspace.getActiveFile();
           await v.openForNote((_b2 = f == null ? void 0 : f.path) != null ? _b2 : "", (_c2 = f == null ? void 0 : f.basename) != null ? _c2 : "Chat");
@@ -15242,7 +14153,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
       callback: () => {
         new ImportSkillModal(this.app, () => {
           var _a2;
-          (_a2 = this.skillLoader) == null ? void 0 : _a2.loadAll();
+          void ((_a2 = this.skillLoader) == null ? void 0 : _a2.loadAll());
         }).open();
       }
     });
@@ -15252,7 +14163,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
       callback: () => {
         new ManageSkillsModal(this.app, () => {
           var _a2;
-          (_a2 = this.skillLoader) == null ? void 0 : _a2.loadAll();
+          void ((_a2 = this.skillLoader) == null ? void 0 : _a2.loadAll());
         }, this).open();
       }
     });
@@ -15299,12 +14210,11 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
   async createGettingStartedNote() {
     const fileName = "Welcome to ogstack.md";
     const exists = await this.app.vault.adapter.exists(fileName);
-    if (exists)
-      return;
+    if (exists) return;
     try {
       await this.app.vault.create(fileName, GETTING_STARTED_NOTE);
       const file = this.app.vault.getAbstractFileByPath(fileName);
-      if (file && "extension" in file) {
+      if (file instanceof import_obsidian23.TFile) {
         await this.app.workspace.getLeaf(false).openFile(file);
       }
     } catch (e) {
@@ -15333,8 +14243,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
       summary
     };
     new InstallSkillsModal(this.app, preview, (confirmed) => {
-      if (confirmed)
-        void this.runGstackInstall(plan);
+      if (confirmed) void this.runGstackInstall(plan);
     }).open();
   }
   async runGstackInstall(plan) {
@@ -15365,8 +14274,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
   }
   onunload() {
     var _a, _b;
-    if (this.activityTimer)
-      clearTimeout(this.activityTimer);
+    if (this.activityTimer) window.clearTimeout(this.activityTimer);
     void this.flushSettings();
     (_a = this.skillLoader) == null ? void 0 : _a.destroy();
     (_b = this.bar) == null ? void 0 : _b.destroy();
@@ -15390,7 +14298,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
   // flash briefly, "idle" hides the indicator.
   setActivity(state, label) {
     if (this.activityTimer) {
-      clearTimeout(this.activityTimer);
+      window.clearTimeout(this.activityTimer);
       this.activityTimer = null;
     }
     this.activityState = state;
@@ -15403,19 +14311,17 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
       return;
     }
     this.showFlash(state === "done" ? "\u2713 ogstack: reply ready" : "\u2715 ogstack: something went wrong", state);
-    this.activityTimer = setTimeout(() => {
+    this.activityTimer = window.setTimeout(() => {
       this.activityTimer = null;
-      if (this.activityState === state)
-        this.setActivity("idle");
+      if (this.activityState === state) this.setActivity("idle");
     }, STATUS_FLASH_MS[state]);
   }
   getActivity() {
     return this.activityState;
   }
   showStreamingIndicator(label) {
-    if (!this.statusIndicator)
-      return;
-    this.statusIndicator.style.display = "";
+    if (!this.statusIndicator) return;
+    this.statusIndicator.classList.remove("gstack-hidden");
     this.statusIndicator.empty();
     const wrap = this.statusIndicator.createSpan({ cls: "gstack-statusbar-streaming" });
     wrap.createSpan({ cls: "dot" });
@@ -15427,28 +14333,26 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
     this.setActivity("idle");
   }
   showFlash(text, state) {
-    if (!this.statusIndicator)
-      return;
-    this.statusIndicator.style.display = "";
+    if (!this.statusIndicator) return;
+    this.statusIndicator.classList.remove("gstack-hidden");
     this.statusIndicator.empty();
     this.statusIndicator.createSpan({ cls: `gstack-statusbar-${state}`, text });
   }
   hideIndicator() {
-    if (!this.statusIndicator)
-      return;
-    this.statusIndicator.style.display = "none";
+    if (!this.statusIndicator) return;
+    this.statusIndicator.classList.add("gstack-hidden");
     this.statusIndicator.empty();
   }
   async openSidebar() {
     const existing = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE2);
     if (existing.length > 0) {
-      this.app.workspace.revealLeaf(existing[0]);
+      void this.app.workspace.revealLeaf(existing[0]);
       return;
     }
     const leaf = this.app.workspace.getRightLeaf(false);
     if (leaf) {
       await leaf.setViewState({ type: SIDEBAR_VIEW_TYPE2, active: true });
-      this.app.workspace.revealLeaf(leaf);
+      void this.app.workspace.revealLeaf(leaf);
     }
   }
   async toggleSidebar() {
@@ -15468,13 +14372,11 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
     if (raw && raw.keysInSecretStorage === void 0 && this.anySecretStored()) {
       this.settings.keysInSecretStorage = true;
     }
-    if (this.hydrateSecrets())
-      void this.saveSettings();
+    if (this.hydrateSecrets()) void this.saveSettings();
   }
   anySecretStored() {
     const store = this.secretStorage();
-    if (!store)
-      return false;
+    if (!store) return false;
     return this.secretSlots().some((slot) => {
       try {
         const v = store.getSecret(slot.id);
@@ -15500,8 +14402,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
   }
   // With the switch on: how many keys could not be stored and so remain in data.json.
   keysLeftInFile() {
-    if (!this.usesSecretStorage())
-      return 0;
+    if (!this.usesSecretStorage()) return 0;
     return this.secretSlots().filter((slot) => slot.get() !== "" && !this.secretBacked.has(slot.id)).length;
   }
   // Turn secure key storage on or off, moving the keys both ways. Nothing is deleted
@@ -15511,8 +14412,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
   async setKeysInSecretStorage(on) {
     const store = this.secretStorage();
     if (on) {
-      if (!store)
-        return { ok: false, failed: 0 };
+      if (!store) return { ok: false, failed: 0 };
       this.settings.keysInSecretStorage = true;
       this.hydrateSecrets(true);
       await this.saveSettings();
@@ -15523,8 +14423,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
     let failed = 0;
     if (store) {
       for (const slot of this.secretSlots()) {
-        if (!this.secretBacked.has(slot.id) && !this.secretCache.has(slot.id))
-          continue;
+        if (!this.secretBacked.has(slot.id) && !this.secretCache.has(slot.id)) continue;
         try {
           store.setSecret(slot.id, "");
         } catch (e) {
@@ -15566,8 +14465,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
   // stored copy.
   hydrateSecrets(preferMemory = false) {
     const store = this.usesSecretStorage() ? this.secretStorage() : null;
-    if (!store)
-      return false;
+    if (!store) return false;
     let migrated = false;
     for (const slot of this.secretSlots()) {
       try {
@@ -15599,8 +14497,7 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
         const value = slot.get();
         try {
           if (this.secretCache.get(slot.id) !== value) {
-            if (value !== "" || this.secretCache.has(slot.id))
-              store.setSecret(slot.id, value);
+            if (value !== "" || this.secretCache.has(slot.id)) store.setSecret(slot.id, value);
             this.secretCache.set(slot.id, value);
           }
           this.secretBacked.add(slot.id);
@@ -15609,16 +14506,13 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
         }
       }
       for (const p of PROVIDER_IDS) {
-        if (this.secretBacked.has(`${SECRET_PREFIX}${p}`) && apiKeys[p] !== void 0)
-          apiKeys[p] = "";
+        if (this.secretBacked.has(`${SECRET_PREFIX}${p}`) && apiKeys[p] !== void 0) apiKeys[p] = "";
       }
-      if (this.secretBacked.has(`${SECRET_PREFIX}scout`))
-        scoutApiKey = "";
+      if (this.secretBacked.has(`${SECRET_PREFIX}scout`)) scoutApiKey = "";
     }
     out.apiKeys = apiKeys;
     out.scoutApiKey = scoutApiKey;
-    if (this.legacyChatSessions)
-      out.chatSessions = this.legacyChatSessions;
+    if (this.legacyChatSessions) out.chatSessions = this.legacyChatSessions;
     return out;
   }
   enqueue(task) {
@@ -15634,14 +14528,13 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
     this.rawSaveData = raw;
     this.saveData = (data) => this.enqueue(async () => {
       const external = data && typeof data === "object" ? data : {};
-      if (!("chatSessions" in external))
-        this.legacyChatSessions = null;
+      if (!("chatSessions" in external)) this.legacyChatSessions = null;
       await raw({ ...external, ...this.diskSnapshot() });
     });
   }
   saveSettings() {
     if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
     return this.enqueue(async () => {
@@ -15654,9 +14547,8 @@ var GStackPlugin = class extends import_obsidian23.Plugin {
   scheduleSaveSettings() {
     var _a;
     (_a = this.bar) == null ? void 0 : _a.updateSettings(this.settings);
-    if (this.saveTimer)
-      clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
       void this.saveSettings();
     }, SAVE_DEBOUNCE_MS);
