@@ -1,4 +1,4 @@
-import { LLMProvider, LLMRequest } from "./provider-interface";
+import { LLMProvider, LLMRequest, UsageInfo } from "./provider-interface";
 import { fetchWithRetry } from "./retry";
 
 // Anthropic content-block shapes for tool use (subset of the full schema).
