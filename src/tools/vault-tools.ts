@@ -449,7 +449,7 @@ export function collectTags(app: App, file: TFile): string[] {
   const out = new Set<string>();
   for (const t of cache.tags ?? []) if (typeof t?.tag === "string") out.add(t.tag.startsWith("#") ? t.tag : `#${t.tag}`);
   const fm = cache.frontmatter;
-  const raw = fm?.tags ?? fm?.tag;
+  const raw: unknown = fm?.tags ?? fm?.tag;
   const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,\s]+/) : [];
   for (const t of list) {
     if (typeof t !== "string") continue;
@@ -462,7 +462,7 @@ export function collectTags(app: App, file: TFile): string[] {
 function getTags(app: App, input: Record<string, unknown>, privacy: PrivacySettings): string {
   if (input.path !== undefined && input.path !== null && input.path !== "") {
     const file = resolveVisibleNote(app, input.path, privacy);
-    if (!file) return notAccessible(String(input.path));
+    if (!file) return notAccessible(typeof input.path === "string" ? input.path : JSON.stringify(input.path));
     const tags = collectTags(app, file);
     return tags.length ? tags.join("\n") : `no tags in ${file.path}`;
   }

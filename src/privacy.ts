@@ -29,7 +29,7 @@ export function isPrivateByFrontmatter(app: App, file: TFile, key: string | unde
   if (!k) return false;
   const fm = app.metadataCache?.getFileCache?.(file)?.frontmatter;
   if (!fm) return false;
-  const v = fm[k];
+  const v: unknown = fm[k];
   return v === true || (typeof v === "string" && v.trim().toLowerCase() === "true");
 }
 

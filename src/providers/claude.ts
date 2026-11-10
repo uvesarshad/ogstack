@@ -218,7 +218,7 @@ export class ClaudeProvider implements LLMProvider {
           let input: Record<string, unknown> = {};
           let ok = true;
           try {
-            input = block.partialJson ? JSON.parse(block.partialJson) : {};
+            input = block.partialJson ? (JSON.parse(block.partialJson) as Record<string, unknown>) : {};
           } catch {
             ok = false;
           }

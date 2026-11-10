@@ -1,4 +1,4 @@
-import { App, Notice, Plugin, requestUrl, TFile } from "obsidian";
+import { Notice, Plugin, TFile } from "obsidian";
 import { GETTING_STARTED_NOTE } from "./getting-started";
 import { BarChat } from "./bar-chat";
 import { ChatStore, registerChatStoreEvents } from "./chat-store";
@@ -82,7 +82,7 @@ export default class GStackPlugin extends Plugin {
     this.registerView(SIDEBAR_VIEW_TYPE, (leaf) => new OgstackSidebarView(leaf, this));
     this.addRibbonIcon("wand-2", "ogstack", () => this.toggleSidebar());
 
-    const pluginDir = this.manifest.dir ?? `.obsidian/plugins/${this.manifest.id}`;
+    const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
 
     this.skillLoader = createSkillLoader(
       this.app,
@@ -128,7 +128,7 @@ export default class GStackPlugin extends Plugin {
         const v = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE)[0]?.view as OgstackSidebarView | undefined;
         if (!v) return;
         if (id) {
-          await v.openSession(id);
+          v.openSession(id);
         } else {
           const f = this.app.workspace.getActiveFile();
           await v.openForNote(f?.path ?? "", f?.basename ?? "Chat");
@@ -146,6 +146,7 @@ export default class GStackPlugin extends Plugin {
     this.addCommand({
       id: "show-ai-bar",
       name: "Show AI bar",
+      // eslint-disable-next-line obsidianmd/commands/no-default-hotkeys -- kept on purpose: existing users rely on Mod+Shift+Space; removing it would silently take it away (they can rebind it in Settings → Hotkeys)
       hotkeys: [{ modifiers: ["Mod", "Shift"], key: "Space" }],
       callback: () => this.bar?.focusInput(),
     });
@@ -155,7 +156,7 @@ export default class GStackPlugin extends Plugin {
       name: "Import skill from GitHub",
       callback: () => {
         new ImportSkillModal(this.app, () => {
-          this.skillLoader?.loadAll();
+          void this.skillLoader?.loadAll();
         }).open();
       },
     });
@@ -165,7 +166,7 @@ export default class GStackPlugin extends Plugin {
       name: "Manage installed skills",
       callback: () => {
         new ManageSkillsModal(this.app, () => {
-          this.skillLoader?.loadAll();
+          void this.skillLoader?.loadAll();
         }, this).open();
       },
     });
@@ -197,7 +198,7 @@ export default class GStackPlugin extends Plugin {
     // startup file-create events do not flood the store (audit A18/A19).
     registerChatStoreEvents(this);
     try {
-      await this.skillLoader?.loadAll();
+      await void this.skillLoader?.loadAll();
     } catch (err) {
       console.warn("ogstack: could not load skills", err);
     }
@@ -271,7 +272,7 @@ export default class GStackPlugin extends Plugin {
     }
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
-    await this.skillLoader?.loadAll();
+    await void this.skillLoader?.loadAll();
     new Notice(
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` +
         (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
@@ -295,7 +296,7 @@ export default class GStackPlugin extends Plugin {
   }
 
   getSkills(): Map<string, Skill> {
-    return this.skillLoader?.getRegisteredSkills() ?? new Map();
+    return this.skillLoader?.getRegisteredSkills() ?? new Map<string, Skill>();
   }
 
   private async runSkillFromCommand(skill: Skill): Promise<void> {
@@ -370,13 +371,13 @@ export default class GStackPlugin extends Plugin {
   private async openSidebar(): Promise<void> {
     const existing = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE);
     if (existing.length > 0) {
-      this.app.workspace.revealLeaf(existing[0]);
+      void this.app.workspace.revealLeaf(existing[0]);
       return;
     }
     const leaf = this.app.workspace.getRightLeaf(false);
     if (leaf) {
       await leaf.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
-      this.app.workspace.revealLeaf(leaf);
+      void this.app.workspace.revealLeaf(leaf);
     }
   }
 

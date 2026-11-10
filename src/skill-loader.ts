@@ -79,7 +79,7 @@ interface ParsedFrontmatter {
 
 // Tolerates a leading BOM and an empty `---\n---` block.
 const FRONTMATTER_RX =
-  /^﻿?---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/;
+  /^\uFEFF?---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/;
 
 export type FrontmatterProblem = "no-frontmatter" | "invalid-yaml" | "missing-name" | "missing-description";
 

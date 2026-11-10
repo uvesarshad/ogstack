@@ -241,7 +241,7 @@ function parseLine(line: string, format: StreamFormat, stats: FrameStats): Frame
   if (!data) return undefined;
   if (data === "[DONE]") return { kind: "done" };
   try {
-    const json = JSON.parse(data);
+    const json: unknown = JSON.parse(data);
     stats.frames++;
     return { kind: "json", json };
   } catch {

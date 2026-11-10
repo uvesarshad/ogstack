@@ -26,7 +26,8 @@ import { turnRegistryFor, TurnJob, TurnRegistry, TurnSnapshot } from "./chat/tur
 import { ActivityState, AGENT_NO_TEXT, executeTurn, previewTurnContext, sessionSkill, TurnDeps, TurnOutcome, turnRuntime } from "./chat/turn-runner";
 import { priceTooltip } from "./chat/pricing";
 import { defangMarkdown, neutralizeRendered } from "./chat/render-safety";
-import { renderToolCallDetails, ToolCallView } from "./chat/tool-details";
+import { renderToolCallDetails } from "./chat/tool-details";
+import { autosizeTextarea } from "./chat/autosize";
 import {
   contextChipLabel,
   contextReportFor,
@@ -484,8 +485,7 @@ export class BarChat extends Component implements ProgressReporter {
   private pinPosition(left: number, top: number): void {
     this.container.style.left = `${left}px`;
     this.container.style.top = `${top}px`;
-    this.container.style.bottom = "auto";
-    this.container.style.transform = "none";
+    this.container.classList.add("gstack-bar2-pinned");
   }
 
   private hasCustomGeometry(): boolean {
@@ -832,7 +832,7 @@ export class BarChat extends Component implements ProgressReporter {
       app: plugin.app,
       saveSettings: () => plugin.saveSettings(),
       settings: new Proxy(plugin.settings, {
-        get: (t, k, r) => (k === "provider" ? runtime.provider : Reflect.get(t, k, r)),
+        get: (t, k, r) => (k === "provider" ? runtime.provider : Reflect.get(t, k, r) as unknown),
       }),
     };
     return ensureCloudDisclosure(host);
@@ -982,7 +982,7 @@ export class BarChat extends Component implements ProgressReporter {
     if (!this.isVisible()) return;
     const active = activeDocument.activeElement;
     if (!active || active === activeDocument.body || this.container.contains(active)) {
-      if (!(active instanceof HTMLElement && active.closest(".gstack-bar2-ask"))) this.inputEl.focus();
+      if (!(active?.instanceOf(HTMLElement) && active.closest(".gstack-bar2-ask"))) this.inputEl.focus();
     }
   }
 
@@ -1715,7 +1715,7 @@ export class BarChat extends Component implements ProgressReporter {
       await right.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
       leaf = right;
     }
-    workspace.revealLeaf(leaf);
+    void workspace.revealLeaf(leaf);
     const view = (leaf as { view?: { openSession?: (sessionId: string) => unknown } }).view;
     if (id && typeof view?.openSession === "function") await view.openSession(id);
     this.hide();
@@ -1751,8 +1751,7 @@ export class BarChat extends Component implements ProgressReporter {
   }
 
   private autoResize(): void {
-    this.inputEl.style.height = "auto";
-    this.inputEl.style.height = Math.min(this.inputEl.scrollHeight, 120) + "px";
+    autosizeTextarea(this.inputEl);
   }
 
   // ── Keyboard ─────────────────────────────────────────────────────
@@ -1764,6 +1763,7 @@ export class BarChat extends Component implements ProgressReporter {
 
   private handleKeydown(e: KeyboardEvent): void {
     // A40: Enter that confirms an IME composition must not send.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- keyCode 229 flags IME composition keydowns that Safari reports with isComposing=false
     if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return;
 
     // A27: the list only takes Enter after the user moved into it with the

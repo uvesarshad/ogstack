@@ -42,3 +42,11 @@ g.createFragment = (cb?: (f: DocumentFragment) => void) => {
 // Popout-window helpers: in tests there is only one window.
 g.activeDocument = document;
 g.activeWindow = window;
+
+// Obsidian's cross-window safe type check (Node.instanceOf).
+const nodeProto = Node.prototype as unknown as Record<string, unknown>;
+if (!nodeProto.instanceOf) {
+  nodeProto.instanceOf = function (this: Node, type: new () => Node) {
+    return this instanceof type;
+  };
+}

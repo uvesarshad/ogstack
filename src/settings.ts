@@ -79,7 +79,9 @@ export interface GStackSettings {
 
 export const DEFAULT_SETTINGS: GStackSettings = {
   provider: "claude",
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy single-provider field, read only to migrate old data.json
   apiKey: "",
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy single-provider field, read only to migrate old data.json
   model: "",
   ollamaHost: "http://localhost:11434",
   maxTokens: 6000,
@@ -139,12 +141,14 @@ export function migrateSettings(raw: Partial<GStackSettings> | null | undefined)
   merged.agentMaxRunTokens = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
 
   const provider = merged.provider;
+  /* eslint-disable @typescript-eslint/no-deprecated -- migrating the legacy single-provider apiKey/model fields into the per-provider maps */
   if (merged.apiKeys[provider] === undefined && typeof merged.apiKey === "string" && merged.apiKey) {
     merged.apiKeys[provider] = merged.apiKey;
   }
   if (merged.models[provider] === undefined && typeof merged.model === "string" && merged.model) {
     merged.models[provider] = merged.model;
   }
+  /* eslint-enable @typescript-eslint/no-deprecated */
   return merged;
 }
 
@@ -336,6 +340,7 @@ async function pingProvider(
       maxOutputTokens: 16,
     });
     let sawAnything = false;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- we only need the first token to arrive; break closes the stream
     for await (const _token of stream) {
       sawAnything = true;
       break; // the first token proves the round trip
@@ -716,7 +721,7 @@ export class GStackSettingTab extends PluginSettingTab {
       cls: "gstack-api-disclaimer",
       text: secure
         ? "Your API keys are kept in Obsidian's secret storage, not in data.json."
-        : "⚠ Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key — exclude this file if you share the vault.",
+        : "⚠ Security notice: API keys are stored in plaintext in the plugin's data.json file inside your vault's config folder. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key — exclude this file if you share the vault.",
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
 
@@ -837,7 +842,7 @@ export class GStackSettingTab extends PluginSettingTab {
       );
     maxTokensSetting.addSlider((slider) => {
       const valueEl = maxTokensSetting.settingEl.createSpan({ text: String(settings.maxTokens) });
-      valueEl.style.marginLeft = "8px";
+      valueEl.classList.add("gstack-setting-slider-value");
       slider.setLimits(1000, 16000, 500).setValue(settings.maxTokens).onChange((value) => {
         valueEl.innerText = String(value);
         settings.maxTokens = value;
@@ -850,7 +855,7 @@ export class GStackSettingTab extends PluginSettingTab {
       .setDesc("Upper limit on the length of each reply (in tokens). If a reply hits this limit you get a notice that it was cut off. A skill can set its own limit with max_output_tokens in its SKILL.md.");
     outTokensSetting.addSlider((slider) => {
       const valueEl = outTokensSetting.settingEl.createSpan({ text: String(settings.maxOutputTokens) });
-      valueEl.style.marginLeft = "8px";
+      valueEl.classList.add("gstack-setting-slider-value");
       slider.setLimits(1024, 32768, 1024).setValue(settings.maxOutputTokens).onChange((value) => {
         valueEl.innerText = String(value);
         settings.maxOutputTokens = value;
@@ -863,7 +868,7 @@ export class GStackSettingTab extends PluginSettingTab {
       .setDesc("Notes older than this many days are ranked lower when assembling context.");
     decaySetting.addSlider((slider) => {
       const valueEl = decaySetting.settingEl.createSpan({ text: `${settings.contextDecayDays} days` });
-      valueEl.style.marginLeft = "8px";
+      valueEl.classList.add("gstack-setting-slider-value");
       slider.setLimits(1, 90, 1).setValue(settings.contextDecayDays).onChange((value) => {
         valueEl.innerText = `${value} days`;
         settings.contextDecayDays = value;

@@ -286,6 +286,14 @@
   transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s;
 }
 
+/* Dragged/pinned by the user: left/top are set inline; this drops the default
+   bottom anchor and centring transform (also while .visible). */
+.gstack-bar2-container.gstack-bar2-pinned,
+.gstack-bar2-container.gstack-bar2-pinned.visible {
+  bottom: auto;
+  transform: none;
+}
+
 /* Embedded variant — BarChat hosted inside another container (e.g. the
    sidebar). Drops the floating-overlay positioning so it fills its host. */
 .gstack-bar2-container.embedded {
@@ -1439,3 +1447,8 @@ span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
 .gstack-diff-add{color:var(--color-green)}
 .gstack-diff-del{color:var(--color-red)}
 .gstack-diff-hunk,.gstack-diff-meta{color:var(--text-muted)}
+
+.gstack-setting-slider-value { margin-left: 8px; }
+
+/* Transient state while measuring a textarea's content height (see chat/autosize.ts). */
+.gstack-autosize-measure { height: auto !important; }

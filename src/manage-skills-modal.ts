@@ -215,7 +215,7 @@ export class ManageSkillsModal extends Modal {
     openBtn.setAttribute("aria-label", `Open ${skill.name} SKILL.md`);
     openBtn.addEventListener("click", () => {
       // openLinkText opens by path relative to vault
-      this.app.workspace.openLinkText(skill.filePath, "", true);
+      void this.app.workspace.openLinkText(skill.filePath, "", true);
       this.close();
     });
 

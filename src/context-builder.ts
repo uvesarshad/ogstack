@@ -305,7 +305,7 @@ export function contextStalenessKey(app: App, file: TFile): string {
 function normHeading(s: string): string {
   return s
     .replace(/\[\[|\]\]|[*_`~]/g, "")
-    .replace(/[:#|^\[\]%]/g, " ")
+    .replace(/[:#|^[\]%]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase();
@@ -409,14 +409,15 @@ function collectSectionScopes(app: App, active: TFile): Map<string, string[] | "
     | { links?: Array<{ link: string }>; embeds?: Array<{ link: string }> }
     | null
     | undefined;
-  const resolve = app.metadataCache.getFirstLinkpathDest;
-  if (!cache || typeof resolve !== "function") return out;
+  const mc = app.metadataCache;
+  if (!cache || typeof mc.getFirstLinkpathDest !== "function") return out;
+  const resolve = (linkpath: string, from: string) => mc.getFirstLinkpathDest(linkpath, from);
   for (const l of [...(cache.links ?? []), ...(cache.embeds ?? [])]) {
     if (!l?.link) continue;
     const hash = l.link.indexOf("#");
     const linkpath = (hash >= 0 ? l.link.slice(0, hash) : l.link).trim();
     if (!linkpath) continue; // [[#Heading]] points at the open note itself
-    const dest = resolve.call(app.metadataCache, linkpath, active.path);
+    const dest = resolve(linkpath, active.path);
     if (!dest) continue;
     const sub = hash >= 0 ? l.link.slice(hash + 1).trim() : "";
     const prev = out.get(dest.path);

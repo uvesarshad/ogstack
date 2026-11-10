@@ -724,7 +724,7 @@ export class ChatStore {
     await this.plugin.saveData(rest);
 
     if (migrated > 0) {
-      console.log(`ogstack: migrated ${migrated} chat session(s) to ${CHATS_FOLDER}/`);
+      console.debug(`ogstack: migrated ${migrated} chat session(s) to ${CHATS_FOLDER}/`);
     }
   }
 }
@@ -885,7 +885,7 @@ function unescapeContent(text: string): string {
 // Tool outputs are cut to MAX_STORED_TOOL_OUTPUT chars in the file (A58); the
 // marker counts toward the limit so re-saving a cut output is stable.
 function truncateToolOutput(output: unknown): string {
-  const text = typeof output === "string" ? output : String(output ?? "");
+  const text = typeof output === "string" ? output : output === null || output === undefined ? "" : JSON.stringify(output);
   if (text.length <= MAX_STORED_TOOL_OUTPUT) return text;
   const marker = `\n…[truncated ${text.length} chars]`;
   return text.slice(0, MAX_STORED_TOOL_OUTPUT - marker.length) + marker;
@@ -990,7 +990,7 @@ export function parseChatFile(content: string): ChatSession | null {
     const toolsMatch = msgBody.match(TOOLS_BLOCK_RX);
     if (toolsMatch) {
       try {
-        const parsed = JSON.parse(toolsMatch[1]);
+        const parsed: unknown = JSON.parse(toolsMatch[1]);
         if (Array.isArray(parsed)) toolCalls = parsed as ToolCall[];
       } catch {
         // ignore malformed tools block, keep content as-is
@@ -1012,7 +1012,7 @@ export function parseChatFile(content: string): ChatSession | null {
   let mentionedPaths: string[] | undefined;
   if (fm.mentionedPaths) {
     try {
-      const parsed = JSON.parse(fm.mentionedPaths);
+      const parsed: unknown = JSON.parse(fm.mentionedPaths);
       if (Array.isArray(parsed)) mentionedPaths = parsed.filter((x): x is string => typeof x === "string");
     } catch {
       // ignore malformed list

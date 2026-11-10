@@ -155,7 +155,7 @@ export async function runSkill(
           app: disclosurePlugin.app,
           saveSettings: () => disclosurePlugin.saveSettings(),
           settings: new Proxy(disclosurePlugin.settings, {
-            get: (t, k, r) => (k === "provider" ? runtime.provider : Reflect.get(t, k, r)),
+            get: (t, k, r) => (k === "provider" ? runtime.provider : Reflect.get(t, k, r) as unknown),
           }),
         };
   if (!(await ensureCloudDisclosure(disclosureHost))) {

@@ -55,7 +55,7 @@ function clamp01(n: number): number {
 // Skip YAML frontmatter so previews show the body (a note whose first 200 chars
 // are frontmatter would otherwise score as empty), then flatten and defang.
 function previewOf(content: string): string {
-  const body = content.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  const body = content.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
   return escapeForFraming(body.replace(/\s+/g, " ").trim().slice(0, SCOUT_PREVIEW_CHARS));
 }
 
@@ -154,7 +154,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
     else ac.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
   });
 
-  let output: string | "aborted";
+  let output: string;
   try {
     output = await Promise.race([collecting, aborted]);
   } catch (err: unknown) {

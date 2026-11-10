@@ -18,7 +18,7 @@ export const DEFAULT_SNAPSHOT_FOLDER = "_agent/snapshots";
 // Characters that are invalid or dangerous in file names on at least one
 // platform Obsidian runs on (Windows drive/stream separator, wildcards, pipes).
 const FORBIDDEN_CHARS = /[:*?"<>|]/;
-// eslint-disable-next-line no-control-regex
+// eslint-disable-next-line no-control-regex -- deliberately matches control characters, which are invalid in file names
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
 /**

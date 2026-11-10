@@ -2,7 +2,7 @@ import { GStackSettings, ProviderId } from "../settings";
 import { getApiKey, getModel, isCliProvider } from "../credentials";
 import { cliUnavailableOnMobile, isDesktop } from "./platform";
 import { ClaudeProvider } from "./claude";
-import { CliProvider, CliKind } from "./cli";
+import { CliProvider } from "./cli";
 import { GeminiProvider } from "./gemini";
 import { GrokProvider } from "./grok";
 import { OllamaProvider } from "./ollama";

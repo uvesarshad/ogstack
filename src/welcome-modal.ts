@@ -1,4 +1,4 @@
-import { App, Modal } from "obsidian";
+import { App, Modal, Platform } from "obsidian";
 import { isCloudProvider } from "./credentials";
 import type GStackPlugin from "./main";
 import type { GStackSettings } from "./settings";
@@ -12,7 +12,7 @@ interface HotkeyLike {
 }
 
 function isMac(): boolean {
-  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform ?? "");
+  return Platform.isMacOS || Platform.isIosApp;
 }
 
 export function formatHotkey(h: HotkeyLike): string {

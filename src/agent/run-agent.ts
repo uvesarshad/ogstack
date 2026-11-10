@@ -17,7 +17,7 @@ import type { AgentEvent, AgentRunArgs } from "./types";
 const NATIVE_TOOL_PROVIDERS: ReadonlySet<ProviderId> = new Set<ProviderId>(["claude", "openai", "grok", "gemini", "ollama"]);
 
 /** True when runAgent can drive this provider with native tool calling. CLI providers cannot (they run their own agent path). */
-export function supportsNativeTools(provider: ProviderId | string): boolean {
+export function supportsNativeTools(provider: string): boolean {
   return NATIVE_TOOL_PROVIDERS.has(provider as ProviderId);
 }
 

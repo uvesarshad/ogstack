@@ -225,6 +225,8 @@ export class WorkspaceLeaf {
   setViewState = vi.fn().mockResolvedValue(undefined);
 }
 
+export const Platform = { isDesktop: true, isMobile: false, isMacOS: false, isIosApp: false };
+
 export const MarkdownRenderer = {
   render: vi.fn().mockResolvedValue(undefined),
 };

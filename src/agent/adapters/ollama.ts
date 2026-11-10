@@ -72,7 +72,7 @@ export class OllamaWireMachine implements WireMachine {
     }
     if (isRecord(json.error)) {
       this.finished = true;
-      return [{ type: "error", message: String(json.error.message ?? "Ollama reported an error.") }];
+      return [{ type: "error", message: typeof json.error.message === "string" ? json.error.message : "Ollama reported an error." }];
     }
     const out: ClaudeStreamEvent[] = [];
     const message = isRecord(json.message) ? json.message : undefined;

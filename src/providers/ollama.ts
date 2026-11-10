@@ -57,7 +57,7 @@ export function parseOllamaChunk(json: unknown): ParsedChunk | undefined {
   const p = json as Record<string, unknown>;
   if (typeof p.error === "string" && p.error) return { error: { message: p.error } };
   if (p.error && typeof p.error === "object") {
-    return { error: { message: String((p.error as { message?: unknown }).message ?? "Ollama reported an error.") } };
+    return { error: { message: typeof (p.error as { message?: unknown }).message === "string" ? (p.error as { message: string }).message : "Ollama reported an error." } };
   }
 
   const out: ParsedChunk = {};

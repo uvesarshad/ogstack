@@ -130,9 +130,9 @@ Click **Save to note** in the toolbar to dump the entire transcript into the bou
 
 - \`_agent/\` — your custom skills
 - \`_agent/chats/\` — saved chat sessions (one file per session)
-- \`.obsidian/plugins/ogstack/data.json\` — your settings (and API keys, unless your Obsidian version keeps them in its secret storage)
+- \`plugins/ogstack/data.json\` inside your vault's config folder — your settings (and API keys, unless your Obsidian version keeps them in its secret storage)
 
-> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. List folders to keep out under **Settings → ogstack → Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext at \`.obsidian/plugins/ogstack/data.json\`; third-party sync (Git, Dropbox, iCloud) WILL carry that file — exclude it if you sync your vault to a public location.
+> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. List folders to keep out under **Settings → ogstack → Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext in the plugin's \`data.json\` file (inside your vault's config folder); third-party sync (Git, Dropbox, iCloud) WILL carry that file — exclude it if you sync your vault to a public location.
 
 ---
 

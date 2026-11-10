@@ -855,7 +855,7 @@ export class CliProvider implements LLMProvider {
     let timedOut: string | null = null;
     let spawnError: string | null = null;
     let exitCode: number | null = null;
-    let exitSignal: string | null = null;
+    let exitSignal = null as string | null;
     let stderr = "";
     let resolver: (() => void) | null = null;
     const wake = (): void => { const r = resolver; resolver = null; r?.(); };

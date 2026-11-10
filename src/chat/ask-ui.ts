@@ -1,5 +1,6 @@
 import { App, Component, MarkdownRenderer } from "obsidian";
 import { AskSpec, isOtherLikeOption, parseAskBody } from "./asks";
+import { autosizeTextarea } from "./autosize";
 import { defangMarkdown, neutralizeRendered } from "./render-safety";
 
 // Answer form for the <ASK> questions of the last assistant message. The
@@ -54,8 +55,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
       ta.rows = 1;
       ta.placeholder = "Your answer… (Enter to send, Shift+Enter for newline)";
       ta.addEventListener("input", () => {
-        ta.style.height = "auto";
-        ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
+        autosizeTextarea(ta);
       });
       ta.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -125,8 +125,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
         for (const inp of inputs) if (inp !== otherInput) inp.addEventListener("change", syncOther);
       }
       ot.addEventListener("input", () => {
-        ot.style.height = "auto";
-        ot.style.height = Math.min(ot.scrollHeight, 120) + "px";
+        autosizeTextarea(ot);
       });
       ot.addEventListener("keydown", (e) => {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
