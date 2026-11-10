@@ -99,15 +99,15 @@ export function getScoutProvider(settings: GStackSettings, cwd?: string): LLMPro
 
   switch (scoutProviderId) {
     case "claude":
-      return new ClaudeProvider(scoutApiKey, scoutModel, { maxOutputTokens: settings.maxOutputTokens });
+      return new ClaudeProvider(scoutApiKey, scoutModel, { maxOutputTokens: settings.maxOutputTokens, maxRetries: 0 });
     case "openai":
-      return new OpenAIProvider(scoutApiKey, scoutModel);
+      return new OpenAIProvider(scoutApiKey, scoutModel, { maxRetries: 0 });
     case "gemini":
-      return new GeminiProvider(scoutApiKey, scoutModel);
+      return new GeminiProvider(scoutApiKey, scoutModel, { maxRetries: 0 });
     case "grok":
-      return new GrokProvider(scoutApiKey, scoutModel);
+      return new GrokProvider(scoutApiKey, scoutModel, { maxRetries: 0 });
     case "ollama":
-      return new OllamaProvider(scoutOllamaHost, scoutModel);
+      return new OllamaProvider(scoutOllamaHost, scoutModel, { maxRetries: 0 });
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
