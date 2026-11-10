@@ -159,7 +159,6 @@ export async function transportFetch(
   }
 
   try {
-    // eslint-disable-next-line no-restricted-globals -- requestUrl cannot stream; streaming needs fetch, and requestUrl is the fallback below when fetch is blocked
     return await fetch(url, {
       method: init.method,
       headers: init.headers,

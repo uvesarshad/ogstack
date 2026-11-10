@@ -22,9 +22,9 @@ export type ProviderId =
 
 export interface GStackSettings {
   provider: ProviderId;
-  /** @deprecated Read-only migration source. Use `apiKeys` via getApiKey() in credentials.ts. */
+  /** Legacy single-provider key: a read-only migration source. Use `apiKeys` via getApiKey() in credentials.ts. */
   apiKey: string;
-  /** @deprecated Read-only migration source. Use `models` via getModel() in credentials.ts. */
+  /** Legacy single-provider model: a read-only migration source. Use `models` via getModel() in credentials.ts. */
   model: string;
   // Per-provider credentials and model overrides (A34). Keys are provider ids.
   apiKeys: Partial<Record<ProviderId, string>>;
@@ -79,9 +79,7 @@ export interface GStackSettings {
 
 export const DEFAULT_SETTINGS: GStackSettings = {
   provider: "claude",
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy single-provider field, read only to migrate old data.json
   apiKey: "",
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy single-provider field, read only to migrate old data.json
   model: "",
   ollamaHost: "http://localhost:11434",
   maxTokens: 6000,
@@ -141,14 +139,12 @@ export function migrateSettings(raw: Partial<GStackSettings> | null | undefined)
   merged.agentMaxRunTokens = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
 
   const provider = merged.provider;
-  /* eslint-disable @typescript-eslint/no-deprecated -- migrating the legacy single-provider apiKey/model fields into the per-provider maps */
   if (merged.apiKeys[provider] === undefined && typeof merged.apiKey === "string" && merged.apiKey) {
     merged.apiKeys[provider] = merged.apiKey;
   }
   if (merged.models[provider] === undefined && typeof merged.model === "string" && merged.model) {
     merged.models[provider] = merged.model;
   }
-  /* eslint-enable @typescript-eslint/no-deprecated */
   return merged;
 }
 

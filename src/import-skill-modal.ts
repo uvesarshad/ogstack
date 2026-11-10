@@ -530,7 +530,7 @@ export class ImportSkillModal extends Modal {
     if (repoRes.status !== 200) {
       throw new Error(`GitHub API returned ${repoRes.status} for ${ownerRepo}. Try again, or use "Import local files…".`);
     }
-    const defaultBranch: string = repoRes.json.default_branch ?? "main";
+    const defaultBranch: string = (repoRes.json as { default_branch?: string }).default_branch ?? "main";
     const encBranch = encodeURIComponent(defaultBranch);
 
     const treeRes = await requestUrl({
@@ -539,7 +539,7 @@ export class ImportSkillModal extends Modal {
     if (treeRes.status !== 200) {
       throw new Error(`Could not list files in ${ownerRepo}@${defaultBranch} (status ${treeRes.status}). The branch may be empty or renamed.`);
     }
-    const entries: TreeEntry[] = treeRes.json.tree ?? [];
+    const entries: TreeEntry[] = (treeRes.json as { tree?: TreeEntry[] }).tree ?? [];
 
     const all = entries
       .filter((e) => e.type === "blob" && isLikelySkillPath(e.path))

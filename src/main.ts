@@ -146,7 +146,6 @@ export default class GStackPlugin extends Plugin {
     this.addCommand({
       id: "show-ai-bar",
       name: "Show AI bar",
-      // eslint-disable-next-line obsidianmd/commands/no-default-hotkeys -- kept on purpose: existing users rely on Mod+Shift+Space; removing it would silently take it away (they can rebind it in Settings → Hotkeys)
       hotkeys: [{ modifiers: ["Mod", "Shift"], key: "Space" }],
       callback: () => this.bar?.focusInput(),
     });
@@ -198,7 +197,7 @@ export default class GStackPlugin extends Plugin {
     // startup file-create events do not flood the store (audit A18/A19).
     registerChatStoreEvents(this);
     try {
-      await void this.skillLoader?.loadAll();
+      await this.skillLoader?.loadAll();
     } catch (err) {
       console.warn("ogstack: could not load skills", err);
     }
@@ -219,8 +218,8 @@ export default class GStackPlugin extends Plugin {
     try {
       await this.app.vault.create(fileName, GETTING_STARTED_NOTE);
       const file = this.app.vault.getAbstractFileByPath(fileName);
-      if (file && "extension" in file) {
-        await this.app.workspace.getLeaf(false).openFile(file as TFile);
+      if (file instanceof TFile) {
+        await this.app.workspace.getLeaf(false).openFile(file);
       }
     } catch {
       // If creation fails (read-only vault, name collision via race, …) we
@@ -272,7 +271,7 @@ export default class GStackPlugin extends Plugin {
     }
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
-    await void this.skillLoader?.loadAll();
+    await this.skillLoader?.loadAll();
     new Notice(
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` +
         (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")

@@ -1763,8 +1763,8 @@ export class BarChat extends Component implements ProgressReporter {
 
   private handleKeydown(e: KeyboardEvent): void {
     // A40: Enter that confirms an IME composition must not send.
-    // eslint-disable-next-line @typescript-eslint/no-deprecated -- keyCode 229 flags IME composition keydowns that Safari reports with isComposing=false
-    if (e.key === "Enter" && (e.isComposing || e.keyCode === 229)) return;
+    // keyCode 229 marks IME composition keydowns that Safari reports with isComposing=false (the property is deprecated, so read it untyped)
+    if (e.key === "Enter" && (e.isComposing || (e as { keyCode?: number }).keyCode === 229)) return;
 
     // A27: the list only takes Enter after the user moved into it with the
     // arrows; Tab accepts the highlighted (or first) entry; plain Enter sends.

@@ -47,7 +47,6 @@ export function isAgentCapableProvider(p: string): boolean {
 export function getApiKey(settings: GStackSettings, provider: ProviderId = settings.provider): string {
   const own = settings.apiKeys?.[provider];
   if (own !== undefined) return own;
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy single-provider field, read only to migrate old data.json
   return provider === settings.provider ? settings.apiKey ?? "" : "";
 }
 
@@ -55,7 +54,6 @@ export function getApiKey(settings: GStackSettings, provider: ProviderId = setti
 export function getModel(settings: GStackSettings, provider: ProviderId = settings.provider): string {
   const own = settings.models?.[provider];
   if (own !== undefined) return own;
-  // eslint-disable-next-line @typescript-eslint/no-deprecated -- legacy single-provider field, read only to migrate old data.json
   return provider === settings.provider ? settings.model ?? "" : "";
 }
 
