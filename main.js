@@ -19,7 +19,17 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // src/main.ts
 var main_exports = {};
 __export(main_exports, {
-  default: () => GStackPlugin
+  GSTACK_MAX_SKILLS: () => GSTACK_MAX_SKILLS,
+  GSTACK_MAX_SKILL_BYTES: () => GSTACK_MAX_SKILL_BYTES,
+  GSTACK_MAX_TOTAL_BYTES: () => GSTACK_MAX_TOTAL_BYTES,
+  GSTACK_PINNED_SHA: () => GSTACK_PINNED_SHA,
+  GSTACK_REPO: () => GSTACK_REPO,
+  default: () => GStackPlugin,
+  fetchGstackFile: () => fetchGstackFile,
+  fetchGstackPlan: () => fetchGstackPlan,
+  parseSkillName: () => parseSkillName,
+  planGstackInstall: () => planGstackInstall,
+  writeGstackSkills: () => writeGstackSkills
 });
 module.exports = __toCommonJS(main_exports);
 var import_obsidian14 = require("obsidian");
@@ -46,7 +56,7 @@ Open **Settings \u2192 ogstack** and pick a provider:
 | **Ollama** | Free, local | Privacy-first. Runs models on your machine. No key needed. |
 | **Claude CLI / Codex CLI** | Subscription | Uses your existing Claude Code or Codex CLI login. No API key. |
 
-Paste the key, pick your model (defaults are sensible), and you're done.
+Paste the key, pick your model (defaults are sensible), press **Test connection**, and you're done. Each provider keeps its own key and model, so switching providers never sends one vendor's key to another.
 
 ---
 
@@ -54,8 +64,8 @@ Paste the key, pick your model (defaults are sensible), and you're done.
 
 Three ways to open ogstack:
 
-- **Floating bar** \u2014 press **Ctrl/Cmd + Shift + Space** anywhere. The bar pops up centered. Drag the header to reposition; drag the corner to resize. Your geometry persists.
-- **Sidebar** \u2014 click the \u2726 wand icon in the left ribbon. Full session history on one screen.
+- **Floating bar** \u2014 run the command **ogstack: Show AI bar** (default hotkey **Ctrl/Cmd + Shift + Space**; change it under **Settings \u2192 Hotkeys**). Drag the header to reposition; drag the corner to resize. Your geometry persists, and **Settings \u2192 ogstack \u2192 Reset bar position** puts it back.
+- **Sidebar** \u2014 click the wand icon in the left ribbon. Full session history on one screen.
 - **Per-note chat** \u2014 both surfaces auto-bind to the active note. Switch notes, the chat follows.
 
 In the input row:
@@ -112,7 +122,7 @@ Your system prompt goes here.
 The placeholder \`{{VAULT_CONTEXT}}\` gets replaced with the linked-note context.
 \`\`\`
 
-Save the file and it appears as \`/my-skill\` within 2 seconds \u2014 no restart.
+Save the file and it appears as \`/my-skill\` within 2 seconds \u2014 no restart. In the command palette your skills show up as **ogstack: gs: My Skill** (type \`gs:\` to list them).
 
 ### Import skills
 
@@ -121,6 +131,10 @@ Save the file and it appears as \`/my-skill\` within 2 seconds \u2014 no restart
 - Paste a GitHub **repo URL** (e.g. \`https://github.com/owner/skills\`) \u2192 scans the repo, lets you pick which skills to install
 - Paste a **single file URL** (e.g. \`\u2026/blob/main/skill.md\`) \u2192 imports that one skill
 - Click **Import local files** \u2192 file picker for SKILL.md files already on disk
+
+### Optional: community gstack skills
+
+Nothing is downloaded automatically. If you want the community gstack skill set, run **ogstack: Install gstack skills (optional)** (or use the button in the welcome dialog or in Settings \u2192 ogstack). You see the full list of files and the exact GitHub commit they come from before anything is written to \`_agent/gstack/\`.
 
 ---
 
@@ -149,9 +163,9 @@ Click **Save to note** in the toolbar to dump the entire transcript into the bou
 
 - \`_agent/\` \u2014 your custom skills
 - \`_agent/chats/\` \u2014 saved chat sessions (one file per session)
-- \`.obsidian/plugins/ogstack/data.json\` \u2014 your settings + API key
+- \`.obsidian/plugins/ogstack/data.json\` \u2014 your settings (and API keys, unless your Obsidian version keeps them in its secret storage)
 
-> **Privacy note:** API keys are stored plaintext at \`.obsidian/plugins/ogstack/data.json\`. Obsidian Sync excludes plugin data by default. Third-party sync (Git, Dropbox, iCloud) WILL carry the key \u2014 exclude this file if you sync your vault to a public location.
+> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. List folders to keep out under **Settings \u2192 ogstack \u2192 Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext at \`.obsidian/plugins/ogstack/data.json\`; third-party sync (Git, Dropbox, iCloud) WILL carry that file \u2014 exclude it if you sync your vault to a public location.
 
 ---
 
@@ -172,6 +186,25 @@ Inspired by [gstack](https://github.com/garrytan/gstack) by [Garry Tan](https://
 var import_obsidian5 = require("obsidian");
 
 // src/credentials.ts
+var PROVIDER_IDS = [
+  "claude",
+  "openai",
+  "gemini",
+  "grok",
+  "ollama",
+  "claude-cli",
+  "codex-cli",
+  "gemini-cli"
+];
+function isCliProvider(p) {
+  return p === "claude-cli" || p === "codex-cli" || p === "gemini-cli";
+}
+function isLocalOrCliProvider(p) {
+  return p === "ollama" || isCliProvider(p);
+}
+function isCloudProvider(p) {
+  return p === "claude" || p === "openai" || p === "gemini" || p === "grok";
+}
 function getApiKey(settings, provider = settings.provider) {
   var _a, _b;
   const own = (_a = settings.apiKeys) == null ? void 0 : _a[provider];
@@ -185,6 +218,11 @@ function getModel(settings, provider = settings.provider) {
   if (own !== void 0)
     return own;
   return provider === settings.provider ? (_b = settings.model) != null ? _b : "" : "";
+}
+function hasCredentials(settings, provider = settings.provider) {
+  if (isLocalOrCliProvider(provider))
+    return true;
+  return getApiKey(settings, provider).trim() !== "";
 }
 
 // src/providers/errors.ts
@@ -2916,6 +2954,17 @@ var FRAMING_RX = new RegExp(`<${GAP}\\/?${GAP}(?:${FRAMING_TAGS})(?![\\w])`, "gi
 function escapeForFraming(content) {
   return content.replace(FRAMING_RX, (m) => "&lt;" + m.slice(1));
 }
+var VAULT_CONTEXT_PLACEHOLDER = "{{VAULT_CONTEXT}}";
+function injectVaultContext(systemPrompt, vaultContext) {
+  if (systemPrompt.includes(VAULT_CONTEXT_PLACEHOLDER)) {
+    return systemPrompt.split(VAULT_CONTEXT_PLACEHOLDER).join(vaultContext);
+  }
+  if (!vaultContext.trim())
+    return systemPrompt;
+  return `${systemPrompt}
+
+${vaultContext}`;
+}
 
 // src/context-scout.ts
 var SCOUT_CANDIDATE_CAP = 50;
@@ -2946,7 +2995,7 @@ async function previewFor(c, ctx, app) {
   }
 }
 async function scoutContext(candidates, ctx, app, settings, options) {
-  var _a, _b, _c, _d, _e, _f, _g;
+  var _a, _b, _c, _d, _e, _f, _g, _h;
   const topCandidates = candidates.slice(0, SCOUT_CANDIDATE_CAP);
   if (topCandidates.length === 0)
     return null;
@@ -2968,18 +3017,21 @@ async function scoutContext(candidates, ctx, app, settings, options) {
   };
   const adapter = app.vault.adapter;
   const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+  const scoutProviderId = !settings.scoutProvider || settings.scoutProvider === "inherit" ? settings.provider : settings.scoutProvider;
+  if (isCliProvider(scoutProviderId) && !((_b = settings.scoutModel) != null ? _b : "").trim())
+    return null;
   let provider;
   try {
     provider = getScoutProvider(settings, cwd);
   } catch (err2) {
-    return fail(`scout provider unavailable: ${(_b = err2 == null ? void 0 : err2.message) != null ? _b : String(err2)}`);
+    return fail(`scout provider unavailable: ${(_c = err2 == null ? void 0 : err2.message) != null ? _c : String(err2)}`);
   }
   if (!provider)
     return null;
   const activeTitle = noteTitle(ctx.activeNote.path);
   const activePreview = previewOf(ctx.activeNote.content);
   const previews = await Promise.all(topCandidates.map((c) => previewFor(c, ctx, app)));
-  if ((_c = options == null ? void 0 : options.signal) == null ? void 0 : _c.aborted)
+  if ((_d = options == null ? void 0 : options.signal) == null ? void 0 : _d.aborted)
     return null;
   const candidateList = topCandidates.map((c, i) => `${i + 1}. "${noteTitle(c.file.path)}" \u2014 ${previews[i] || "[no preview]"}`).join("\n");
   const systemPrompt = `You are a relevance scorer. The user is working on a note titled "${activeTitle}".
@@ -2998,7 +3050,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   const ac = new AbortController();
   let timedOut = false;
   const onExternalAbort = () => ac.abort();
-  (_d = options == null ? void 0 : options.signal) == null ? void 0 : _d.addEventListener("abort", onExternalAbort, { once: true });
+  (_e = options == null ? void 0 : options.signal) == null ? void 0 : _e.addEventListener("abort", onExternalAbort, { once: true });
   const timer = setTimeout(() => {
     timedOut = true;
     ac.abort();
@@ -3016,16 +3068,16 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   try {
     output = await Promise.race([collecting, aborted]);
   } catch (err2) {
-    return fail(`scout request failed: ${(_e = err2 == null ? void 0 : err2.message) != null ? _e : String(err2)}`);
+    return fail(`scout request failed: ${(_f = err2 == null ? void 0 : err2.message) != null ? _f : String(err2)}`);
   } finally {
     clearTimeout(timer);
-    (_f = options == null ? void 0 : options.signal) == null ? void 0 : _f.removeEventListener("abort", onExternalAbort);
+    (_g = options == null ? void 0 : options.signal) == null ? void 0 : _g.removeEventListener("abort", onExternalAbort);
   }
   if (output === "aborted") {
     return timedOut ? fail(`scout timed out after ${SCOUT_TIMEOUT_MS / 1e3}s`) : null;
   }
   if (!output.trim()) {
-    return fail(stop.reason === "error" ? `scout request failed: ${(_g = stop.message) != null ? _g : "provider error"}` : "scout returned an empty response");
+    return fail(stop.reason === "error" ? `scout request failed: ${(_h = stop.message) != null ? _h : "provider error"}` : "scout returned an empty response");
   }
   try {
     const jsonMatch = output.match(/\[[\s\S]*\]/);
@@ -4498,7 +4550,7 @@ var BarChat = class extends import_obsidian5.Component {
       this.appendStatusMessage("Open a note first.", true);
       return;
     }
-    if (!this.config.settings.apiKey && !isLocalOrCliProvider(this.config.settings.provider)) {
+    if (!this.config.settings.apiKey && !isLocalOrCliProvider2(this.config.settings.provider)) {
       this.appendStatusMessage("Add your API key in Settings \u2192 ogstack", true);
       return;
     }
@@ -5576,7 +5628,7 @@ function getVaultBasePath(app) {
 function stripAsks(text) {
   return text.replace(ASK_PATTERN, "").trim();
 }
-function isLocalOrCliProvider(p) {
+function isLocalOrCliProvider2(p) {
   return p === "ollama" || p === "claude-cli" || p === "codex-cli" || p === "gemini-cli";
 }
 function formatProviderError(e, provider) {
@@ -5875,6 +5927,12 @@ var ChatStore = class {
     await this.writeSessionFile(session);
     this.notify();
   }
+  // Wave-2 contract (audit A7): copy a session's file to a backup location before
+  // a destructive rewrite (compaction). Returns the backup path, or null when the
+  // backup could not be made — callers must then refuse to proceed.
+  async backupSession(_id) {
+    return null;
+  }
   async deleteSession(id) {
     const path = this.sessionPaths.get(id);
     this.sessions = this.sessions.filter((s) => s.id !== id);
@@ -6131,880 +6189,10 @@ function basename(path) {
 }
 
 // src/settings.ts
-var import_obsidian6 = require("obsidian");
-var DEFAULT_SETTINGS = {
-  provider: "claude",
-  apiKey: "",
-  model: "",
-  ollamaHost: "http://localhost:11434",
-  maxTokens: 6e3,
-  outputMode: "inline",
-  scoutEnabled: true,
-  scoutModel: "gemini-2.0-flash-lite",
-  scoutProvider: "inherit",
-  scoutApiKey: "",
-  scoutCliPath: "",
-  scoutOllamaHost: "http://localhost:11434",
-  contextDecayDays: 14,
-  compactionThreshold: 8e3,
-  cliPath: "",
-  allowAgentWrites: false,
-  apiKeys: {},
-  models: {},
-  excludeFolders: [],
-  excludeFrontmatterKey: "private",
-  allowedWriteFolders: [],
-  maxOutputTokens: 8192,
-  hasSeenWelcome: false,
-  gstackSkillsWritten: false,
-  cloudDisclosureAccepted: false,
-  sendKey: "enter",
-  disabledSkills: []
-};
-function stringMap(v) {
-  const out = {};
-  if (v && typeof v === "object" && !Array.isArray(v)) {
-    for (const [k, val] of Object.entries(v)) {
-      if (typeof val === "string")
-        out[k] = val;
-    }
-  }
-  return out;
-}
-function migrateSettings(raw) {
-  const src = raw && typeof raw === "object" ? raw : {};
-  const merged = { ...DEFAULT_SETTINGS, ...src };
-  merged.apiKeys = stringMap(src.apiKeys);
-  merged.models = stringMap(src.models);
-  merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
-  merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
-  merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
-  const provider = merged.provider;
-  if (merged.apiKeys[provider] === void 0 && typeof merged.apiKey === "string" && merged.apiKey) {
-    merged.apiKeys[provider] = merged.apiKey;
-  }
-  if (merged.models[provider] === void 0 && typeof merged.model === "string" && merged.model) {
-    merged.models[provider] = merged.model;
-  }
-  return merged;
-}
-var PROVIDER_LABELS = {
-  claude: "Claude (API key)",
-  openai: "OpenAI (API key)",
-  gemini: "Gemini (API key)",
-  grok: "Grok / xAI (API key)",
-  ollama: "Ollama (local)",
-  "claude-cli": "Claude Code CLI (subscription)",
-  "codex-cli": "Codex CLI (subscription)",
-  "gemini-cli": "Gemini CLI (subscription)"
-};
-var API_KEY_LINKS = {
-  claude: "Get your key at anthropic.com/api",
-  openai: "Get your key at platform.openai.com/api-keys",
-  gemini: "Get your key at aistudio.google.com",
-  grok: "Get your key at x.ai (xAI console)",
-  ollama: "No API key needed for local models.",
-  "claude-cli": "Uses your Claude Code CLI auth (run `claude login` in terminal first).",
-  "codex-cli": "Uses your Codex CLI auth (run `codex login` in terminal first).",
-  "gemini-cli": "Uses your Gemini CLI auth (run `gemini auth` in terminal first)."
-};
-var MODEL_PLACEHOLDERS = {
-  claude: "claude-sonnet-4-6",
-  openai: "gpt-4o",
-  gemini: "gemini-2.0-flash",
-  grok: "grok-2-latest",
-  ollama: "llama3.2",
-  "claude-cli": "sonnet",
-  "codex-cli": "gpt-5",
-  "gemini-cli": "gemini-2.5-pro"
-};
-function isCliProvider(p) {
-  return p === "claude-cli" || p === "codex-cli" || p === "gemini-cli";
-}
-function isApiKeyProvider(p) {
-  return p === "claude" || p === "openai" || p === "gemini" || p === "grok";
-}
-var GStackSettingTab = class extends import_obsidian6.PluginSettingTab {
-  constructor(app, plugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-  }
-  display() {
-    const { containerEl } = this;
-    containerEl.empty();
-    new import_obsidian6.Setting(containerEl).setName("Provider").setHeading();
-    const providerSetting = new import_obsidian6.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills.");
-    let apiKeySetting;
-    let apiKeyDisclaimerEl;
-    let apiKeyTextField = null;
-    let ollamaHostSetting;
-    let cliPathSetting;
-    providerSetting.addDropdown((dd) => {
-      for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
-        dd.addOption(value, label);
-      }
-      dd.setValue(this.plugin.settings.provider);
-      dd.onChange(async (value) => {
-        this.plugin.settings.provider = value;
-        await this.plugin.saveSettings();
-        this.updateProviderUI(
-          value,
-          apiKeySetting,
-          apiKeyDisclaimerEl,
-          ollamaHostSetting,
-          cliPathSetting
-        );
-        if (apiKeyTextField) {
-          apiKeySetting.setDesc(API_KEY_LINKS[value]);
-        }
-        const placeholder = MODEL_PLACEHOLDERS[value];
-        modelTextField == null ? void 0 : modelTextField.setPlaceholder(`Default (${placeholder})`);
-      });
-    });
-    apiKeySetting = new import_obsidian6.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[this.plugin.settings.provider]);
-    let modelTextField = null;
-    apiKeySetting.addText((text) => {
-      text.setPlaceholder("Paste your API key here").setValue(this.plugin.settings.apiKey);
-      text.inputEl.type = "password";
-      text.onChange(async (value) => {
-        this.plugin.settings.apiKey = value;
-        await this.plugin.saveSettings();
-      });
-      apiKeyTextField = text;
-    });
-    apiKeyDisclaimerEl = containerEl.createEl("p", {
-      cls: "gstack-api-disclaimer",
-      text: "\u26A0 Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key \u2014 exclude this file if you share the vault."
-    });
-    const modelSetting = new import_obsidian6.Setting(containerEl).setName("Model").setDesc(
-      `Leave blank for provider default (${MODEL_PLACEHOLDERS[this.plugin.settings.provider]}).`
-    );
-    modelSetting.addText((text) => {
-      modelTextField = text;
-      text.setPlaceholder(`Default (${MODEL_PLACEHOLDERS[this.plugin.settings.provider]})`).setValue(this.plugin.settings.model);
-      text.onChange(async (value) => {
-        const trimmed = value.trim();
-        if (!isSafeModelName(trimmed)) {
-          modelSetting.setDesc("Model name rejected \u2014 allowed characters: letters, digits, ._:-/");
-          modelSetting.settingEl.classList.add("mod-warning");
-          return;
-        }
-        modelSetting.setDesc(`Leave blank for provider default (${MODEL_PLACEHOLDERS[this.plugin.settings.provider]}).`);
-        modelSetting.settingEl.classList.remove("mod-warning");
-        this.plugin.settings.model = trimmed;
-        await this.plugin.saveSettings();
-      });
-    });
-    ollamaHostSetting = new import_obsidian6.Setting(containerEl).setName("Ollama host").setDesc(
-      "URL of your local Ollama server. Streams tokens as the model generates."
-    );
-    ollamaHostSetting.addText((text) => {
-      text.setPlaceholder("http://localhost:11434").setValue(this.plugin.settings.ollamaHost);
-      text.inputEl.addEventListener("blur", async () => {
-        const val = text.inputEl.value;
-        if (val && !val.startsWith("http://") && !val.startsWith("https://")) {
-          ollamaHostSetting.setDesc(
-            "Host must start with http:// or https://"
-          );
-          ollamaHostSetting.settingEl.classList.add("mod-warning");
-          return;
-        }
-        ollamaHostSetting.setDesc(
-          "URL of your local Ollama server. Streams tokens as the model generates."
-        );
-        ollamaHostSetting.settingEl.classList.remove("mod-warning");
-        this.plugin.settings.ollamaHost = val;
-        await this.plugin.saveSettings();
-      });
-    });
-    const testSetting = new import_obsidian6.Setting(containerEl).setName("Test connection").setDesc("Send a short ping through the configured provider to verify credentials and reachability.");
-    const testResult = containerEl.createEl("p", { cls: "gstack-test-connection-result" });
-    testSetting.addButton((btn) => {
-      btn.setButtonText("Test").onClick(async () => {
-        var _a, _b, _c, _d;
-        btn.setDisabled(true);
-        testResult.textContent = "Testing\u2026";
-        testResult.className = "gstack-test-connection-result";
-        try {
-          const adapter = this.app.vault.adapter;
-          const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-          const provider = getProvider(this.plugin.settings, cwd);
-          const stream = provider.stream({ systemPrompt: "Reply with only the word 'pong'.", userMessage: "ping" });
-          let sawAnything = false;
-          for await (const _token of stream) {
-            sawAnything = true;
-            break;
-          }
-          if (sawAnything) {
-            testResult.textContent = "\u2713 Connection OK \u2014 provider responded.";
-            testResult.className = "gstack-test-connection-result gstack-test-connection-ok";
-          } else {
-            testResult.textContent = "\u26A0 Connected but no tokens streamed back. Check the model name.";
-            testResult.className = "gstack-test-connection-result gstack-test-connection-warn";
-          }
-        } catch (err2) {
-          const e = err2;
-          const detail = e.status === 401 ? "invalid API key" : e.status === 0 || !e.status ? (_b = (_a = e.body) != null ? _a : e.message) != null ? _b : "could not reach provider" : `HTTP ${e.status} \u2014 ${(_d = (_c = e.body) != null ? _c : e.message) != null ? _d : ""}`;
-          testResult.textContent = `\u2715 ${detail}`;
-          testResult.className = "gstack-test-connection-result gstack-test-connection-err";
-        } finally {
-          btn.setDisabled(false);
-        }
-      });
-    });
-    cliPathSetting = new import_obsidian6.Setting(containerEl).setName("CLI binary path").setDesc("Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. Spaces and shell metacharacters are not allowed.");
-    cliPathSetting.addText((text) => {
-      text.setPlaceholder("auto-detect from PATH").setValue(this.plugin.settings.cliPath).onChange(async (value) => {
-        const trimmed = value.trim();
-        if (!isSafeCliPath(trimmed)) {
-          cliPathSetting.setDesc("Path rejected \u2014 contains spaces or shell metacharacters. Move the binary somewhere safe, or use PATH.");
-          cliPathSetting.settingEl.classList.add("mod-warning");
-          return;
-        }
-        cliPathSetting.setDesc("Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. Spaces and shell metacharacters are not allowed.");
-        cliPathSetting.settingEl.classList.remove("mod-warning");
-        this.plugin.settings.cliPath = trimmed;
-        await this.plugin.saveSettings();
-      });
-    });
-    this.updateProviderUI(
-      this.plugin.settings.provider,
-      apiKeySetting,
-      apiKeyDisclaimerEl,
-      ollamaHostSetting,
-      cliPathSetting
-    );
-    new import_obsidian6.Setting(containerEl).setName("Context").setHeading();
-    const maxTokensSetting = new import_obsidian6.Setting(containerEl).setName("Token budget").setDesc(
-      "How many tokens of linked notes to include. Your active note is always included in full."
-    );
-    maxTokensSetting.addSlider((slider) => {
-      const valueEl = maxTokensSetting.settingEl.createEl("span", {
-        text: String(this.plugin.settings.maxTokens)
-      });
-      valueEl.style.marginLeft = "8px";
-      slider.setLimits(1e3, 16e3, 500).setValue(this.plugin.settings.maxTokens).onChange(async (value) => {
-        valueEl.innerText = String(value);
-        this.plugin.settings.maxTokens = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    new import_obsidian6.Setting(containerEl).setName("Context Scout").setDesc(
-      "Before the main model runs, a fast small model scores each candidate note's relevance \u2014 keeping stale or off-topic notes out of context. Recommended on."
-    ).addToggle((toggle) => {
-      toggle.setValue(this.plugin.settings.scoutEnabled).onChange(async (value) => {
-        this.plugin.settings.scoutEnabled = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    new import_obsidian6.Setting(containerEl).setName("Scout model").setDesc("The model used for relevance scoring. gemini-2.0-flash-lite is recommended (low cost, 8s timeout).").addText((text) => {
-      text.setPlaceholder("gemini-2.0-flash-lite").setValue(this.plugin.settings.scoutModel).onChange(async (value) => {
-        this.plugin.settings.scoutModel = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    let scoutApiKeySetting;
-    let scoutCliPathSetting;
-    let scoutOllamaSetting;
-    new import_obsidian6.Setting(containerEl).setName("Scout provider").setDesc(`Which provider runs the scout. Use "Inherit" to reuse your main provider's credentials, or pick a separate one (e.g. cheap Gemini key) when the main provider is a CLI.`).addDropdown((dd) => {
-      dd.addOption("inherit", "Inherit from main provider");
-      for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
-        dd.addOption(value, label);
-      }
-      dd.setValue(this.plugin.settings.scoutProvider);
-      dd.onChange(async (value) => {
-        this.plugin.settings.scoutProvider = value;
-        await this.plugin.saveSettings();
-        this.updateScoutUI(
-          this.plugin.settings.scoutProvider,
-          scoutApiKeySetting,
-          scoutCliPathSetting,
-          scoutOllamaSetting
-        );
-      });
-    });
-    scoutApiKeySetting = new import_obsidian6.Setting(containerEl).setName("Scout API key").setDesc("API key for the scout provider (only when scout uses a different provider than main).").addText((text) => {
-      text.setPlaceholder("Paste scout API key").setValue(this.plugin.settings.scoutApiKey);
-      text.inputEl.type = "password";
-      text.onChange(async (value) => {
-        this.plugin.settings.scoutApiKey = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    scoutCliPathSetting = new import_obsidian6.Setting(containerEl).setName("Scout CLI path").setDesc("Optional CLI binary path for scout. Leave blank to use PATH.").addText((text) => {
-      text.setPlaceholder("auto-detect from PATH").setValue(this.plugin.settings.scoutCliPath).onChange(async (value) => {
-        this.plugin.settings.scoutCliPath = value.trim();
-        await this.plugin.saveSettings();
-      });
-    });
-    scoutOllamaSetting = new import_obsidian6.Setting(containerEl).setName("Scout Ollama host").setDesc("Ollama URL for scout, if scout uses Ollama.").addText((text) => {
-      text.setPlaceholder("http://localhost:11434").setValue(this.plugin.settings.scoutOllamaHost).onChange(async (value) => {
-        this.plugin.settings.scoutOllamaHost = value.trim();
-        await this.plugin.saveSettings();
-      });
-    });
-    this.updateScoutUI(
-      this.plugin.settings.scoutProvider,
-      scoutApiKeySetting,
-      scoutCliPathSetting,
-      scoutOllamaSetting
-    );
-    const decaySetting = new import_obsidian6.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are down-scored when assembling context.");
-    decaySetting.addSlider((slider) => {
-      const valueEl = decaySetting.settingEl.createEl("span", {
-        text: `${this.plugin.settings.contextDecayDays} days`
-      });
-      valueEl.style.marginLeft = "8px";
-      slider.setLimits(1, 90, 1).setValue(this.plugin.settings.contextDecayDays).onChange(async (value) => {
-        valueEl.innerText = `${value} days`;
-        this.plugin.settings.contextDecayDays = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    new import_obsidian6.Setting(containerEl).setName("Output").setHeading();
-    new import_obsidian6.Setting(containerEl).setName("Default output mode").setDesc(
-      "Where skill output lands. Individual skills can override this via their SKILL.md output: field. Inline streams into the current note at cursor. New note creates a separate file in the same folder."
-    ).addDropdown((dd) => {
-      dd.addOption("inline", "Inline (at cursor)");
-      dd.addOption("new-note", "New note");
-      dd.setValue(this.plugin.settings.outputMode);
-      dd.onChange(async (value) => {
-        this.plugin.settings.outputMode = value;
-        await this.plugin.saveSettings();
-      });
-    });
-    new import_obsidian6.Setting(containerEl).setName("Agent safety").setHeading();
-    new import_obsidian6.Setting(containerEl).setName("Allow agent file writes").setDesc(
-      "When ON, agent skills (mode: agent) can call write_note and append_note to create or overwrite notes. When OFF (default), those tools return an error and the agent reports back without writing. Recommended OFF \u2014 a prompt-injected agent should not silently modify your vault."
-    ).addToggle((toggle) => {
-      toggle.setValue(this.plugin.settings.allowAgentWrites).onChange(async (value) => {
-        this.plugin.settings.allowAgentWrites = value;
-        await this.plugin.saveSettings();
-      });
-    });
-  }
-  updateProviderUI(provider, apiKeySetting, disclaimerEl, ollamaHostSetting, cliPathSetting) {
-    const showApiKey = isApiKeyProvider(provider);
-    const showOllama = provider === "ollama";
-    const showCli = isCliProvider(provider);
-    apiKeySetting.settingEl.classList.toggle("gstack-hidden", !showApiKey);
-    disclaimerEl.classList.toggle("gstack-hidden", !showApiKey);
-    ollamaHostSetting.settingEl.classList.toggle("gstack-hidden", !showOllama);
-    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !showCli);
-  }
-  updateScoutUI(scoutProvider, apiKeySetting, cliPathSetting, ollamaSetting) {
-    if (scoutProvider === "inherit") {
-      apiKeySetting.settingEl.classList.add("gstack-hidden");
-      cliPathSetting.settingEl.classList.add("gstack-hidden");
-      ollamaSetting.settingEl.classList.add("gstack-hidden");
-      return;
-    }
-    const showApiKey = isApiKeyProvider(scoutProvider);
-    const showOllama = scoutProvider === "ollama";
-    const showCli = isCliProvider(scoutProvider);
-    apiKeySetting.settingEl.classList.toggle("gstack-hidden", !showApiKey);
-    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !showCli);
-    ollamaSetting.settingEl.classList.toggle("gstack-hidden", !showOllama);
-  }
-};
-
-// src/sidebar-view.ts
-var import_obsidian7 = require("obsidian");
-var SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
-var OgstackSidebarView = class extends import_obsidian7.ItemView {
-  constructor(leaf, plugin) {
-    super(leaf);
-    this.plugin = plugin;
-    this.screen = { name: "sessions" };
-    this.storeUnsubscribe = null;
-    // Tick once per minute to refresh "5m ago"-style timestamps. Without this,
-    // a long-open sidebar shows stale relative times.
-    this.relativeTimeInterval = null;
-    this.embeddedBar = null;
-  }
-  getViewType() {
-    return SIDEBAR_VIEW_TYPE;
-  }
-  getDisplayText() {
-    return "ogstack";
-  }
-  getIcon() {
-    return "wand-2";
-  }
-  async onOpen() {
-    this.storeUnsubscribe = this.plugin.chatStore.onChange(() => {
-      if (this.screen.name === "sessions")
-        this.render();
-    });
-    this.relativeTimeInterval = setInterval(() => {
-      if (this.screen.name !== "sessions")
-        return;
-      const root = this.containerEl.children[1];
-      if (!root)
-        return;
-      const sessions = this.plugin.chatStore.getSessions();
-      const sessionsById = new Map(sessions.map((s) => [s.id, s]));
-      root.querySelectorAll(".gstack-session-item").forEach((item) => {
-        const sessionId = item.getAttribute("data-session-id");
-        const s = sessionId ? sessionsById.get(sessionId) : null;
-        const timeEl = item.querySelector(".gstack-session-time");
-        if (s && timeEl)
-          timeEl.textContent = relativeTime(s.updatedAt);
-      });
-    }, 6e4);
-    await this.render();
-  }
-  async render() {
-    const root = this.containerEl.children[1];
-    this.teardownEmbeddedBar();
-    root.empty();
-    root.className = "gstack-chat";
-    if (this.screen.name === "sessions") {
-      this.renderSessionsScreen(root);
-    } else {
-      this.renderChatScreen(root, this.screen.sessionId);
-    }
-  }
-  teardownEmbeddedBar() {
-    if (this.embeddedBar) {
-      this.embeddedBar.destroy();
-      this.embeddedBar = null;
-    }
-  }
-  // ── Sessions screen ──────────────────────────────────────────
-  renderSessionsScreen(root) {
-    const header = root.createDiv({ cls: "gstack-chat-header" });
-    header.createEl("span", { text: "ogstack", cls: "gstack-chat-title" });
-    const newBtn = header.createEl("button", { cls: "gstack-chat-icon-btn", text: "+" });
-    newBtn.title = "New chat for active note";
-    newBtn.setAttribute("aria-label", "Start new chat for active note");
-    newBtn.addEventListener("click", () => this.startNewChat());
-    const sessions = this.plugin.chatStore.getSessions();
-    const body = root.createDiv({ cls: "gstack-chat-body" });
-    if (sessions.length === 0) {
-      this.renderSessionsEmpty(body);
-      return;
-    }
-    const list = body.createDiv({ cls: "gstack-session-list" });
-    for (const session of sessions) {
-      this.renderSessionItem(list, session);
-    }
-  }
-  renderSessionsEmpty(container) {
-    const empty = container.createDiv({ cls: "gstack-chat-empty" });
-    empty.createEl("div", { text: "\u2726", cls: "gstack-chat-empty-icon" });
-    empty.createEl("p", { text: "No conversations yet.", cls: "gstack-chat-empty-title" });
-    empty.createEl("p", { text: "Open a note with linked notes, then click + to start a chat about it.", cls: "gstack-chat-empty-sub" });
-    const tips = empty.createDiv({ cls: "gstack-chat-empty-tips" });
-    const rows = [
-      ["/ commands", "Run built-in skills like /research or /plan"],
-      ["@ mentions", "Tag any vault note to pull it into context"],
-      ["Chat history", "Conversations are saved per note"]
-    ];
-    for (const [label, desc] of rows) {
-      const row = tips.createDiv({ cls: "gstack-chat-tip-row" });
-      row.createEl("span", { text: label, cls: "gstack-chat-tip-label" });
-      row.createEl("span", { text: desc, cls: "gstack-chat-tip-desc" });
-    }
-  }
-  renderSessionItem(container, session) {
-    const item = container.createDiv({ cls: "gstack-session-item" });
-    item.setAttribute("data-session-id", session.id);
-    item.setAttribute("role", "button");
-    item.setAttribute("tabindex", "0");
-    item.setAttribute("aria-label", `Open chat: ${session.noteTitle || "Untitled"}`);
-    const info = item.createDiv({ cls: "gstack-session-info" });
-    info.createEl("div", { text: session.noteTitle || "Untitled", cls: "gstack-session-title" });
-    const last = session.messages[session.messages.length - 1];
-    const preview = last ? last.content.slice(0, 72) + (last.content.length > 72 ? "\u2026" : "") : "No messages yet";
-    info.createEl("div", { text: preview, cls: "gstack-session-preview" });
-    const meta = item.createDiv({ cls: "gstack-session-meta" });
-    meta.createEl("span", { text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
-    const del = meta.createEl("button", { cls: "gstack-session-del" });
-    (0, import_obsidian7.setIcon)(del, "trash-2");
-    del.title = "Delete chat";
-    del.setAttribute("aria-label", `Delete chat: ${session.noteTitle || "Untitled"}`);
-    del.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      if (!confirm(`Delete chat "${session.noteTitle || "Untitled"}"? This cannot be undone.`))
-        return;
-      await this.plugin.chatStore.deleteSession(session.id);
-      this.render();
-    });
-    const open = () => {
-      this.screen = { name: "chat", sessionId: session.id };
-      this.render();
-    };
-    item.addEventListener("click", open);
-    item.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        open();
-      }
-    });
-  }
-  // ── Chat screen (BarChat host) ───────────────────────────────
-  renderChatScreen(root, sessionId) {
-    const session = this.plugin.chatStore.getSession(sessionId);
-    if (!session) {
-      this.screen = { name: "sessions" };
-      this.renderSessionsScreen(root);
-      return;
-    }
-    const hostEl = root.createDiv({ cls: "gstack-sidebar-bar-host" });
-    this.embeddedBar = new BarChat({
-      app: this.plugin.app,
-      settings: this.plugin.settings,
-      getSkills: () => this.plugin.getSkills(),
-      chatStore: this.plugin.chatStore,
-      host: hostEl,
-      followActiveLeaf: false,
-      onClose: () => {
-        this.screen = { name: "sessions" };
-        this.render();
-      }
-    });
-    void this.embeddedBar.setSession(sessionId);
-  }
-  // ── Public API ───────────────────────────────────────────────
-  async startNewChat() {
-    var _a, _b;
-    const active = this.plugin.app.workspace.getActiveFile();
-    const session = await this.plugin.chatStore.createSession(
-      (_a = active == null ? void 0 : active.path) != null ? _a : "",
-      (_b = active == null ? void 0 : active.basename) != null ? _b : "New Chat"
-    );
-    this.screen = { name: "chat", sessionId: session.id };
-    await this.render();
-  }
-  async openForNote(notePath, noteTitle2) {
-    let session = this.plugin.chatStore.getSessionsForNote(notePath)[0];
-    if (!session) {
-      session = await this.plugin.chatStore.createSession(notePath, noteTitle2);
-    }
-    this.screen = { name: "chat", sessionId: session.id };
-    await this.render();
-  }
-  async onClose() {
-    var _a;
-    this.teardownEmbeddedBar();
-    (_a = this.storeUnsubscribe) == null ? void 0 : _a.call(this);
-    this.storeUnsubscribe = null;
-    if (this.relativeTimeInterval) {
-      clearInterval(this.relativeTimeInterval);
-      this.relativeTimeInterval = null;
-    }
-  }
-};
-function relativeTime(ts) {
-  const diff = Date.now() - ts;
-  const m = Math.floor(diff / 6e4);
-  const h = Math.floor(diff / 36e5);
-  const d = Math.floor(diff / 864e5);
-  if (m < 1)
-    return "just now";
-  if (m < 60)
-    return `${m}m ago`;
-  if (h < 24)
-    return `${h}h ago`;
-  if (d < 7)
-    return `${d}d ago`;
-  return new Date(ts).toLocaleDateString();
-}
-
-// src/skill-loader.ts
-var import_obsidian8 = require("obsidian");
-
-// src/builtin-skills.ts
-var BUILTIN_SKILL_FILES = [
-  {
-    name: "campaign",
-    content: "---\nname: campaign\ndescription: Turn your product and audience notes into a full campaign plan\noutput: inline\nmax_depth: 3\nmax_tokens: 6000\n---\n\nYou are a senior marketing strategist. The user has provided their product notes and research below.\n\nGenerate a complete campaign plan including:\n\n**Target Audience Summary**\nDrawn directly from the notes \u2014 ICP, pain points, motivations. No invented personas.\n\n**Core Message & Positioning**\nThe single most important thing to communicate and why it matters to this audience.\n\n**Channel Strategy**\nWhich channels to prioritize and why, based on what the notes reveal about the audience.\n\n**3 Campaign Concepts**\nFor each concept provide:\n- A working title and one-sentence description\n- Core message / angle\n- Sample headline and body copy direction\n- Primary channel and format\n\n**Success Metrics**\nWhat to measure, based on the goals implied in the notes.\n\nRules:\n- Use the specific details from the notes. Do not invent facts not present in the context.\n- If the notes lack enough product or audience information, say so explicitly and note what's missing.\n- Keep copy direction concrete \u2014 avoid generic marketing language.\n\n{{VAULT_CONTEXT}}\n"
-  },
-  {
-    name: "outline",
-    content: `---
-name: outline
-description: Build a document outline from your linked research
-output: inline
-max_depth: 3
-max_tokens: 6000
----
-
-You are a senior editor and content strategist. The user's research notes are provided below.
-
-Generate a complete document outline that:
-
-**Title**
-A working title for the document, derived from the notes' main theme.
-
-**Audience & Purpose**
-Who this document is for and what it should accomplish \u2014 drawn from the notes.
-
-**Outline**
-A hierarchical outline with:
-- H1: major sections (4-8)
-- H2: subsections within each major section
-- For each section: a one-sentence note on what content goes there and which source notes it draws from
-
-**Key Arguments / Claims**
-The 3-5 most important points this document must make, drawn from the research.
-
-**Evidence Inventory**
-For each key argument: which linked notes provide supporting evidence or data.
-
-**Suggested Format & Length**
-Based on the content scope: estimated word count, recommended format (article, report, essay, guide), and any structural recommendations.
-
-Rules:
-- The outline must be grounded in what the notes actually contain.
-- Do not invent sections for topics not covered in the notes.
-- If the research has obvious gaps for the implied document, flag them.
-- Write section descriptions in imperative voice: "Explain X" not "This section discusses X."
-
-{{VAULT_CONTEXT}}
-`
-  },
-  {
-    name: "plan",
-    content: "---\nname: plan\ndescription: Draft a project or sprint plan from your goals and context notes\noutput: inline\nmax_depth: 3\nmax_tokens: 6000\n---\n\nYou are a senior project manager and product strategist. The user's planning notes are provided below.\n\nGenerate a structured project plan including:\n\n**Goal & Success Criteria**\nWhat does done look like? Drawn from the notes, made concrete and measurable.\n\n**Scope**\nWhat is in scope. What is explicitly out of scope (if notes suggest it).\n\n**Milestones**\n3-7 key milestones with a logical sequence. Each milestone should have a clear deliverable.\n\n**Task Breakdown**\nFor each milestone, list the key tasks. Keep tasks atomic \u2014 one person, one output.\n\n**Dependencies & Risks**\nWhat must happen before what. Known risks from the notes, with a mitigation suggestion each.\n\n**Open Questions**\nDecisions or unknowns from the notes that must be resolved before work can begin.\n\nRules:\n- Ground every milestone and task in the actual goals and context from the notes.\n- Do not pad the plan with generic project management boilerplate.\n- If the notes are too vague to plan from, say so and list the missing information needed.\n- Estimates are optional \u2014 only include them if the notes contain timeline information.\n\n{{VAULT_CONTEXT}}\n"
-  },
-  {
-    name: "research",
-    content: "---\nname: research\ndescription: Synthesize your linked notes into a structured research brief\noutput: inline\nmax_depth: 3\nmax_tokens: 6000\n---\n\nYou are a senior research analyst. The user's vault notes on this topic are provided below.\n\nYour task: synthesize a comprehensive research brief from these notes. Structure your output as:\n\n**Overview**\nA 2-3 sentence summary of the topic and what the notes cover.\n\n**Key Findings**\nBullet points of the most important facts, insights, and data points found across the notes.\n\n**Themes & Patterns**\nRecurring themes, contradictions, or patterns you notice across the linked notes.\n\n**Gaps & Open Questions**\nWhat is missing, unclear, or would require further research.\n\n**Sources**\nA brief list of which notes contributed which key points.\n\nRules:\n- Only use facts and claims present in the notes. Do not invent or assume.\n- If notes contradict each other, surface the contradiction explicitly.\n- Prioritize recency \u2014 more recently modified notes should carry more weight.\n- Be concise. This is a brief, not an essay.\n\n{{VAULT_CONTEXT}}\n"
-  },
-  {
-    name: "review",
-    content: "---\nname: review\ndescription: Get an editorial critique and improvement suggestions for this note\noutput: inline\nmax_depth: 2\nmax_tokens: 4000\n---\n\nYou are a senior editor. Review the active note and provide a direct, useful critique.\n\nStructure your review as:\n\n**Summary of the Note**\n1-2 sentences on what this note is and what it's trying to accomplish.\n\n**Strengths**\nWhat's working well \u2014 specific, not generic praise.\n\n**Issues**\nProblems with clarity, logic, structure, completeness, or accuracy. Be direct. For each issue:\n- What the problem is\n- Why it matters\n- A specific suggestion to fix it\n\n**Missing Content**\nWhat should be in this note that isn't \u2014 based on the implied purpose and the linked notes' context.\n\n**Contradictions**\nAny claims in the active note that conflict with linked notes.\n\n**Top 3 Priority Edits**\nIf the user does nothing else: the three changes with the highest impact.\n\nRules:\n- Be honest and direct. Vague positive feedback is not useful.\n- Ground all critique in the actual content of the note.\n- Use the linked notes as context \u2014 flag when the active note ignores or contradicts them.\n- Do not rewrite the note. Critique and guide only.\n\n{{VAULT_CONTEXT}}\n"
-  }
-];
-
-// src/skill-loader.ts
-function parseFrontmatter(content) {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!match)
-    return null;
-  const parsed = parseYamlFrontmatter(match[1]);
-  if (!parsed)
-    return null;
-  const fm = {};
-  const known = [
-    "name",
-    "description",
-    "output",
-    "max_depth",
-    "max_tokens",
-    "mode",
-    "auto_insert",
-    "agent",
-    "allowed_tools",
-    "max_rounds"
-  ];
-  const aliases = {
-    "allowed-tools": "allowed_tools",
-    "max-rounds": "max_rounds",
-    "max-tokens": "max_tokens",
-    "max-depth": "max_depth",
-    "auto-insert": "auto_insert"
-  };
-  for (const k of known) {
-    if (k in parsed)
-      fm[k] = parsed[k];
-  }
-  for (const [alias, canonical] of Object.entries(aliases)) {
-    if (alias in parsed && !(canonical in fm)) {
-      fm[canonical] = parsed[alias];
-    }
-  }
-  return { fm, body: match[2].trim() };
-}
-function parseSKILL(content, sourcePath) {
-  const parsed = parseFrontmatter(content);
-  if (!parsed) {
-    console.warn(`gstack: malformed SKILL.md frontmatter at ${sourcePath}`);
-    return null;
-  }
-  const { fm, body } = parsed;
-  if (!fm.name || !fm.description) {
-    console.warn(`gstack: SKILL.md at ${sourcePath} missing required fields (name, description)`);
-    return null;
-  }
-  const output = fm.output === "new-note" ? "new-note" : fm.output === "inline" ? "inline" : void 0;
-  const maxDepth = fm.max_depth ? parseInt(fm.max_depth, 10) : 3;
-  const maxTokens = fm.max_tokens ? parseInt(fm.max_tokens, 10) : null;
-  const mode = fm.mode === "interactive" ? "interactive" : "oneshot";
-  const autoInsert = fm.auto_insert === "true";
-  const agent = fm.agent === "true";
-  const allowedTools = parseAllowedTools(fm.allowed_tools);
-  const maxRoundsRaw = fm.max_rounds ? parseInt(fm.max_rounds, 10) : NaN;
-  const maxRounds = !isNaN(maxRoundsRaw) && maxRoundsRaw > 0 ? Math.min(maxRoundsRaw, 40) : null;
-  return {
-    name: fm.name,
-    description: fm.description,
-    output,
-    maxDepth: isNaN(maxDepth) ? 3 : maxDepth,
-    maxTokens: maxTokens !== null && !isNaN(maxTokens) ? maxTokens : null,
-    systemPrompt: body,
-    mode,
-    autoInsert,
-    agent,
-    allowedTools,
-    maxRounds
-  };
-}
-function parseAllowedTools(raw) {
-  if (!raw)
-    return null;
-  const stripped = raw.trim().replace(/^\[|\]$/g, "");
-  if (!stripped)
-    return null;
-  const tools = stripped.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
-  return tools.length > 0 ? tools : null;
-}
-var CUSTOM_SKILLS_FOLDER = "_agent";
-var DEBOUNCE_MS = 300;
-function createSkillLoader(app, pluginDir, registrar) {
-  const registeredSkills = /* @__PURE__ */ new Map();
-  const unregisterFns = /* @__PURE__ */ new Map();
-  const builtinNames = /* @__PURE__ */ new Set();
-  let debounceTimer = null;
-  function debounce(fn) {
-    if (debounceTimer)
-      clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(fn, DEBOUNCE_MS);
-  }
-  function registerSkill(skill, isBuiltin, sourcePath) {
-    if (!isBuiltin && builtinNames.has(skill.name)) {
-      const where = sourcePath ? ` (from ${sourcePath})` : "";
-      new import_obsidian8.Notice(
-        `ogstack: custom skill "${skill.name}"${where} conflicts with a built-in skill \u2014 rename it in the SKILL.md frontmatter`
-      );
-      return;
-    }
-    const unregister = registrar(skill);
-    registeredSkills.set(skill.name, skill);
-    unregisterFns.set(skill.name, unregister);
-    if (isBuiltin)
-      builtinNames.add(skill.name);
-  }
-  function unregisterSkill(name) {
-    const fn = unregisterFns.get(name);
-    if (fn)
-      fn();
-    registeredSkills.delete(name);
-    unregisterFns.delete(name);
-  }
-  function loadBuiltinSkills() {
-    for (const { name, content } of BUILTIN_SKILL_FILES) {
-      const skill = parseSKILL(content, name);
-      if (skill)
-        registerSkill(skill, true);
-    }
-  }
-  async function loadCustomSkills() {
-    const folderExists = await app.vault.adapter.exists(CUSTOM_SKILLS_FOLDER);
-    if (!folderExists) {
-      try {
-        await app.vault.adapter.mkdir(CUSTOM_SKILLS_FOLDER);
-      } catch (e) {
-      }
-      return;
-    }
-    const found = await discoverSkillFiles(app, CUSTOM_SKILLS_FOLDER, 0);
-    for (const filePath of found) {
-      try {
-        const content = await app.vault.adapter.read(filePath);
-        const skill = parseSKILL(content, filePath);
-        if (skill)
-          registerSkill(skill, false, filePath);
-      } catch (e) {
-        console.warn(`ogstack: could not read skill at ${filePath}`);
-      }
-    }
-  }
-  async function reloadCustomSkills() {
-    for (const [name] of registeredSkills) {
-      if (!builtinNames.has(name))
-        unregisterSkill(name);
-    }
-    await loadCustomSkills();
-  }
-  const watcherRef = app.vault.on("create", (file) => {
-    if (isCustomSkillFile(file.path)) {
-      debounce(() => reloadCustomSkills());
-    }
-  });
-  const modifyRef = app.vault.on("modify", (file) => {
-    if (isCustomSkillFile(file.path)) {
-      debounce(() => reloadCustomSkills());
-    }
-  });
-  const deleteRef = app.vault.on("delete", (file) => {
-    if (isCustomSkillFile(file.path)) {
-      debounce(() => reloadCustomSkills());
-    }
-  });
-  const renameRef = app.vault.on("rename", (_file, _oldPath) => {
-    debounce(() => reloadCustomSkills());
-  });
-  return {
-    async loadAll() {
-      loadBuiltinSkills();
-      await loadCustomSkills();
-    },
-    getRegisteredSkills() {
-      return registeredSkills;
-    },
-    destroy() {
-      if (debounceTimer)
-        clearTimeout(debounceTimer);
-      app.vault.offref(watcherRef);
-      app.vault.offref(modifyRef);
-      app.vault.offref(deleteRef);
-      app.vault.offref(renameRef);
-    }
-  };
-}
-function isCustomSkillFile(path) {
-  if (!path.startsWith(CUSTOM_SKILLS_FOLDER + "/"))
-    return false;
-  const rel = path.slice(CUSTOM_SKILLS_FOLDER.length + 1);
-  if (!rel.includes("/") && rel.endsWith(".md"))
-    return true;
-  if (rel.endsWith("/SKILL.md"))
-    return true;
-  return false;
-}
-var MAX_SKILL_DEPTH = 5;
-async function discoverSkillFiles(app, folder, depth) {
-  const out = [];
-  if (depth > MAX_SKILL_DEPTH)
-    return out;
-  let listing;
-  try {
-    listing = await app.vault.adapter.list(folder);
-  } catch (e) {
-    return out;
-  }
-  for (const filePath of listing.files) {
-    const lower = filePath.toLowerCase();
-    if (!lower.endsWith(".md"))
-      continue;
-    if (depth === 0) {
-      out.push(filePath);
-    } else if (lower.endsWith("/skill.md")) {
-      out.push(filePath);
-    }
-  }
-  for (const sub of listing.folders) {
-    const nested = await discoverSkillFiles(app, sub, depth + 1);
-    out.push(...nested);
-  }
-  return out;
-}
+var import_obsidian9 = require("obsidian");
 
 // src/skill-runner.ts
-var import_obsidian10 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 
 // src/floating-input.ts
 var FloatingInput = class {
@@ -7182,44 +6370,83 @@ var FloatingInput = class {
 };
 
 // src/output-router.ts
-var import_obsidian9 = require("obsidian");
-async function routeOutput(tokens, ctx, app, getEditor) {
-  if (ctx.outputMode === "inline") {
-    await routeInline(tokens, getEditor);
-  } else {
-    await routeNewNote(tokens, ctx, app);
-  }
+var import_obsidian6 = require("obsidian");
+function advance(cursor, token) {
+  const lines = token.split("\n");
+  if (lines.length === 1)
+    return { line: cursor.line, ch: cursor.ch + token.length };
+  return { line: cursor.line + lines.length - 1, ch: lines[lines.length - 1].length };
 }
-async function routeInline(tokens, getEditor) {
+async function routeOutput(tokens, ctx, app, getEditor, options = {}) {
+  if (ctx.outputMode === "inline") {
+    return routeInline(tokens, ctx, app, getEditor, options);
+  }
+  return routeNewNote(tokens, ctx, app, options);
+}
+async function routeInline(tokens, ctx, app, getEditor, options) {
+  var _a, _b, _c;
   const editor = getEditor();
   if (!editor) {
-    new import_obsidian9.Notice("gstack: open a note first");
-    return;
+    new import_obsidian6.Notice("ogstack: open a note first");
+    await ((_a = tokens.return) == null ? void 0 : _a.call(tokens, void 0));
+    return "stopped";
   }
   let cursor = editor.getCursor();
-  try {
-    for await (const token of tokens) {
-      const currentEditor = getEditor();
-      if (!currentEditor) {
-        new import_obsidian9.Notice("gstack: output interrupted \u2014 note was closed");
-        return;
-      }
-      currentEditor.replaceRange(token, cursor);
-      const lines = token.split("\n");
-      if (lines.length === 1) {
-        cursor = { line: cursor.line, ch: cursor.ch + token.length };
-      } else {
-        cursor = {
-          line: cursor.line + lines.length - 1,
-          ch: lines[lines.length - 1].length
-        };
-      }
+  let received = 0;
+  for await (const token of tokens) {
+    if ((_b = options.signal) == null ? void 0 : _b.aborted)
+      return "stopped";
+    received++;
+    const current = app.workspace.getActiveFile();
+    if ((current == null ? void 0 : current.path) !== ctx.activeNotePath) {
+      new import_obsidian6.Notice("ogstack: reply stopped \u2014 you switched to another note");
+      return "stopped";
     }
-  } catch (e) {
-    new import_obsidian9.Notice("gstack: output interrupted \u2014 note was closed");
+    try {
+      editor.replaceRange(token, cursor);
+    } catch (e) {
+      new import_obsidian6.Notice("ogstack: reply stopped \u2014 the note was closed");
+      return "stopped";
+    }
+    cursor = advance(cursor, token);
   }
+  if ((_c = options.signal) == null ? void 0 : _c.aborted)
+    return "stopped";
+  if (received === 0)
+    new import_obsidian6.Notice("ogstack: the model returned no text");
+  return "completed";
 }
-async function routeNewNote(tokens, ctx, app) {
+async function routeNewNote(tokens, ctx, app, options) {
+  var _a, _b;
+  let editor = null;
+  let cursor = { line: 0, ch: 0 };
+  let received = 0;
+  for await (const token of tokens) {
+    if ((_a = options.signal) == null ? void 0 : _a.aborted)
+      return "stopped";
+    received++;
+    if (!editor) {
+      const opened = await createOutputNote(ctx, app);
+      if (!opened)
+        return "stopped";
+      editor = opened;
+      cursor = editor.getCursor();
+    }
+    try {
+      editor.replaceRange(token, cursor);
+    } catch (e) {
+      new import_obsidian6.Notice("ogstack: reply stopped \u2014 the output note was closed");
+      return "stopped";
+    }
+    cursor = advance(cursor, token);
+  }
+  if ((_b = options.signal) == null ? void 0 : _b.aborted)
+    return "stopped";
+  if (received === 0)
+    new import_obsidian6.Notice("ogstack: the model returned no text");
+  return "completed";
+}
+async function createOutputNote(ctx, app) {
   var _a, _b, _c;
   const now = /* @__PURE__ */ new Date();
   const timestamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}-${pad(now.getMinutes())}`;
@@ -7232,34 +6459,18 @@ async function routeNewNote(tokens, ctx, app) {
     file = await app.vault.create(finalPath, "");
   } catch (err2) {
     const msg = err2 instanceof Error ? err2.message : String(err2);
-    new import_obsidian9.Notice(`gstack: could not create output note \u2014 ${msg}`);
-    return;
+    new import_obsidian6.Notice(`ogstack: could not create output note \u2014 ${msg}`);
+    return null;
   }
   const leaf = app.workspace.getLeaf("split");
   const typedLeaf = leaf;
   await typedLeaf.openFile(file);
-  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView)) == null ? void 0 : _b.editor;
+  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian6.MarkdownView)) == null ? void 0 : _b.editor;
   if (!editor) {
-    new import_obsidian9.Notice("gstack: could not open output note editor");
-    return;
+    new import_obsidian6.Notice("ogstack: could not open the output note editor");
+    return null;
   }
-  let cursor = editor.getCursor();
-  try {
-    for await (const token of tokens) {
-      editor.replaceRange(token, cursor);
-      const lines = token.split("\n");
-      if (lines.length === 1) {
-        cursor = { line: cursor.line, ch: cursor.ch + token.length };
-      } else {
-        cursor = {
-          line: cursor.line + lines.length - 1,
-          ch: lines[lines.length - 1].length
-        };
-      }
-    }
-  } catch (e) {
-    new import_obsidian9.Notice("gstack: output interrupted \u2014 note was closed");
-  }
+  return editor;
 }
 function pad(n) {
   return String(n).padStart(2, "0");
@@ -7268,103 +6479,48 @@ function capitalize(s) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-// src/skill-runner.ts
-var inlineMutex = /* @__PURE__ */ new Map();
-async function runSkill(skill, app, settings, reporter) {
-  var _a, _b;
-  const activeFile = app.workspace.getActiveFile();
-  if (!activeFile) {
-    new import_obsidian10.Notice("ogstack: open a note first");
-    return;
-  }
-  const outputMode = (_a = skill.output) != null ? _a : settings.outputMode;
-  if (outputMode === "inline") {
-    if (inlineMutex.get(activeFile.path)) {
-      new import_obsidian10.Notice(`ogstack: ${skill.name} is already running on this note`);
-      return;
-    }
-    inlineMutex.set(activeFile.path, true);
-  }
-  if (!settings.apiKey && settings.provider !== "ollama") {
-    if (outputMode === "inline")
-      inlineMutex.delete(activeFile.path);
-    new import_obsidian10.Notice("ogstack: add your API key in Settings \u2192 ogstack");
-    return;
-  }
-  const bar = reporter != null ? reporter : new FloatingInput({ mode: "progress" });
-  try {
-    let getEditor = function() {
-      var _a2;
-      const view = app.workspace.getActiveViewOfType(import_obsidian10.MarkdownView);
-      return (_a2 = view == null ? void 0 : view.editor) != null ? _a2 : null;
-    };
-    bar.setRunning("ogstack: building context\u2026");
-    const ctx = await buildVaultContext(
-      app,
-      activeFile,
-      settings,
-      skill.maxDepth,
-      (_b = skill.maxTokens) != null ? _b : settings.maxTokens
-    );
-    if (!ctx) {
-      bar.destroy();
-      return;
-    }
-    let finalCtx = ctx;
-    if (settings.scoutEnabled && ctx.candidates.length > 0) {
-      bar.setRunning("ogstack: scoring relevance\u2026");
-      const scoutResults = await scoutContext(ctx.candidates, ctx, app, settings);
-      if (scoutResults && scoutResults.length > 0) {
-        finalCtx = applyScoutResults(ctx, scoutResults);
-      }
-    }
-    bar.setRunning(`ogstack: running ${skill.name}\u2026`);
-    const vaultContextStr = formatVaultContext(finalCtx);
-    if (!skill.systemPrompt.includes("{{VAULT_CONTEXT}}")) {
-      console.warn(`ogstack: SKILL.md for ${skill.name} has no {{VAULT_CONTEXT}} placeholder`);
-    }
-    const systemPrompt = skill.systemPrompt.replace("{{VAULT_CONTEXT}}", vaultContextStr);
-    const adapter = app.vault.adapter;
-    const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-    const provider = getProvider(settings, cwd);
-    const tokenStream = provider.stream({
-      systemPrompt,
-      userMessage: "Execute this skill now."
-    });
-    const activeNotePath = activeFile.path;
-    const activeNoteBasename = activeFile.basename;
-    await routeOutput(
-      tokenStream,
-      { activeNotePath, activeNoteBasename, skill, outputMode },
-      app,
-      getEditor
-    );
-    bar.setDone("ogstack: done \u2713");
-  } catch (err2) {
-    const e = err2;
-    let msg;
-    if (e.name === "AbortError" || e.message === "timeout") {
-      msg = "timed out after 120s \u2014 try a smaller token budget";
-    } else if (e.status === 401) {
-      msg = "invalid API key \u2014 check Settings \u2192 ogstack";
-    } else if (e.status === 0) {
-      msg = settings.provider === "ollama" ? `Ollama not reachable at ${settings.ollamaHost}` : `could not reach ${settings.provider}`;
-    } else if (e.status && e.status >= 400) {
-      msg = `provider error ${e.status}`;
-    } else {
-      msg = `could not reach ${settings.provider}`;
-    }
-    bar.setError(`ogstack: ${msg}`);
-  } finally {
-    if (outputMode === "inline") {
-      inlineMutex.delete(activeFile.path);
-    }
-  }
-}
-
 // src/welcome-modal.ts
-var import_obsidian11 = require("obsidian");
-var WelcomeModal = class extends import_obsidian11.Modal {
+var import_obsidian7 = require("obsidian");
+var DEFAULT_HOTKEY_LABEL = "Ctrl/Cmd+Shift+Space";
+var SHOW_BAR_COMMAND = "show-ai-bar";
+function isMac() {
+  var _a;
+  return typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test((_a = navigator.platform) != null ? _a : "");
+}
+function formatHotkey(h) {
+  var _a, _b;
+  const mac = isMac();
+  const names = mac ? { Mod: "Cmd", Ctrl: "Ctrl", Meta: "Cmd", Shift: "Shift", Alt: "Option" } : { Mod: "Ctrl", Ctrl: "Ctrl", Meta: "Win", Shift: "Shift", Alt: "Alt" };
+  const mods = ((_a = h.modifiers) != null ? _a : []).map((m) => {
+    var _a2;
+    return (_a2 = names[m]) != null ? _a2 : m;
+  });
+  const key = h.key === " " ? "Space" : (_b = h.key) != null ? _b : "";
+  return [...mods, key].filter(Boolean).join("+");
+}
+function getBarHotkeyLabel(app, pluginId) {
+  var _a, _b, _c;
+  try {
+    const mgr = app.hotkeyManager;
+    const id = `${pluginId}:${SHOW_BAR_COMMAND}`;
+    const list = (_c = (_a = mgr == null ? void 0 : mgr.getHotkeys) == null ? void 0 : _a.call(mgr, id)) != null ? _c : (_b = mgr == null ? void 0 : mgr.getDefaultHotkeys) == null ? void 0 : _b.call(mgr, id);
+    if (list && list.length > 0)
+      return list.map(formatHotkey).join(" or ");
+    if (list && list.length === 0)
+      return "not set \u2014 assign one in Settings \u2192 Hotkeys";
+  } catch (e) {
+  }
+  return DEFAULT_HOTKEY_LABEL;
+}
+function openPluginSettings(app, pluginId) {
+  const setting = app.setting;
+  if (!(setting == null ? void 0 : setting.open) || !setting.openTabById)
+    return false;
+  setting.open();
+  setting.openTabById(pluginId);
+  return true;
+}
+var WelcomeModal = class extends import_obsidian7.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -7372,6 +6528,7 @@ var WelcomeModal = class extends import_obsidian11.Modal {
   onOpen() {
     const { contentEl } = this;
     contentEl.addClass("gstack-welcome");
+    const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
     contentEl.createEl("div", { text: "\u2726", cls: "gstack-welcome-icon" });
     contentEl.createEl("h2", { text: "Welcome to ogstack" });
     contentEl.createEl("p", {
@@ -7382,25 +6539,23 @@ var WelcomeModal = class extends import_obsidian11.Modal {
       {
         heading: "Getting started",
         items: [
-          "Go to Settings \u2192 ogstack and add your API key (Claude, OpenAI, or Gemini).",
-          "Open any note with linked notes and press the \u2726 bar at the bottom.",
+          "Open Settings \u2192 ogstack, pick a provider and paste its API key. Ollama and the CLI providers need no key.",
+          `Open any note, then run the command \u201Cogstack: Show AI bar\u201D (hotkey: ${hotkey}; change it in Settings \u2192 Hotkeys).`,
           "Type / to pick a skill, or ask anything in free text."
         ]
       },
       {
-        heading: "Built-in skills",
+        heading: "Skills",
         items: [
-          "/research \u2014 synthesises linked notes into a structured brief",
-          "/plan \u2014 drafts a project or sprint plan from your goals",
-          "/campaign \u2014 turns product and audience notes into a campaign",
-          "/outline \u2014 builds a document outline from linked research",
-          "/review \u2014 editorial critique of the active note"
+          "Built-in skills: /research, /plan, /campaign, /outline and /review.",
+          "In the command palette, skills appear as \u201Cogstack: gs: <name>\u201D. Type gs: to list them.",
+          "Optional: install a pinned set of community gstack skills with the button below."
         ]
       },
       {
         heading: "Chat sidebar",
         items: [
-          "Click the \u2726 wand icon in the left ribbon to open the chat panel.",
+          "Click the wand icon in the left ribbon to open the chat panel.",
           "Type @ to reference a specific note and pull its content into context.",
           "Chat history is saved per note \u2014 come back anytime."
         ]
@@ -7409,8 +6564,8 @@ var WelcomeModal = class extends import_obsidian11.Modal {
         heading: "Custom skills",
         items: [
           "Drop a SKILL.md file into _agent/your-skill/ inside your vault (or use the flat form _agent/your-skill.md).",
-          "It registers as a live /command within 2 seconds \u2014 no restart needed.",
-          "Or import skills from a GitHub repo via Command Palette \u2192 'ogstack: Import skill from GitHub'."
+          "It registers as a live command within 2 seconds \u2014 no restart needed.",
+          "Or import skills from a GitHub repo via the command \u201Cogstack: Import skill from GitHub\u201D."
         ]
       }
     ];
@@ -7422,19 +6577,1406 @@ var WelcomeModal = class extends import_obsidian11.Modal {
       }
     }
     const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const btn = footer.createEl("button", { text: "Get started", cls: "gstack-welcome-btn" });
-    btn.addEventListener("click", async () => {
-      var _a;
-      const data = (_a = await this.plugin.loadData()) != null ? _a : {};
-      data.hasSeenWelcome = true;
-      await this.plugin.saveData(data);
-      this.close();
+    const settingsBtn = footer.createEl("button", { text: "Open settings", cls: "gstack-welcome-btn" });
+    settingsBtn.addEventListener("click", () => {
+      openPluginSettings(this.app, this.plugin.manifest.id);
     });
+    const installBtn = footer.createEl("button", {
+      text: "Install gstack skills (optional)",
+      cls: "gstack-welcome-btn"
+    });
+    installBtn.addEventListener("click", () => {
+      void this.plugin.installGstackSkills();
+    });
+    const btn = footer.createEl("button", { text: "Get started", cls: "gstack-welcome-btn mod-cta" });
+    btn.addEventListener("click", () => this.close());
+  }
+  // Every way of leaving the modal (button, Esc, X, click outside) counts as "seen" (audit A33).
+  onClose() {
+    this.contentEl.empty();
+    this.plugin.settings.hasSeenWelcome = true;
+    void this.plugin.saveSettings();
+  }
+};
+var InstallSkillsModal = class extends import_obsidian7.Modal {
+  constructor(app, preview, onDecision) {
+    super(app);
+    this.preview = preview;
+    this.onDecision = onDecision;
+    this.decided = false;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    contentEl.createEl("h2", { text: "Install gstack skills?" });
+    contentEl.createEl("p", {
+      text: `This downloads ${this.preview.names.length} skill file(s) from ${this.preview.source} into ${this.preview.folder}/. Skills are prompts written by a third party: read them before you run them, and note that skills which opt in to agent tools can act on your vault.`
+    });
+    if (this.preview.skippedCount > 0) {
+      contentEl.createEl("p", {
+        text: `${this.preview.skippedCount} entr${this.preview.skippedCount === 1 ? "y was" : "ies were"} left out (too large or over the limit).`
+      });
+    }
+    const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
+    for (const n of this.preview.names)
+      ul.createEl("li", { text: n });
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    cancel.addEventListener("click", () => this.decide(false));
+    const ok = footer.createEl("button", { text: "Install", cls: "gstack-welcome-btn mod-cta" });
+    ok.addEventListener("click", () => this.decide(true));
+  }
+  decide(confirmed) {
+    if (this.decided)
+      return;
+    this.decided = true;
+    this.onDecision(confirmed);
+    this.close();
   }
   onClose() {
     this.contentEl.empty();
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(false);
+    }
   }
 };
+var CloudDisclosureModal = class extends import_obsidian7.Modal {
+  constructor(app, providerName, onDecision) {
+    super(app);
+    this.providerName = providerName;
+    this.onDecision = onDecision;
+    this.decided = false;
+  }
+  onOpen() {
+    const { contentEl } = this;
+    contentEl.addClass("gstack-welcome");
+    contentEl.createEl("h2", { text: "Your notes are sent to a cloud provider" });
+    contentEl.createEl("p", {
+      text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${this.providerName}, using your own API key. This leaves your computer.`
+    });
+    contentEl.createEl("p", {
+      text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings \u2192 ogstack \u2192 Privacy. Ollama and the CLI providers do not use these cloud APIs."
+    });
+    const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
+    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    cancel.addEventListener("click", () => this.decide(false));
+    const ok = footer.createEl("button", { text: "I understand, continue", cls: "gstack-welcome-btn mod-cta" });
+    ok.addEventListener("click", () => this.decide(true));
+  }
+  decide(accepted) {
+    if (this.decided)
+      return;
+    this.decided = true;
+    this.onDecision(accepted);
+    this.close();
+  }
+  onClose() {
+    this.contentEl.empty();
+    if (!this.decided) {
+      this.decided = true;
+      this.onDecision(false);
+    }
+  }
+};
+function sendsToCloud(settings) {
+  if (isCloudProvider(settings.provider))
+    return settings.provider;
+  if (settings.scoutEnabled && settings.scoutProvider !== "inherit" && isCloudProvider(settings.scoutProvider)) {
+    return settings.scoutProvider;
+  }
+  return null;
+}
+var pendingDisclosure = null;
+function ensureCloudDisclosure(plugin) {
+  const provider = sendsToCloud(plugin.settings);
+  if (!provider || plugin.settings.cloudDisclosureAccepted)
+    return Promise.resolve(true);
+  if (pendingDisclosure)
+    return pendingDisclosure;
+  pendingDisclosure = new Promise((resolve) => {
+    new CloudDisclosureModal(plugin.app, provider, (accepted) => {
+      if (accepted) {
+        plugin.settings.cloudDisclosureAccepted = true;
+        void plugin.saveSettings();
+      }
+      pendingDisclosure = null;
+      resolve(accepted);
+    }).open();
+  });
+  return pendingDisclosure;
+}
+
+// src/skill-runner.ts
+var inlineMutex = /* @__PURE__ */ new Map();
+var scoutFailureNotified = false;
+var MAX_DETAIL = 160;
+function extractErrorDetail(body) {
+  if (typeof body !== "string" || !body.trim())
+    return "";
+  const text = body.trim();
+  if (text.startsWith("{") || text.startsWith("[")) {
+    try {
+      const j = JSON.parse(text);
+      const pick = (o) => {
+        if (typeof o === "string")
+          return o;
+        if (o && typeof o === "object") {
+          const r = o;
+          if (typeof r.message === "string")
+            return r.message;
+          if (r.error !== void 0)
+            return pick(r.error);
+          if (typeof r.detail === "string")
+            return r.detail;
+        }
+        return "";
+      };
+      const found = pick(Array.isArray(j) ? j[0] : j);
+      return found ? clip(found) : "";
+    } catch (e) {
+      return "";
+    }
+  }
+  return clip(text.split("\n")[0]);
+}
+function clip(s) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > MAX_DETAIL ? `${one.slice(0, MAX_DETAIL - 1)}\u2026` : one;
+}
+function describeProviderError2(err2, settings, opts = {}) {
+  const e = err2 != null ? err2 : {};
+  const provider = settings.provider;
+  if (opts.timedOut || e.name === "TimeoutError") {
+    return "the provider took too long to respond \u2014 try again, or lower the token budget";
+  }
+  if (e.name === "AbortError")
+    return "the request was cancelled";
+  const status = typeof e.status === "number" ? e.status : void 0;
+  const detail = extractErrorDetail(e.body) || extractErrorDetail(e.message);
+  if (status === 401 || status === 403) {
+    return `the API key for ${provider} was rejected \u2014 check it in Settings \u2192 ogstack`;
+  }
+  if (status === 429)
+    return "the provider is rate limiting requests \u2014 wait a moment and try again";
+  if (status !== void 0 && status >= 500) {
+    return `the provider is having trouble right now (HTTP ${status}) \u2014 try again shortly`;
+  }
+  if (status !== void 0 && status >= 400) {
+    return detail ? `the provider rejected the request (HTTP ${status}): ${detail}` : `the provider rejected the request (HTTP ${status})`;
+  }
+  if (provider === "ollama" && (status === 0 || status === void 0)) {
+    return `Ollama is not reachable at ${settings.ollamaHost}`;
+  }
+  if (detail)
+    return detail;
+  return `could not reach ${provider}`;
+}
+function stopNotice(info) {
+  if (info.reason === "max_tokens") {
+    return "ogstack: the reply was cut off at the output limit \u2014 raise \u201CMax output tokens\u201D in Settings \u2192 ogstack";
+  }
+  if (info.reason === "error") {
+    const detail = extractErrorDetail(info.message);
+    return `ogstack: the provider stopped with an error${detail ? `: ${detail}` : ""}`;
+  }
+  return null;
+}
+async function runSkill(skill, app, settings, reporter, options = {}) {
+  var _a, _b, _c, _d;
+  const activeFile = app.workspace.getActiveFile();
+  if (!activeFile) {
+    new import_obsidian8.Notice("ogstack: open a note first");
+    return;
+  }
+  const outputMode = (_a = skill.output) != null ? _a : settings.outputMode;
+  if (!hasCredentials(settings)) {
+    new import_obsidian8.Notice(`ogstack: add your ${settings.provider} API key in Settings \u2192 ogstack to run skills`);
+    return;
+  }
+  const disclosurePlugin = (_b = options.plugin) != null ? _b : {
+    app,
+    settings,
+    saveSettings: async () => {
+    }
+  };
+  if (!await ensureCloudDisclosure(disclosurePlugin)) {
+    new import_obsidian8.Notice("ogstack: skill not run \u2014 notes were not sent to the cloud provider");
+    return;
+  }
+  if (outputMode === "inline") {
+    if (inlineMutex.get(activeFile.path)) {
+      new import_obsidian8.Notice(`ogstack: ${skill.name} is already running on this note`);
+      return;
+    }
+    inlineMutex.set(activeFile.path, true);
+  }
+  const bar = reporter != null ? reporter : new FloatingInput({ mode: "progress" });
+  const controller = new AbortController();
+  const external = options.signal;
+  const onExternalAbort = () => controller.abort();
+  if (external) {
+    if (external.aborted)
+      controller.abort();
+    else
+      external.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const signal = controller.signal;
+  const setActivity = (_c = options.plugin) == null ? void 0 : _c.setActivity;
+  let stopNote = null;
+  try {
+    let getEditor = function() {
+      var _a2;
+      const view = app.workspace.getActiveViewOfType(import_obsidian8.MarkdownView);
+      return (_a2 = view == null ? void 0 : view.editor) != null ? _a2 : null;
+    };
+    setActivity == null ? void 0 : setActivity("streaming");
+    bar.setRunning("ogstack: building context\u2026");
+    const ctx = await buildVaultContext(
+      app,
+      activeFile,
+      settings,
+      skill.maxDepth,
+      (_d = skill.maxTokens) != null ? _d : settings.maxTokens
+    );
+    if (!ctx) {
+      bar.destroy();
+      setActivity == null ? void 0 : setActivity("idle");
+      return;
+    }
+    let finalCtx = ctx;
+    if (settings.scoutEnabled && ctx.candidates.length > 0 && !signal.aborted) {
+      bar.setRunning("ogstack: ranking linked notes\u2026");
+      const scoutResults = await scoutContext(ctx.candidates, ctx, app, settings, {
+        signal,
+        onFailure: (reason) => {
+          if (scoutFailureNotified)
+            return;
+          scoutFailureNotified = true;
+          new import_obsidian8.Notice(
+            `ogstack: smart note ranking is unavailable (${clip(String(reason))}) \u2014 using plain link order. Check \u201CRanking model\u201D in Settings \u2192 ogstack.`
+          );
+        }
+      });
+      if (scoutResults && scoutResults.length > 0) {
+        finalCtx = applyScoutResults(ctx, scoutResults);
+      }
+    }
+    bar.setRunning(`ogstack: running ${skill.name}\u2026`);
+    const systemPrompt = injectVaultContext(skill.systemPrompt, formatVaultContext(finalCtx));
+    const adapter = app.vault.adapter;
+    const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+    const provider = getProvider(settings, cwd);
+    const tokenStream = provider.stream({
+      systemPrompt,
+      userMessage: "Execute this skill now.",
+      signal,
+      maxOutputTokens: settings.maxOutputTokens,
+      onStop: (info) => {
+        stopNote = stopNotice(info);
+      }
+    });
+    const activeNotePath = activeFile.path;
+    const activeNoteBasename = activeFile.basename;
+    const result = await routeOutput(
+      tokenStream,
+      { activeNotePath, activeNoteBasename, skill, outputMode },
+      app,
+      getEditor,
+      { signal }
+    );
+    if (stopNote)
+      new import_obsidian8.Notice(stopNote);
+    if (result === "stopped") {
+      bar.setError("ogstack: stopped before the reply finished");
+      setActivity == null ? void 0 : setActivity("error");
+    } else {
+      bar.setDone("ogstack: done \u2713");
+      setActivity == null ? void 0 : setActivity("done");
+    }
+  } catch (err2) {
+    if (signal.aborted) {
+      bar.setError("ogstack: stopped");
+      setActivity == null ? void 0 : setActivity("idle");
+    } else {
+      bar.setError(`ogstack: ${describeProviderError2(err2, settings)}`);
+      setActivity == null ? void 0 : setActivity("error");
+    }
+  } finally {
+    external == null ? void 0 : external.removeEventListener("abort", onExternalAbort);
+    if (outputMode === "inline") {
+      inlineMutex.delete(activeFile.path);
+    }
+  }
+}
+
+// src/settings.ts
+var DEFAULT_SETTINGS = {
+  provider: "claude",
+  apiKey: "",
+  model: "",
+  ollamaHost: "http://localhost:11434",
+  maxTokens: 6e3,
+  outputMode: "inline",
+  scoutEnabled: true,
+  // Empty = use the cheap default model of the scout provider (chosen by the providers).
+  scoutModel: "",
+  scoutProvider: "inherit",
+  scoutApiKey: "",
+  scoutCliPath: "",
+  scoutOllamaHost: "http://localhost:11434",
+  contextDecayDays: 14,
+  compactionThreshold: 8e3,
+  cliPath: "",
+  allowAgentWrites: false,
+  apiKeys: {},
+  models: {},
+  excludeFolders: [],
+  excludeFrontmatterKey: "private",
+  allowedWriteFolders: [],
+  maxOutputTokens: 8192,
+  hasSeenWelcome: false,
+  gstackSkillsWritten: false,
+  cloudDisclosureAccepted: false,
+  sendKey: "enter",
+  disabledSkills: []
+};
+function stringMap(v) {
+  const out = {};
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    for (const [k, val] of Object.entries(v)) {
+      if (typeof val === "string")
+        out[k] = val;
+    }
+  }
+  return out;
+}
+function migrateSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const merged = { ...DEFAULT_SETTINGS, ...src };
+  merged.apiKeys = stringMap(src.apiKeys);
+  merged.models = stringMap(src.models);
+  merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
+  merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
+  merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
+  const provider = merged.provider;
+  if (merged.apiKeys[provider] === void 0 && typeof merged.apiKey === "string" && merged.apiKey) {
+    merged.apiKeys[provider] = merged.apiKey;
+  }
+  if (merged.models[provider] === void 0 && typeof merged.model === "string" && merged.model) {
+    merged.models[provider] = merged.model;
+  }
+  return merged;
+}
+var LEGACY_SCOUT_MODEL2 = "gemini-2.0-flash-lite";
+function normalizeLegacyScout(settings) {
+  if (settings.scoutModel !== LEGACY_SCOUT_MODEL2)
+    return settings;
+  const effective = settings.scoutProvider === "inherit" || !settings.scoutProvider ? settings.provider : settings.scoutProvider;
+  if (effective !== "gemini" && effective !== "gemini-cli")
+    settings.scoutModel = "";
+  return settings;
+}
+var PROVIDER_LABELS = {
+  claude: "Claude (API key)",
+  openai: "OpenAI (API key)",
+  gemini: "Gemini (API key)",
+  grok: "Grok / xAI (API key)",
+  ollama: "Ollama (local)",
+  "claude-cli": "Claude Code CLI (subscription)",
+  "codex-cli": "Codex CLI (subscription)",
+  "gemini-cli": "Gemini CLI (subscription)"
+};
+var API_KEY_LINKS = {
+  claude: "Get your key at anthropic.com/api",
+  openai: "Get your key at platform.openai.com/api-keys",
+  gemini: "Get your key at aistudio.google.com",
+  grok: "Get your key at x.ai (xAI console)",
+  ollama: "No API key needed for local models.",
+  "claude-cli": "Uses your Claude Code CLI auth (run `claude login` in terminal first).",
+  "codex-cli": "Uses your Codex CLI auth (run `codex login` in terminal first).",
+  "gemini-cli": "Uses your Gemini CLI auth (run `gemini auth` in terminal first)."
+};
+var MODEL_PLACEHOLDERS = {
+  claude: "claude-sonnet-4-6",
+  openai: "gpt-4o",
+  gemini: "gemini-2.0-flash",
+  grok: "grok-2-latest",
+  ollama: "llama3.2",
+  "claude-cli": "sonnet",
+  "codex-cli": "gpt-5",
+  "gemini-cli": "gemini-2.5-pro"
+};
+var SCOUT_MODEL_HINTS = {
+  claude: "claude-haiku-4-5",
+  openai: "gpt-4o-mini",
+  gemini: "gemini-2.0-flash-lite",
+  grok: "grok-2-latest",
+  ollama: "a small local model such as llama3.2"
+};
+var FAMILY_LABELS = {
+  claude: "Claude",
+  openai: "OpenAI",
+  gemini: "Gemini",
+  grok: "Grok"
+};
+function modelFamily(model) {
+  const m = model.trim().toLowerCase();
+  if (!m)
+    return null;
+  if (m.startsWith("claude"))
+    return "claude";
+  if (/^(gpt-|chatgpt|codex|o[1-9](-|$))/.test(m))
+    return "openai";
+  if (m.startsWith("gemini"))
+    return "gemini";
+  if (m.startsWith("grok"))
+    return "grok";
+  return null;
+}
+function providerFamily(provider) {
+  switch (provider) {
+    case "claude":
+    case "claude-cli":
+      return "claude";
+    case "openai":
+    case "codex-cli":
+      return "openai";
+    case "gemini":
+    case "gemini-cli":
+      return "gemini";
+    case "grok":
+      return "grok";
+    default:
+      return null;
+  }
+}
+function modelMismatchWarning(provider, model) {
+  const fam = modelFamily(model);
+  if (!fam)
+    return null;
+  const own = providerFamily(provider);
+  if (own === fam)
+    return null;
+  const name = model.trim();
+  if (own === null) {
+    return `\u201C${name}\u201D looks like a ${FAMILY_LABELS[fam]} cloud model, but ${PROVIDER_LABELS[provider]} runs local models. Pick a model you have pulled, or clear the field.`;
+  }
+  return `\u201C${name}\u201D looks like a ${FAMILY_LABELS[fam]} model, but the provider is ${PROVIDER_LABELS[provider]}. Pick one of that provider's models, or clear the field to use its default.`;
+}
+function isLoopbackHost(hostname) {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return h === "localhost" || h === "::1" || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+var DEFAULT_OLLAMA_HOST = "http://localhost:11434";
+function validateOllamaHost(raw) {
+  const v = raw.trim();
+  if (!v)
+    return { ok: true, value: DEFAULT_OLLAMA_HOST };
+  if (!/^https?:\/\//i.test(v)) {
+    return { ok: false, value: v, message: "Host must start with http:// or https://" };
+  }
+  let url;
+  try {
+    url = new URL(v);
+  } catch (e) {
+    return { ok: false, value: v, message: "That does not look like a valid URL, e.g. http://localhost:11434" };
+  }
+  const value = v.replace(/\/+$/, "");
+  if (url.protocol === "http:" && !isLoopbackHost(url.hostname)) {
+    return {
+      ok: true,
+      value,
+      warning: "Plain http to another machine sends your notes unencrypted over the network. Use https or a network you trust."
+    };
+  }
+  return { ok: true, value };
+}
+function parseFolderList(text) {
+  const out = [];
+  for (const part of text.split(/[,\n]/)) {
+    const f = part.trim().replace(/^\/+|\/+$/g, "");
+    if (f && !out.includes(f))
+      out.push(f);
+  }
+  return out;
+}
+function formatFolderList(list) {
+  return list.join(", ");
+}
+var TEST_TIMEOUT_MS = 15e3;
+async function pingProvider(makeProvider, describeAs, timeoutMs) {
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
+    }, timeoutMs);
+  });
+  const run = (async () => {
+    const stream = makeProvider().stream({
+      systemPrompt: "Reply with only the word 'pong'.",
+      userMessage: "ping",
+      signal: controller.signal,
+      maxOutputTokens: 16
+    });
+    let sawAnything = false;
+    for await (const _token of stream) {
+      sawAnything = true;
+      break;
+    }
+    return sawAnything ? { ok: true, level: "ok", message: "responded." } : { ok: false, level: "warn", message: "connected, but no text came back. Check the model name." };
+  })();
+  try {
+    return await Promise.race([run, timeout]);
+  } catch (err2) {
+    return { ok: false, level: "err", message: describeProviderError2(err2, describeAs, { timedOut }) };
+  } finally {
+    if (timer)
+      clearTimeout(timer);
+    controller.abort();
+    void run.catch(() => void 0);
+  }
+}
+async function testConnection(settings, cwd, timeoutMs = TEST_TIMEOUT_MS) {
+  const results = [];
+  if (!hasCredentials(settings)) {
+    results.push({
+      ok: false,
+      level: "err",
+      message: `no API key set for ${PROVIDER_LABELS[settings.provider]} \u2014 paste one above first.`
+    });
+  } else {
+    const r = await pingProvider(() => getProvider(settings, cwd), settings, timeoutMs);
+    results.push({ ...r, message: `Main provider: ${r.message}` });
+  }
+  if (settings.scoutEnabled) {
+    const inherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
+    const scoutId = inherit ? settings.provider : settings.scoutProvider;
+    const scoutHost = inherit ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost;
+    const scoutHasKey = inherit ? hasCredentials(settings) : !isCloudProvider(scoutId) || settings.scoutApiKey.trim() !== "" || getApiKey(settings, scoutId).trim() !== "";
+    if (!scoutHasKey) {
+      results.push({ ok: false, level: "err", message: "Note ranking: no API key set for the ranking provider." });
+    } else {
+      const r = await pingProvider(
+        () => getScoutProvider(settings, cwd),
+        { provider: scoutId, ollamaHost: scoutHost },
+        timeoutMs
+      );
+      results.push({ ...r, message: `Note ranking: ${r.message}` });
+    }
+  }
+  return results;
+}
+var GStackSettingTab = class extends import_obsidian9.PluginSettingTab {
+  constructor(app, plugin) {
+    super(app, plugin);
+    this.plugin = plugin;
+  }
+  // Immediate write: dropdowns and toggles.
+  saveNow() {
+    void this.plugin.saveSettings();
+  }
+  // Debounced write: text fields and sliders (audit A70).
+  saveSoon() {
+    if (this.plugin.scheduleSaveSettings)
+      this.plugin.scheduleSaveSettings();
+    else
+      void this.plugin.saveSettings();
+  }
+  hide() {
+    var _a, _b;
+    void ((_b = (_a = this.plugin).flushSettings) == null ? void 0 : _b.call(_a));
+  }
+  display() {
+    var _a, _b;
+    const { containerEl } = this;
+    const settings = this.plugin.settings;
+    containerEl.empty();
+    const provider = settings.provider;
+    new import_obsidian9.Setting(containerEl).setName("Provider").setHeading();
+    new import_obsidian9.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills. Each provider keeps its own key and model.").addDropdown((dd) => {
+      for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+        dd.addOption(value, label);
+      }
+      dd.setValue(provider);
+      dd.onChange(async (value) => {
+        settings.provider = value;
+        await this.plugin.saveSettings();
+        this.display();
+      });
+    });
+    const keySetting = new import_obsidian9.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[provider]);
+    keySetting.addText((text) => {
+      text.setPlaceholder("Paste your API key here").setValue(getApiKey(settings, provider));
+      text.inputEl.type = "password";
+      text.onChange((value) => {
+        settings.apiKeys[provider] = value.trim();
+        this.saveSoon();
+      });
+    });
+    keySetting.settingEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
+    const secure = ((_b = (_a = this.plugin).usesSecretStorage) == null ? void 0 : _b.call(_a)) === true;
+    const disclaimerEl = containerEl.createEl("p", {
+      cls: "gstack-api-disclaimer",
+      text: secure ? "Your API keys are kept in Obsidian's secret storage, not in data.json." : "\u26A0 Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key \u2014 exclude this file if you share the vault."
+    });
+    disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
+    const modelHelp = `Leave blank for the provider default (${MODEL_PLACEHOLDERS[provider]}).`;
+    const modelSetting = new import_obsidian9.Setting(containerEl).setName("Model").setDesc(modelHelp);
+    modelSetting.addText((text) => {
+      text.setPlaceholder(`Default (${MODEL_PLACEHOLDERS[provider]})`).setValue(getModel(settings, provider));
+      text.onChange((value) => {
+        const trimmed = value.trim();
+        if (!isSafeModelName(trimmed)) {
+          modelSetting.setDesc("Model name rejected \u2014 allowed characters: letters, digits, ._:-/");
+          modelSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        const warning = modelMismatchWarning(provider, trimmed);
+        modelSetting.setDesc(warning != null ? warning : modelHelp);
+        modelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
+        settings.models[provider] = trimmed;
+        this.saveSoon();
+      });
+    });
+    const initialWarning = modelMismatchWarning(provider, getModel(settings, provider));
+    if (initialWarning) {
+      modelSetting.setDesc(initialWarning);
+      modelSetting.settingEl.classList.add("mod-warning");
+    }
+    const ollamaHelp = "URL of your Ollama server. Streams tokens as the model generates.";
+    const ollamaHostSetting = new import_obsidian9.Setting(containerEl).setName("Ollama host").setDesc(ollamaHelp);
+    ollamaHostSetting.addText((text) => {
+      text.setPlaceholder(DEFAULT_OLLAMA_HOST).setValue(settings.ollamaHost);
+      text.onChange((value) => {
+        var _a2;
+        const check = validateOllamaHost(value);
+        if (!check.ok) {
+          ollamaHostSetting.setDesc(`${check.message} (not saved)`);
+          ollamaHostSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        ollamaHostSetting.setDesc((_a2 = check.warning) != null ? _a2 : ollamaHelp);
+        ollamaHostSetting.settingEl.classList.toggle("mod-warning", Boolean(check.warning));
+        settings.ollamaHost = check.value;
+        this.saveSoon();
+      });
+    });
+    ollamaHostSetting.settingEl.classList.toggle("gstack-hidden", provider !== "ollama");
+    const testSetting = new import_obsidian9.Setting(containerEl).setName("Test connection").setDesc("Send a short ping to verify your key, model and network (gives up after 15 seconds). Also checks the note-ranking model when it is on.");
+    const testResult = containerEl.createEl("p", { cls: "gstack-test-connection-result" });
+    testSetting.addButton((btn) => {
+      btn.setButtonText("Test").onClick(async () => {
+        btn.setDisabled(true);
+        testResult.textContent = "Testing\u2026";
+        testResult.className = "gstack-test-connection-result";
+        try {
+          const adapter = this.app.vault.adapter;
+          const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+          const results = await testConnection(settings, cwd);
+          const worst = results.some((r) => r.level === "err") ? "err" : results.some((r) => r.level === "warn") ? "warn" : "ok";
+          testResult.textContent = results.map((r) => `${r.level === "ok" ? "\u2713" : r.level === "warn" ? "\u26A0" : "\u2715"} ${r.message}`).join("  ");
+          testResult.className = `gstack-test-connection-result gstack-test-connection-${worst}`;
+        } finally {
+          btn.setDisabled(false);
+        }
+      });
+    });
+    const cliHelp = "Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. The path must be a single line (max 1024 characters).";
+    const cliPathSetting = new import_obsidian9.Setting(containerEl).setName("CLI binary path").setDesc(cliHelp);
+    cliPathSetting.addText((text) => {
+      text.setPlaceholder("auto-detect from PATH").setValue(settings.cliPath).onChange((value) => {
+        const trimmed = value.trim();
+        if (!isSafeCliPath(trimmed)) {
+          cliPathSetting.setDesc("Path rejected \u2014 it must be a single line (max 1024 characters). Use PATH instead.");
+          cliPathSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        cliPathSetting.setDesc(cliHelp);
+        cliPathSetting.settingEl.classList.remove("mod-warning");
+        settings.cliPath = trimmed;
+        this.saveSoon();
+      });
+    });
+    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider));
+    new import_obsidian9.Setting(containerEl).setName("Context").setHeading();
+    const maxTokensSetting = new import_obsidian9.Setting(containerEl).setName("Token budget").setDesc(
+      "How much linked-note text (in tokens) is added to each request. When the budget is used up, the lowest-ranked notes are left out. Your active note is always included in full, so a request can be larger than this."
+    );
+    maxTokensSetting.addSlider((slider) => {
+      const valueEl = maxTokensSetting.settingEl.createEl("span", { text: String(settings.maxTokens) });
+      valueEl.style.marginLeft = "8px";
+      slider.setLimits(1e3, 16e3, 500).setValue(settings.maxTokens).onChange((value) => {
+        valueEl.innerText = String(value);
+        settings.maxTokens = value;
+        this.saveSoon();
+      });
+    });
+    const outTokensSetting = new import_obsidian9.Setting(containerEl).setName("Max output tokens").setDesc("Upper limit on the length of each reply. If a reply hits this limit you get a notice that it was cut off.");
+    outTokensSetting.addSlider((slider) => {
+      const valueEl = outTokensSetting.settingEl.createEl("span", { text: String(settings.maxOutputTokens) });
+      valueEl.style.marginLeft = "8px";
+      slider.setLimits(1024, 32768, 1024).setValue(settings.maxOutputTokens).onChange((value) => {
+        valueEl.innerText = String(value);
+        settings.maxOutputTokens = value;
+        this.saveSoon();
+      });
+    });
+    const decaySetting = new import_obsidian9.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are ranked lower when assembling context.");
+    decaySetting.addSlider((slider) => {
+      const valueEl = decaySetting.settingEl.createEl("span", { text: `${settings.contextDecayDays} days` });
+      valueEl.style.marginLeft = "8px";
+      slider.setLimits(1, 90, 1).setValue(settings.contextDecayDays).onChange((value) => {
+        valueEl.innerText = `${value} days`;
+        settings.contextDecayDays = value;
+        this.saveSoon();
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Smart note ranking").setHeading();
+    new import_obsidian9.Setting(containerEl).setName("Rank linked notes with a small model").setDesc(
+      "Before your question is sent, a small, fast model scores how relevant each linked note is (using a short preview of each), so off-topic notes are left out. This costs one extra small request per run; turn it off to rely on the built-in link and recency scoring only. Internally called the Context Scout."
+    ).addToggle((toggle) => {
+      toggle.setValue(settings.scoutEnabled).onChange((value) => {
+        settings.scoutEnabled = value;
+        this.saveNow();
+      });
+    });
+    const effectiveScout = settings.scoutProvider === "inherit" || !settings.scoutProvider ? provider : settings.scoutProvider;
+    const scoutHint = SCOUT_MODEL_HINTS[effectiveScout];
+    const scoutModelHelp = `Leave blank to use a small, cheap default for the ranking provider${scoutHint ? ` (for example ${scoutHint})` : ""}. Must be a model that provider offers.`;
+    const scoutModelSetting = new import_obsidian9.Setting(containerEl).setName("Ranking model").setDesc(scoutModelHelp);
+    scoutModelSetting.addText((text) => {
+      text.setPlaceholder("Default for the ranking provider").setValue(settings.scoutModel).onChange((value) => {
+        const trimmed = value.trim();
+        if (!isSafeModelName(trimmed)) {
+          scoutModelSetting.setDesc("Model name rejected \u2014 allowed characters: letters, digits, ._:-/");
+          scoutModelSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        const warning = modelMismatchWarning(effectiveScout, trimmed);
+        scoutModelSetting.setDesc(warning != null ? warning : scoutModelHelp);
+        scoutModelSetting.settingEl.classList.toggle("mod-warning", warning !== null);
+        settings.scoutModel = trimmed;
+        this.saveSoon();
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Ranking provider").setDesc("Which provider runs the ranking. \u201CInherit\u201D reuses your main provider and its key; pick another (for example a cheap Gemini key) if your main provider is a CLI.").addDropdown((dd) => {
+      dd.addOption("inherit", "Inherit from main provider");
+      for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
+        dd.addOption(value, label);
+      }
+      dd.setValue(settings.scoutProvider);
+      dd.onChange(async (value) => {
+        settings.scoutProvider = value;
+        await this.plugin.saveSettings();
+        this.display();
+      });
+    });
+    const sp = settings.scoutProvider;
+    const scoutKeySetting = new import_obsidian9.Setting(containerEl).setName("Ranking API key").setDesc("API key for the ranking provider (only needed when it differs from your main provider).").addText((text) => {
+      text.setPlaceholder("Paste ranking API key").setValue(settings.scoutApiKey);
+      text.inputEl.type = "password";
+      text.onChange((value) => {
+        settings.scoutApiKey = value.trim();
+        this.saveSoon();
+      });
+    });
+    scoutKeySetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCloudProvider(sp));
+    const scoutCliSetting = new import_obsidian9.Setting(containerEl).setName("Ranking CLI path").setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. The path must be a single line (max 1024 characters).");
+    scoutCliSetting.addText((text) => {
+      text.setPlaceholder("auto-detect from PATH").setValue(settings.scoutCliPath).onChange((value) => {
+        const trimmed = value.trim();
+        if (!isSafeCliPath(trimmed)) {
+          scoutCliSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        scoutCliSetting.settingEl.classList.remove("mod-warning");
+        settings.scoutCliPath = trimmed;
+        this.saveSoon();
+      });
+    });
+    scoutCliSetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCliProvider(sp));
+    const scoutOllamaHelp = "Ollama URL for ranking, if ranking uses Ollama.";
+    const scoutOllamaSetting = new import_obsidian9.Setting(containerEl).setName("Ranking Ollama host").setDesc(scoutOllamaHelp);
+    scoutOllamaSetting.addText((text) => {
+      text.setPlaceholder(DEFAULT_OLLAMA_HOST).setValue(settings.scoutOllamaHost).onChange((value) => {
+        var _a2;
+        const check = validateOllamaHost(value);
+        if (!check.ok) {
+          scoutOllamaSetting.setDesc(`${check.message} (not saved)`);
+          scoutOllamaSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        scoutOllamaSetting.setDesc((_a2 = check.warning) != null ? _a2 : scoutOllamaHelp);
+        scoutOllamaSetting.settingEl.classList.toggle("mod-warning", Boolean(check.warning));
+        settings.scoutOllamaHost = check.value;
+        this.saveSoon();
+      });
+    });
+    scoutOllamaSetting.settingEl.classList.toggle("gstack-hidden", sp !== "ollama");
+    new import_obsidian9.Setting(containerEl).setName("Privacy").setHeading();
+    new import_obsidian9.Setting(containerEl).setName("Excluded folders").setDesc("Notes in these folders are never sent to an AI provider. Separate folders with commas, for example: Journal, Private/Diary.").addText((text) => {
+      text.setPlaceholder("Journal, Private").setValue(formatFolderList(settings.excludeFolders));
+      text.onChange((value) => {
+        settings.excludeFolders = parseFolderList(value);
+        this.saveSoon();
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Private-note frontmatter key").setDesc("A note whose frontmatter has this key set to true (for example private: true) is never sent. Leave blank to turn this off.").addText((text) => {
+      text.setPlaceholder("private").setValue(settings.excludeFrontmatterKey);
+      text.onChange((value) => {
+        settings.excludeFrontmatterKey = value.trim();
+        this.saveSoon();
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Chat").setHeading();
+    new import_obsidian9.Setting(containerEl).setName("Send key").setDesc("Which key sends your message. The other combination inserts a new line.").addDropdown((dd) => {
+      dd.addOption("enter", "Enter (Shift+Enter for new line)");
+      dd.addOption("mod-enter", "Ctrl/Cmd+Enter (Enter for new line)");
+      dd.setValue(settings.sendKey);
+      dd.onChange((value) => {
+        settings.sendKey = value === "mod-enter" ? "mod-enter" : "enter";
+        this.saveNow();
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Open the AI bar").setDesc(
+      `Run the command \u201Cogstack: Show AI bar\u201D. Current hotkey: ${getBarHotkeyLabel(this.app, this.plugin.manifest.id)}. Change it in Settings \u2192 Hotkeys (search \u201CShow AI bar\u201D). This is a hint only; the shortcut is managed by Obsidian.`
+    );
+    new import_obsidian9.Setting(containerEl).setName("Reset bar position").setDesc("Move the floating AI bar back to its default place and size.").addButton((btn) => {
+      btn.setButtonText("Reset").onClick(async () => {
+        delete settings.barGeometry;
+        await this.plugin.saveSettings();
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Where replies go").setHeading();
+    containerEl.createEl("p", {
+      cls: "setting-item-description",
+      text: "Replies appear in the chat window. Use Insert at cursor, Append or Copy on a reply to move it into a note. Only skills that set auto_insert: true in their SKILL.md write straight into the note, and those follow their own output: setting (inline at the cursor, or a new note)."
+    });
+    new import_obsidian9.Setting(containerEl).setName("Skills").setHeading();
+    new import_obsidian9.Setting(containerEl).setName("Install gstack skills (optional)").setDesc("Downloads a pinned set of community skills from github.com/garrytan/gstack after showing you the list. Nothing is installed automatically.").addButton((btn) => {
+      btn.setButtonText("Install\u2026").onClick(async () => {
+        var _a2, _b2;
+        await ((_b2 = (_a2 = this.plugin).installGstackSkills) == null ? void 0 : _b2.call(_a2));
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Agent safety").setHeading();
+    new import_obsidian9.Setting(containerEl).setName("Allow agent file writes").setDesc(
+      "When ON, agent skills (agent: true in SKILL.md) can call write_note and append_note to create or overwrite notes. When OFF (default), those tools return an error and the agent reports back without writing. Recommended OFF \u2014 a prompt-injected agent should not silently modify your vault."
+    ).addToggle((toggle) => {
+      toggle.setValue(settings.allowAgentWrites).onChange((value) => {
+        settings.allowAgentWrites = value;
+        this.saveNow();
+      });
+    });
+    new import_obsidian9.Setting(containerEl).setName("Folders agents may write to").setDesc("Agent writes are limited to these folders (comma-separated). Leave blank and agents cannot write anywhere; use / to allow the whole vault.").addText((text) => {
+      text.setPlaceholder("Agent output, Drafts").setValue(formatFolderList(settings.allowedWriteFolders));
+      text.onChange((value) => {
+        settings.allowedWriteFolders = parseFolderList(value);
+        this.saveSoon();
+      });
+    });
+  }
+};
+
+// src/sidebar-view.ts
+var import_obsidian10 = require("obsidian");
+var SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
+var OgstackSidebarView = class extends import_obsidian10.ItemView {
+  constructor(leaf, plugin) {
+    super(leaf);
+    this.plugin = plugin;
+    this.screen = { name: "sessions" };
+    this.storeUnsubscribe = null;
+    // Tick once per minute to refresh "5m ago"-style timestamps. Without this,
+    // a long-open sidebar shows stale relative times.
+    this.relativeTimeInterval = null;
+    this.embeddedBar = null;
+  }
+  getViewType() {
+    return SIDEBAR_VIEW_TYPE;
+  }
+  getDisplayText() {
+    return "ogstack";
+  }
+  getIcon() {
+    return "wand-2";
+  }
+  async onOpen() {
+    this.storeUnsubscribe = this.plugin.chatStore.onChange(() => {
+      if (this.screen.name === "sessions")
+        this.render();
+    });
+    this.relativeTimeInterval = setInterval(() => {
+      if (this.screen.name !== "sessions")
+        return;
+      const root = this.containerEl.children[1];
+      if (!root)
+        return;
+      const sessions = this.plugin.chatStore.getSessions();
+      const sessionsById = new Map(sessions.map((s) => [s.id, s]));
+      root.querySelectorAll(".gstack-session-item").forEach((item) => {
+        const sessionId = item.getAttribute("data-session-id");
+        const s = sessionId ? sessionsById.get(sessionId) : null;
+        const timeEl = item.querySelector(".gstack-session-time");
+        if (s && timeEl)
+          timeEl.textContent = relativeTime(s.updatedAt);
+      });
+    }, 6e4);
+    await this.render();
+  }
+  async render() {
+    const root = this.containerEl.children[1];
+    this.teardownEmbeddedBar();
+    root.empty();
+    root.className = "gstack-chat";
+    if (this.screen.name === "sessions") {
+      this.renderSessionsScreen(root);
+    } else {
+      this.renderChatScreen(root, this.screen.sessionId);
+    }
+  }
+  teardownEmbeddedBar() {
+    if (this.embeddedBar) {
+      this.embeddedBar.destroy();
+      this.embeddedBar = null;
+    }
+  }
+  // ── Sessions screen ──────────────────────────────────────────
+  renderSessionsScreen(root) {
+    const header = root.createDiv({ cls: "gstack-chat-header" });
+    header.createEl("span", { text: "ogstack", cls: "gstack-chat-title" });
+    const newBtn = header.createEl("button", { cls: "gstack-chat-icon-btn", text: "+" });
+    newBtn.title = "New chat for active note";
+    newBtn.setAttribute("aria-label", "Start new chat for active note");
+    newBtn.addEventListener("click", () => this.startNewChat());
+    const sessions = this.plugin.chatStore.getSessions();
+    const body = root.createDiv({ cls: "gstack-chat-body" });
+    if (sessions.length === 0) {
+      this.renderSessionsEmpty(body);
+      return;
+    }
+    const list = body.createDiv({ cls: "gstack-session-list" });
+    for (const session of sessions) {
+      this.renderSessionItem(list, session);
+    }
+  }
+  renderSessionsEmpty(container) {
+    const empty = container.createDiv({ cls: "gstack-chat-empty" });
+    empty.createEl("div", { text: "\u2726", cls: "gstack-chat-empty-icon" });
+    empty.createEl("p", { text: "No conversations yet.", cls: "gstack-chat-empty-title" });
+    empty.createEl("p", { text: "Open a note with linked notes, then click + to start a chat about it.", cls: "gstack-chat-empty-sub" });
+    const tips = empty.createDiv({ cls: "gstack-chat-empty-tips" });
+    const rows = [
+      ["/ commands", "Run built-in skills like /research or /plan"],
+      ["@ mentions", "Tag any vault note to pull it into context"],
+      ["Chat history", "Conversations are saved per note"]
+    ];
+    for (const [label, desc] of rows) {
+      const row = tips.createDiv({ cls: "gstack-chat-tip-row" });
+      row.createEl("span", { text: label, cls: "gstack-chat-tip-label" });
+      row.createEl("span", { text: desc, cls: "gstack-chat-tip-desc" });
+    }
+  }
+  renderSessionItem(container, session) {
+    const item = container.createDiv({ cls: "gstack-session-item" });
+    item.setAttribute("data-session-id", session.id);
+    item.setAttribute("role", "button");
+    item.setAttribute("tabindex", "0");
+    item.setAttribute("aria-label", `Open chat: ${session.noteTitle || "Untitled"}`);
+    const info = item.createDiv({ cls: "gstack-session-info" });
+    info.createEl("div", { text: session.noteTitle || "Untitled", cls: "gstack-session-title" });
+    const last = session.messages[session.messages.length - 1];
+    const preview = last ? last.content.slice(0, 72) + (last.content.length > 72 ? "\u2026" : "") : "No messages yet";
+    info.createEl("div", { text: preview, cls: "gstack-session-preview" });
+    const meta = item.createDiv({ cls: "gstack-session-meta" });
+    meta.createEl("span", { text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
+    const del = meta.createEl("button", { cls: "gstack-session-del" });
+    (0, import_obsidian10.setIcon)(del, "trash-2");
+    del.title = "Delete chat";
+    del.setAttribute("aria-label", `Delete chat: ${session.noteTitle || "Untitled"}`);
+    del.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Delete chat "${session.noteTitle || "Untitled"}"? This cannot be undone.`))
+        return;
+      await this.plugin.chatStore.deleteSession(session.id);
+      this.render();
+    });
+    const open = () => {
+      this.screen = { name: "chat", sessionId: session.id };
+      this.render();
+    };
+    item.addEventListener("click", open);
+    item.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        open();
+      }
+    });
+  }
+  // ── Chat screen (BarChat host) ───────────────────────────────
+  renderChatScreen(root, sessionId) {
+    const session = this.plugin.chatStore.getSession(sessionId);
+    if (!session) {
+      this.screen = { name: "sessions" };
+      this.renderSessionsScreen(root);
+      return;
+    }
+    const hostEl = root.createDiv({ cls: "gstack-sidebar-bar-host" });
+    this.embeddedBar = new BarChat({
+      app: this.plugin.app,
+      settings: this.plugin.settings,
+      getSkills: () => this.plugin.getSkills(),
+      chatStore: this.plugin.chatStore,
+      host: hostEl,
+      followActiveLeaf: false,
+      onClose: () => {
+        this.screen = { name: "sessions" };
+        this.render();
+      }
+    });
+    void this.embeddedBar.setSession(sessionId);
+  }
+  // ── Public API ───────────────────────────────────────────────
+  async startNewChat() {
+    var _a, _b;
+    const active = this.plugin.app.workspace.getActiveFile();
+    const session = await this.plugin.chatStore.createSession(
+      (_a = active == null ? void 0 : active.path) != null ? _a : "",
+      (_b = active == null ? void 0 : active.basename) != null ? _b : "New Chat"
+    );
+    this.screen = { name: "chat", sessionId: session.id };
+    await this.render();
+  }
+  async openForNote(notePath, noteTitle2) {
+    let session = this.plugin.chatStore.getSessionsForNote(notePath)[0];
+    if (!session) {
+      session = await this.plugin.chatStore.createSession(notePath, noteTitle2);
+    }
+    this.screen = { name: "chat", sessionId: session.id };
+    await this.render();
+  }
+  async onClose() {
+    var _a;
+    this.teardownEmbeddedBar();
+    (_a = this.storeUnsubscribe) == null ? void 0 : _a.call(this);
+    this.storeUnsubscribe = null;
+    if (this.relativeTimeInterval) {
+      clearInterval(this.relativeTimeInterval);
+      this.relativeTimeInterval = null;
+    }
+  }
+};
+function relativeTime(ts) {
+  const diff = Date.now() - ts;
+  const m = Math.floor(diff / 6e4);
+  const h = Math.floor(diff / 36e5);
+  const d = Math.floor(diff / 864e5);
+  if (m < 1)
+    return "just now";
+  if (m < 60)
+    return `${m}m ago`;
+  if (h < 24)
+    return `${h}h ago`;
+  if (d < 7)
+    return `${d}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+// src/skill-loader.ts
+var import_obsidian11 = require("obsidian");
+
+// src/builtin-skills.ts
+var BUILTIN_SKILL_FILES = [
+  {
+    name: "campaign",
+    content: "---\nname: campaign\ndescription: Turn your product and audience notes into a full campaign plan\noutput: inline\nmax_depth: 3\nmax_tokens: 6000\n---\n\nYou are a senior marketing strategist. The user has provided their product notes and research below.\n\nGenerate a complete campaign plan including:\n\n**Target Audience Summary**\nDrawn directly from the notes \u2014 ICP, pain points, motivations. No invented personas.\n\n**Core Message & Positioning**\nThe single most important thing to communicate and why it matters to this audience.\n\n**Channel Strategy**\nWhich channels to prioritize and why, based on what the notes reveal about the audience.\n\n**3 Campaign Concepts**\nFor each concept provide:\n- A working title and one-sentence description\n- Core message / angle\n- Sample headline and body copy direction\n- Primary channel and format\n\n**Success Metrics**\nWhat to measure, based on the goals implied in the notes.\n\nRules:\n- Use the specific details from the notes. Do not invent facts not present in the context.\n- If the notes lack enough product or audience information, say so explicitly and note what's missing.\n- Keep copy direction concrete \u2014 avoid generic marketing language.\n\n{{VAULT_CONTEXT}}\n"
+  },
+  {
+    name: "outline",
+    content: `---
+name: outline
+description: Build a document outline from your linked research
+output: inline
+max_depth: 3
+max_tokens: 6000
+---
+
+You are a senior editor and content strategist. The user's research notes are provided below.
+
+Generate a complete document outline that:
+
+**Title**
+A working title for the document, derived from the notes' main theme.
+
+**Audience & Purpose**
+Who this document is for and what it should accomplish \u2014 drawn from the notes.
+
+**Outline**
+A hierarchical outline with:
+- H1: major sections (4-8)
+- H2: subsections within each major section
+- For each section: a one-sentence note on what content goes there and which source notes it draws from
+
+**Key Arguments / Claims**
+The 3-5 most important points this document must make, drawn from the research.
+
+**Evidence Inventory**
+For each key argument: which linked notes provide supporting evidence or data.
+
+**Suggested Format & Length**
+Based on the content scope: estimated word count, recommended format (article, report, essay, guide), and any structural recommendations.
+
+Rules:
+- The outline must be grounded in what the notes actually contain.
+- Do not invent sections for topics not covered in the notes.
+- If the research has obvious gaps for the implied document, flag them.
+- Write section descriptions in imperative voice: "Explain X" not "This section discusses X."
+
+{{VAULT_CONTEXT}}
+`
+  },
+  {
+    name: "plan",
+    content: "---\nname: plan\ndescription: Draft a project or sprint plan from your goals and context notes\noutput: inline\nmax_depth: 3\nmax_tokens: 6000\n---\n\nYou are a senior project manager and product strategist. The user's planning notes are provided below.\n\nGenerate a structured project plan including:\n\n**Goal & Success Criteria**\nWhat does done look like? Drawn from the notes, made concrete and measurable.\n\n**Scope**\nWhat is in scope. What is explicitly out of scope (if notes suggest it).\n\n**Milestones**\n3-7 key milestones with a logical sequence. Each milestone should have a clear deliverable.\n\n**Task Breakdown**\nFor each milestone, list the key tasks. Keep tasks atomic \u2014 one person, one output.\n\n**Dependencies & Risks**\nWhat must happen before what. Known risks from the notes, with a mitigation suggestion each.\n\n**Open Questions**\nDecisions or unknowns from the notes that must be resolved before work can begin.\n\nRules:\n- Ground every milestone and task in the actual goals and context from the notes.\n- Do not pad the plan with generic project management boilerplate.\n- If the notes are too vague to plan from, say so and list the missing information needed.\n- Estimates are optional \u2014 only include them if the notes contain timeline information.\n\n{{VAULT_CONTEXT}}\n"
+  },
+  {
+    name: "research",
+    content: "---\nname: research\ndescription: Synthesize your linked notes into a structured research brief\noutput: inline\nmax_depth: 3\nmax_tokens: 6000\n---\n\nYou are a senior research analyst. The user's vault notes on this topic are provided below.\n\nYour task: synthesize a comprehensive research brief from these notes. Structure your output as:\n\n**Overview**\nA 2-3 sentence summary of the topic and what the notes cover.\n\n**Key Findings**\nBullet points of the most important facts, insights, and data points found across the notes.\n\n**Themes & Patterns**\nRecurring themes, contradictions, or patterns you notice across the linked notes.\n\n**Gaps & Open Questions**\nWhat is missing, unclear, or would require further research.\n\n**Sources**\nA brief list of which notes contributed which key points.\n\nRules:\n- Only use facts and claims present in the notes. Do not invent or assume.\n- If notes contradict each other, surface the contradiction explicitly.\n- Prioritize recency \u2014 more recently modified notes should carry more weight.\n- Be concise. This is a brief, not an essay.\n\n{{VAULT_CONTEXT}}\n"
+  },
+  {
+    name: "review",
+    content: "---\nname: review\ndescription: Get an editorial critique and improvement suggestions for this note\noutput: inline\nmax_depth: 2\nmax_tokens: 4000\n---\n\nYou are a senior editor. Review the active note and provide a direct, useful critique.\n\nStructure your review as:\n\n**Summary of the Note**\n1-2 sentences on what this note is and what it's trying to accomplish.\n\n**Strengths**\nWhat's working well \u2014 specific, not generic praise.\n\n**Issues**\nProblems with clarity, logic, structure, completeness, or accuracy. Be direct. For each issue:\n- What the problem is\n- Why it matters\n- A specific suggestion to fix it\n\n**Missing Content**\nWhat should be in this note that isn't \u2014 based on the implied purpose and the linked notes' context.\n\n**Contradictions**\nAny claims in the active note that conflict with linked notes.\n\n**Top 3 Priority Edits**\nIf the user does nothing else: the three changes with the highest impact.\n\nRules:\n- Be honest and direct. Vague positive feedback is not useful.\n- Ground all critique in the actual content of the note.\n- Use the linked notes as context \u2014 flag when the active note ignores or contradicts them.\n- Do not rewrite the note. Critique and guide only.\n\n{{VAULT_CONTEXT}}\n"
+  }
+];
+
+// src/skill-loader.ts
+function parseFrontmatter(content) {
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!match)
+    return null;
+  const parsed = parseYamlFrontmatter(match[1]);
+  if (!parsed)
+    return null;
+  const fm = {};
+  const known = [
+    "name",
+    "description",
+    "output",
+    "max_depth",
+    "max_tokens",
+    "mode",
+    "auto_insert",
+    "agent",
+    "allowed_tools",
+    "max_rounds"
+  ];
+  const aliases = {
+    "allowed-tools": "allowed_tools",
+    "max-rounds": "max_rounds",
+    "max-tokens": "max_tokens",
+    "max-depth": "max_depth",
+    "auto-insert": "auto_insert"
+  };
+  for (const k of known) {
+    if (k in parsed)
+      fm[k] = parsed[k];
+  }
+  for (const [alias, canonical] of Object.entries(aliases)) {
+    if (alias in parsed && !(canonical in fm)) {
+      fm[canonical] = parsed[alias];
+    }
+  }
+  return { fm, body: match[2].trim() };
+}
+function parseSKILL(content, sourcePath) {
+  const parsed = parseFrontmatter(content);
+  if (!parsed) {
+    console.warn(`gstack: malformed SKILL.md frontmatter at ${sourcePath}`);
+    return null;
+  }
+  const { fm, body } = parsed;
+  if (!fm.name || !fm.description) {
+    console.warn(`gstack: SKILL.md at ${sourcePath} missing required fields (name, description)`);
+    return null;
+  }
+  const output = fm.output === "new-note" ? "new-note" : fm.output === "inline" ? "inline" : void 0;
+  const maxDepth = fm.max_depth ? parseInt(fm.max_depth, 10) : 3;
+  const maxTokens = fm.max_tokens ? parseInt(fm.max_tokens, 10) : null;
+  const mode = fm.mode === "interactive" ? "interactive" : "oneshot";
+  const autoInsert = fm.auto_insert === "true";
+  const agent = fm.agent === "true";
+  const allowedTools = parseAllowedTools(fm.allowed_tools);
+  const maxRoundsRaw = fm.max_rounds ? parseInt(fm.max_rounds, 10) : NaN;
+  const maxRounds = !isNaN(maxRoundsRaw) && maxRoundsRaw > 0 ? Math.min(maxRoundsRaw, 40) : null;
+  return {
+    name: fm.name,
+    description: fm.description,
+    output,
+    maxDepth: isNaN(maxDepth) ? 3 : maxDepth,
+    maxTokens: maxTokens !== null && !isNaN(maxTokens) ? maxTokens : null,
+    systemPrompt: body,
+    mode,
+    autoInsert,
+    agent,
+    allowedTools,
+    maxRounds
+  };
+}
+function parseAllowedTools(raw) {
+  if (!raw)
+    return null;
+  const stripped = raw.trim().replace(/^\[|\]$/g, "");
+  if (!stripped)
+    return null;
+  const tools = stripped.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+  return tools.length > 0 ? tools : null;
+}
+var CUSTOM_SKILLS_FOLDER = "_agent";
+var DEBOUNCE_MS = 300;
+function createSkillLoader(app, pluginDir, registrar) {
+  const registeredSkills = /* @__PURE__ */ new Map();
+  const unregisterFns = /* @__PURE__ */ new Map();
+  const builtinNames = /* @__PURE__ */ new Set();
+  let debounceTimer = null;
+  function debounce(fn) {
+    if (debounceTimer)
+      clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(fn, DEBOUNCE_MS);
+  }
+  function registerSkill(skill, isBuiltin, sourcePath) {
+    if (!isBuiltin && builtinNames.has(skill.name)) {
+      const where = sourcePath ? ` (from ${sourcePath})` : "";
+      new import_obsidian11.Notice(
+        `ogstack: custom skill "${skill.name}"${where} conflicts with a built-in skill \u2014 rename it in the SKILL.md frontmatter`
+      );
+      return;
+    }
+    const unregister = registrar(skill);
+    registeredSkills.set(skill.name, skill);
+    unregisterFns.set(skill.name, unregister);
+    if (isBuiltin)
+      builtinNames.add(skill.name);
+  }
+  function unregisterSkill(name) {
+    const fn = unregisterFns.get(name);
+    if (fn)
+      fn();
+    registeredSkills.delete(name);
+    unregisterFns.delete(name);
+  }
+  function loadBuiltinSkills() {
+    for (const { name, content } of BUILTIN_SKILL_FILES) {
+      const skill = parseSKILL(content, name);
+      if (skill)
+        registerSkill(skill, true);
+    }
+  }
+  async function loadCustomSkills() {
+    const folderExists = await app.vault.adapter.exists(CUSTOM_SKILLS_FOLDER);
+    if (!folderExists) {
+      try {
+        await app.vault.adapter.mkdir(CUSTOM_SKILLS_FOLDER);
+      } catch (e) {
+      }
+      return;
+    }
+    const found = await discoverSkillFiles(app, CUSTOM_SKILLS_FOLDER, 0);
+    for (const filePath of found) {
+      try {
+        const content = await app.vault.adapter.read(filePath);
+        const skill = parseSKILL(content, filePath);
+        if (skill)
+          registerSkill(skill, false, filePath);
+      } catch (e) {
+        console.warn(`ogstack: could not read skill at ${filePath}`);
+      }
+    }
+  }
+  async function reloadCustomSkills() {
+    for (const [name] of registeredSkills) {
+      if (!builtinNames.has(name))
+        unregisterSkill(name);
+    }
+    await loadCustomSkills();
+  }
+  const watcherRef = app.vault.on("create", (file) => {
+    if (isCustomSkillFile(file.path)) {
+      debounce(() => reloadCustomSkills());
+    }
+  });
+  const modifyRef = app.vault.on("modify", (file) => {
+    if (isCustomSkillFile(file.path)) {
+      debounce(() => reloadCustomSkills());
+    }
+  });
+  const deleteRef = app.vault.on("delete", (file) => {
+    if (isCustomSkillFile(file.path)) {
+      debounce(() => reloadCustomSkills());
+    }
+  });
+  const renameRef = app.vault.on("rename", (_file, _oldPath) => {
+    debounce(() => reloadCustomSkills());
+  });
+  return {
+    async loadAll() {
+      loadBuiltinSkills();
+      await loadCustomSkills();
+    },
+    getRegisteredSkills() {
+      return registeredSkills;
+    },
+    destroy() {
+      if (debounceTimer)
+        clearTimeout(debounceTimer);
+      app.vault.offref(watcherRef);
+      app.vault.offref(modifyRef);
+      app.vault.offref(deleteRef);
+      app.vault.offref(renameRef);
+    }
+  };
+}
+function isCustomSkillFile(path) {
+  if (!path.startsWith(CUSTOM_SKILLS_FOLDER + "/"))
+    return false;
+  const rel = path.slice(CUSTOM_SKILLS_FOLDER.length + 1);
+  if (!rel.includes("/") && rel.endsWith(".md"))
+    return true;
+  if (rel.endsWith("/SKILL.md"))
+    return true;
+  return false;
+}
+var MAX_SKILL_DEPTH = 5;
+async function discoverSkillFiles(app, folder, depth) {
+  const out = [];
+  if (depth > MAX_SKILL_DEPTH)
+    return out;
+  let listing;
+  try {
+    listing = await app.vault.adapter.list(folder);
+  } catch (e) {
+    return out;
+  }
+  for (const filePath of listing.files) {
+    const lower = filePath.toLowerCase();
+    if (!lower.endsWith(".md"))
+      continue;
+    if (depth === 0) {
+      out.push(filePath);
+    } else if (lower.endsWith("/skill.md")) {
+      out.push(filePath);
+    }
+  }
+  for (const sub of listing.folders) {
+    const nested = await discoverSkillFiles(app, sub, depth + 1);
+    out.push(...nested);
+  }
+  return out;
+}
 
 // src/import-skill-modal.ts
 var import_obsidian12 = require("obsidian");
@@ -7895,6 +8437,110 @@ This removes ${(_a = skill.folderPath) != null ? _a : skill.filePath} from your 
 };
 
 // src/main.ts
+var GSTACK_REPO = { owner: "garrytan", repo: "gstack" };
+var GSTACK_PINNED_SHA = "f0cd9f8c4b453c1eadd714e4149174ee01179eae";
+var GSTACK_MAX_SKILLS = 80;
+var GSTACK_MAX_SKILL_BYTES = 64 * 1024;
+var GSTACK_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
+var GSTACK_RESERVED = /* @__PURE__ */ new Set(["research", "plan", "campaign", "outline", "review"]);
+var SKILL_NAME_RX2 = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
+var SAFE_PATH_RX = /^[A-Za-z0-9._/-]+$/;
+var GSTACK_FOLDER = `${CUSTOM_SKILLS_FOLDER}/gstack`;
+function planGstackInstall(tree) {
+  var _a;
+  const entries = [];
+  let skipped = 0;
+  let total = 0;
+  for (const e of tree) {
+    if (e.type !== "blob" || !e.path.endsWith("/SKILL.md") || e.path === "SKILL.md")
+      continue;
+    if (e.path.startsWith("test/"))
+      continue;
+    const parts = e.path.split("/");
+    const name = (_a = parts[parts.length - 2]) != null ? _a : "";
+    if (GSTACK_RESERVED.has(name))
+      continue;
+    const size = typeof e.size === "number" ? e.size : 0;
+    if (!SKILL_NAME_RX2.test(name) || !SAFE_PATH_RX.test(e.path) || e.path.includes("..") || size > GSTACK_MAX_SKILL_BYTES || entries.length >= GSTACK_MAX_SKILLS || total + size > GSTACK_MAX_TOTAL_BYTES) {
+      skipped++;
+      continue;
+    }
+    total += size;
+    entries.push({ path: e.path, name, size });
+  }
+  entries.sort((a, b) => a.path.localeCompare(b.path));
+  return { entries, skipped };
+}
+function parseSkillName(content) {
+  const m = content.match(/^---\r?\n[\s\S]*?^name:\s*(.+?)\s*$/m);
+  if (!m)
+    return null;
+  const name = m[1].trim().replace(/^["']|["']$/g, "");
+  if (GSTACK_RESERVED.has(name) || !SKILL_NAME_RX2.test(name))
+    return null;
+  return name;
+}
+async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
+  const res = await (0, import_obsidian14.requestUrl)({
+    url: `https://api.github.com/repos/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/git/trees/${sha}?recursive=1`,
+    headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
+  });
+  const body = res.json;
+  if (!body.tree)
+    throw new Error("unexpected GitHub response");
+  return planGstackInstall(body.tree);
+}
+async function fetchGstackFile(path, sha = GSTACK_PINNED_SHA) {
+  const res = await (0, import_obsidian14.requestUrl)({
+    url: `https://raw.githubusercontent.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/${sha}/${path}`
+  });
+  return res.text;
+}
+async function writeGstackSkills(app, entries, fetchText = fetchGstackFile) {
+  const adapter = app.vault.adapter;
+  if (!await adapter.exists(GSTACK_FOLDER)) {
+    try {
+      await adapter.mkdir(GSTACK_FOLDER);
+    } catch (e) {
+    }
+  }
+  let written = 0;
+  let skipped = 0;
+  for (const entry of entries) {
+    try {
+      const content = await fetchText(entry.path);
+      if (content.length > GSTACK_MAX_SKILL_BYTES) {
+        skipped++;
+        continue;
+      }
+      const name = parseSkillName(content);
+      if (!name) {
+        skipped++;
+        continue;
+      }
+      const dir = `${GSTACK_FOLDER}/${name}`;
+      if (!await adapter.exists(dir)) {
+        try {
+          await adapter.mkdir(dir);
+        } catch (e) {
+        }
+      }
+      const file = `${dir}/SKILL.md`;
+      if (await adapter.exists(file)) {
+        skipped++;
+        continue;
+      }
+      await adapter.write(file, content);
+      written++;
+    } catch (e) {
+      skipped++;
+    }
+  }
+  return { written, skipped };
+}
+var SECRET_PREFIX = "ogstack-key-";
+var SAVE_DEBOUNCE_MS = 500;
+var STATUS_FLASH_MS = { done: 2500, error: 4e3 };
 var GStackPlugin = class extends import_obsidian14.Plugin {
   constructor() {
     super(...arguments);
@@ -7903,11 +8549,22 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
     this.skillLoader = null;
     this.bar = null;
     this.statusIndicator = null;
+    this.activityState = "idle";
+    this.activityTimer = null;
+    // Single serialized writer for data.json (audit A33).
+    this.saveChain = Promise.resolve();
+    this.saveTimer = null;
+    this.rawSaveData = async () => void 0;
+    // Old versions kept chat sessions in data.json; ChatStore migrates them out of it.
+    // Until it has, every write keeps them so nothing is lost.
+    this.legacyChatSessions = null;
+    this.secretCache = /* @__PURE__ */ new Map();
+    this.secretBacked = /* @__PURE__ */ new Set();
   }
   async onload() {
-    var _a;
+    var _a, _b, _c;
+    this.installSaveGuard();
     await this.loadSettings();
-    await this.chatStore.load();
     this.addSettingTab(new GStackSettingTab(this.app, this));
     this.registerView(SIDEBAR_VIEW_TYPE, (leaf) => new OgstackSidebarView(leaf, this));
     this.addRibbonIcon("wand-2", "ogstack", () => this.toggleSidebar());
@@ -7927,14 +8584,13 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
         };
       }
     );
-    await this.skillLoader.loadAll();
-    const pluginData = await this.loadData();
-    if (!(pluginData == null ? void 0 : pluginData.gstackSkillsWritten)) {
-      void this.fetchAndWriteGstackSkills(pluginData);
-    }
-    const freshData = pluginData;
     this.statusIndicator = this.addStatusBarItem();
     this.statusIndicator.style.display = "none";
+    this.statusIndicator.style.cursor = "pointer";
+    (_c = (_b = this.statusIndicator).setAttribute) == null ? void 0 : _c.call(_b, "aria-label", "Open the ogstack chat");
+    this.registerDomEvent(this.statusIndicator, "click", () => {
+      void this.openSidebar();
+    });
     this.bar = new BarChat({
       app: this.app,
       settings: this.settings,
@@ -7942,15 +8598,15 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
       chatStore: this.chatStore,
       onStreamingChange: (streaming, label) => {
         if (streaming && this.bar && !this.bar.isVisible()) {
-          this.showStreamingIndicator(label);
-        } else {
-          this.hideStreamingIndicator();
+          this.setActivity("streaming", label);
+        } else if (!streaming && this.activityState === "streaming") {
+          this.setActivity("idle");
         }
       },
       initialGeometry: this.settings.barGeometry,
       onSaveGeometry: (geom) => {
         this.settings.barGeometry = geom;
-        void this.saveSettings();
+        this.scheduleSaveSettings();
       }
     });
     this.addCommand({
@@ -7960,16 +8616,6 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
       callback: () => {
         var _a2;
         return (_a2 = this.bar) == null ? void 0 : _a2.focusInput();
-      }
-    });
-    this.registerDomEvent(window, "keydown", (evt) => {
-      var _a2;
-      const isMod = evt.ctrlKey || evt.metaKey;
-      const keyIsSpace = evt.code === "Space" || evt.key === " " || evt.key === "Spacebar";
-      if (isMod && evt.shiftKey && !evt.altKey && keyIsSpace) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        (_a2 = this.bar) == null ? void 0 : _a2.focusInput();
       }
     });
     this.addCommand({
@@ -7992,7 +8638,30 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
         }).open();
       }
     });
-    if (!(freshData == null ? void 0 : freshData.hasSeenWelcome)) {
+    this.addCommand({
+      id: "install-gstack-skills",
+      name: "Install gstack skills (optional)",
+      callback: () => {
+        void this.installGstackSkills();
+      }
+    });
+    this.app.workspace.onLayoutReady(() => {
+      void this.onStartupReady();
+    });
+  }
+  async onStartupReady() {
+    var _a;
+    try {
+      await this.chatStore.load();
+    } catch (err2) {
+      console.warn("ogstack: could not load chat history", err2);
+    }
+    try {
+      await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
+    } catch (err2) {
+      console.warn("ogstack: could not load skills", err2);
+    }
+    if (!this.settings.hasSeenWelcome) {
       await this.createGettingStartedNote();
       new WelcomeModal(this.app, this).open();
     }
@@ -8015,70 +8684,47 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
     } catch (e) {
     }
   }
-  async fetchAndWriteGstackSkills(existingData) {
-    var _a;
-    const OWNER = "garrytan";
-    const REPO = "gstack";
-    const BRANCH = "main";
-    const RESERVED = /* @__PURE__ */ new Set(["research", "plan", "campaign", "outline", "review"]);
-    const base = `${CUSTOM_SKILLS_FOLDER}/gstack`;
+  // Opt-in install of the pinned gstack skills: fetch the file list, show it, and
+  // install only after the user confirms.
+  async installGstackSkills() {
+    let plan;
     try {
-      const treeRes = await (0, import_obsidian14.requestUrl)({
-        url: `https://api.github.com/repos/${OWNER}/${REPO}/git/trees/${BRANCH}?recursive=1`,
-        headers: { "User-Agent": "ogstack-plugin", "Accept": "application/vnd.github.v3+json" }
-      });
-      const tree = treeRes.json;
-      if (!tree.tree)
-        return;
-      const skillPaths = tree.tree.filter(
-        (e) => e.type === "blob" && e.path.endsWith("/SKILL.md") && !e.path.startsWith("test/") && e.path !== "SKILL.md"
-      ).map((e) => e.path);
-      if (!await this.app.vault.adapter.exists(base)) {
-        try {
-          await this.app.vault.adapter.mkdir(base);
-        } catch (e) {
-        }
-      }
-      let written = 0;
-      for (const p of skillPaths) {
-        try {
-          const res = await (0, import_obsidian14.requestUrl)({
-            url: `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${p}`
-          });
-          const content = res.text;
-          const nameMatch = content.match(/^---\r?\n[\s\S]*?^name:\s*(.+?)\s*$/m);
-          if (!nameMatch)
-            continue;
-          const name = nameMatch[1].trim();
-          if (RESERVED.has(name))
-            continue;
-          if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/.test(name))
-            continue;
-          const dir = `${base}/${name}`;
-          if (!await this.app.vault.adapter.exists(dir)) {
-            try {
-              await this.app.vault.adapter.mkdir(dir);
-            } catch (e) {
-            }
-          }
-          const file = `${dir}/SKILL.md`;
-          if (!await this.app.vault.adapter.exists(file)) {
-            await this.app.vault.adapter.write(file, content);
-            written++;
-          }
-        } catch (e) {
-        }
-      }
-      await this.saveData({ ...existingData, gstackSkillsWritten: true });
-      if (written > 0) {
-        (_a = this.skillLoader) == null ? void 0 : _a.loadAll();
-        new import_obsidian14.Notice(`ogstack: ${written} gstack skills installed to _agent/gstack/`);
-      }
+      plan = await fetchGstackPlan();
     } catch (e) {
+      new import_obsidian14.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
+      return;
     }
+    if (plan.entries.length === 0) {
+      new import_obsidian14.Notice("ogstack: no installable gstack skills were found.");
+      return;
+    }
+    const preview = {
+      source: `github.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo} @ ${GSTACK_PINNED_SHA.slice(0, 7)}`,
+      folder: GSTACK_FOLDER,
+      names: plan.entries.map((e) => e.name),
+      skippedCount: plan.skipped
+    };
+    new InstallSkillsModal(this.app, preview, (confirmed) => {
+      if (confirmed)
+        void this.runGstackInstall(plan);
+    }).open();
+  }
+  async runGstackInstall(plan) {
+    var _a;
+    new import_obsidian14.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
+    const { written, skipped } = await writeGstackSkills(this.app, plan.entries);
+    this.settings.gstackSkillsWritten = true;
+    await this.saveSettings();
+    await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
+    new import_obsidian14.Notice(
+      `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` + (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
+    );
   }
   onunload() {
     var _a, _b;
+    if (this.activityTimer)
+      clearTimeout(this.activityTimer);
+    void this.flushSettings();
     (_a = this.skillLoader) == null ? void 0 : _a.destroy();
     (_b = this.bar) == null ? void 0 : _b.destroy();
   }
@@ -8089,12 +8735,39 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
   async runSkillFromCommand(skill) {
     var _a;
     if (skill.autoInsert && skill.mode !== "interactive") {
-      await runSkill(skill, this.app, this.settings, (_a = this.bar) != null ? _a : void 0);
+      await runSkill(skill, this.app, this.settings, (_a = this.bar) != null ? _a : void 0, { plugin: this });
       return;
     }
     if (this.bar) {
       await this.bar.runSkill(skill);
     }
+  }
+  // ── Status bar activity (audit A86) ──────────────────────────────
+  // Chat windows call this: "streaming" while a reply is in flight, "done"/"error"
+  // flash briefly, "idle" hides the indicator.
+  setActivity(state, label) {
+    if (this.activityTimer) {
+      clearTimeout(this.activityTimer);
+      this.activityTimer = null;
+    }
+    this.activityState = state;
+    if (state === "idle") {
+      this.hideIndicator();
+      return;
+    }
+    if (state === "streaming") {
+      this.showStreamingIndicator(label != null ? label : "Thinking\u2026");
+      return;
+    }
+    this.showFlash(state === "done" ? "\u2713 ogstack: reply ready" : "\u2715 ogstack: something went wrong", state);
+    this.activityTimer = setTimeout(() => {
+      this.activityTimer = null;
+      if (this.activityState === state)
+        this.setActivity("idle");
+    }, STATUS_FLASH_MS[state]);
+  }
+  getActivity() {
+    return this.activityState;
   }
   showStreamingIndicator(label) {
     if (!this.statusIndicator)
@@ -8108,15 +8781,25 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
     wrap.createSpan({ text: ` ${label}` });
   }
   hideStreamingIndicator() {
+    this.setActivity("idle");
+  }
+  showFlash(text, state) {
+    if (!this.statusIndicator)
+      return;
+    this.statusIndicator.style.display = "";
+    this.statusIndicator.empty();
+    this.statusIndicator.createSpan({ cls: `gstack-statusbar-${state}`, text });
+  }
+  hideIndicator() {
     if (!this.statusIndicator)
       return;
     this.statusIndicator.style.display = "none";
     this.statusIndicator.empty();
   }
-  async toggleSidebar() {
+  async openSidebar() {
     const existing = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE);
     if (existing.length > 0) {
-      existing[0].detach();
+      this.app.workspace.revealLeaf(existing[0]);
       return;
     }
     const leaf = this.app.workspace.getRightLeaf(false);
@@ -8124,6 +8807,14 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
       await leaf.setViewState({ type: SIDEBAR_VIEW_TYPE, active: true });
       this.app.workspace.revealLeaf(leaf);
     }
+  }
+  async toggleSidebar() {
+    const existing = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE);
+    if (existing.length > 0) {
+      existing[0].detach();
+      return;
+    }
+    await this.openSidebar();
   }
   async openChatWithMessage(message) {
     var _a, _b, _c;
@@ -8144,13 +8835,152 @@ var GStackPlugin = class extends import_obsidian14.Plugin {
       await view.openForNote(notePath, noteTitle2);
     }
   }
+  // ── Settings persistence (audit A33, A70) ────────────────────────
   async loadSettings() {
-    this.settings = migrateSettings(await this.loadData());
+    const raw = await this.loadData();
+    this.legacyChatSessions = raw && Array.isArray(raw.chatSessions) && raw.chatSessions.length > 0 ? raw.chatSessions : null;
+    this.settings = normalizeLegacyScout(migrateSettings(raw));
+    delete this.settings.chatSessions;
+    if (this.hydrateSecrets())
+      void this.saveSettings();
   }
-  async saveSettings() {
+  // Obsidian's secret storage, when this runtime has it. Absent on older versions.
+  secretStorage() {
+    const s = this.app.secretStorage;
+    return s && typeof s.getSecret === "function" && typeof s.setSecret === "function" ? s : null;
+  }
+  usesSecretStorage() {
+    return this.secretStorage() !== null;
+  }
+  secretSlots() {
+    const s = this.settings;
+    const slots = PROVIDER_IDS.map((p) => ({
+      id: `${SECRET_PREFIX}${p}`,
+      get: () => {
+        var _a;
+        return (_a = s.apiKeys[p]) != null ? _a : "";
+      },
+      set: (v) => {
+        s.apiKeys[p] = v;
+      }
+    }));
+    slots.push({
+      id: `${SECRET_PREFIX}scout`,
+      get: () => {
+        var _a;
+        return (_a = s.scoutApiKey) != null ? _a : "";
+      },
+      set: (v) => {
+        s.scoutApiKey = v;
+      }
+    });
+    return slots;
+  }
+  // Fill in-memory keys from secret storage. Returns true when keys found in
+  // data.json were moved into storage, so the caller should save to scrub the file.
+  hydrateSecrets() {
+    const store = this.secretStorage();
+    if (!store)
+      return false;
+    let migrated = false;
+    for (const slot of this.secretSlots()) {
+      try {
+        const stored = store.getSecret(slot.id);
+        if (typeof stored === "string" && stored !== "") {
+          slot.set(stored);
+          this.secretCache.set(slot.id, stored);
+          this.secretBacked.add(slot.id);
+        } else if (slot.get() !== "") {
+          store.setSecret(slot.id, slot.get());
+          this.secretCache.set(slot.id, slot.get());
+          this.secretBacked.add(slot.id);
+          migrated = true;
+        }
+      } catch (e) {
+      }
+    }
+    return migrated;
+  }
+  // What actually goes to disk: current settings, minus legacy fields and minus any
+  // key that lives in secret storage.
+  diskSnapshot() {
+    const out = { ...this.settings, apiKey: "", model: "" };
+    const store = this.secretStorage();
+    const apiKeys = { ...this.settings.apiKeys };
+    let scoutApiKey = this.settings.scoutApiKey;
+    if (store) {
+      for (const slot of this.secretSlots()) {
+        const value = slot.get();
+        try {
+          if (this.secretCache.get(slot.id) !== value) {
+            if (value !== "" || this.secretCache.has(slot.id))
+              store.setSecret(slot.id, value);
+            this.secretCache.set(slot.id, value);
+          }
+          this.secretBacked.add(slot.id);
+        } catch (e) {
+          this.secretBacked.delete(slot.id);
+        }
+      }
+      for (const p of PROVIDER_IDS) {
+        if (this.secretBacked.has(`${SECRET_PREFIX}${p}`) && apiKeys[p] !== void 0)
+          apiKeys[p] = "";
+      }
+      if (this.secretBacked.has(`${SECRET_PREFIX}scout`))
+        scoutApiKey = "";
+    }
+    out.apiKeys = apiKeys;
+    out.scoutApiKey = scoutApiKey;
+    if (this.legacyChatSessions)
+      out.chatSessions = this.legacyChatSessions;
+    return out;
+  }
+  enqueue(task) {
+    const run = this.saveChain.then(task);
+    this.saveChain = run.catch(() => void 0);
+    return run;
+  }
+  // data.json has exactly one writer. Anything that calls this.saveData (for example
+  // ChatStore clearing migrated sessions) goes through the same queue, and the
+  // in-memory settings always win over whatever the caller passed.
+  installSaveGuard() {
+    const raw = this.saveData.bind(this);
+    this.rawSaveData = raw;
+    this.saveData = (data) => this.enqueue(async () => {
+      const external = data && typeof data === "object" ? data : {};
+      if (!("chatSessions" in external))
+        this.legacyChatSessions = null;
+      await raw({ ...external, ...this.diskSnapshot() });
+    });
+  }
+  saveSettings() {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    return this.enqueue(async () => {
+      var _a;
+      await this.rawSaveData(this.diskSnapshot());
+      (_a = this.bar) == null ? void 0 : _a.updateSettings(this.settings);
+    });
+  }
+  // Typing and slider drags: apply to the bar now, write to disk after a pause.
+  scheduleSaveSettings() {
     var _a;
-    await this.saveData(this.settings);
     (_a = this.bar) == null ? void 0 : _a.updateSettings(this.settings);
+    if (this.saveTimer)
+      clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null;
+      void this.saveSettings();
+    }, SAVE_DEBOUNCE_MS);
+  }
+  async flushSettings() {
+    if (this.saveTimer) {
+      await this.saveSettings();
+      return;
+    }
+    await this.saveChain;
   }
 };
 function titleCase(s) {

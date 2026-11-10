@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 34/125 done
+> Updated: 26-11-11 · 36/125 done
 
 # Tasks: ogstack plugin
 
@@ -64,7 +64,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A52, P1)** CLI provider: exit race, no timeout, can't cancel, stdin crash. Fix: finish on `close`, add a timeout plus kill on abort, attach a stdin error handler, and surface exit codes.
 - [x] **(A53, P1)** CLI path validator rejects spaces and Windows paths. Fix: validate only NUL/newline/length, and run `.cmd` via `cmd.exe /d /s /c` with escaped arguments.
 - [ ] **(A54, P1)** YAML parser mis-reads `>-`, `|-` and list comments. Fix: accept `[|>][+-]?\d*`, strip comments in list items, and warn when the tool list resolves to empty.
-- [ ] **(A55, P1)** Release workflow and docs disagree; changelog claims false. Fix: pick one tag style, add typecheck and a version-sync check to the release job, and correct the changelog.
+- [x] **(A55, P1)** Release workflow and docs disagree; changelog claims false. Fix: pick one tag style, add typecheck and a version-sync check to the release job, and correct the changelog.
 
 ## P2 · nice to have
 
@@ -96,7 +96,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A81, P2)** Settings validation and wording gaps.
 - [x] **(A82, P2)** Onboarding copy is inaccurate.
 - [ ] **(A83, P2)** Dead code, stale CSS and a 2.7 MB unused data file.
-- [ ] **(A84, P2)** Skill sync script disables TLS verification.
+- [x] **(A84, P2)** Skill sync script disables TLS verification.
 - [ ] **(A85, P2)** Accessibility semantics, reduced motion, hit targets.
 - [ ] **(A86, P2)** Background streaming feedback is thin.
 - [ ] **(A87, P2)** Native `confirm()` and inconsistent error text.
