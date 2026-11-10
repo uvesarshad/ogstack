@@ -84,3 +84,18 @@ export function estimatePrompt(settings: GStackSettings, activeNoteText = ""): P
     text: `A request is ${parts}: ${percent}% of the ~${fmt(windowTokens)}-token window for “${model}”. ${verdict}`,
   };
 }
+
+/**
+ * The network origin a provider's calls go to, for the transport-mode line in
+ * the health panel. Null for the CLI providers (they run a local program).
+ */
+export function providerOrigin(settings: GStackSettings, provider: ProviderId): string | null {
+  switch (provider) {
+    case "claude": return "https://api.anthropic.com";
+    case "openai": return "https://api.openai.com";
+    case "gemini": return "https://generativelanguage.googleapis.com";
+    case "grok": return "https://api.x.ai";
+    case "ollama": return settings.ollamaHost;
+    default: return null;
+  }
+}

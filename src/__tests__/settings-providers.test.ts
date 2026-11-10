@@ -12,6 +12,15 @@ vi.mock("../providers/provider-interface", () => ({
   getScoutProvider: vi.fn(),
 }));
 vi.mock("../providers/ollama", () => ({ listOllamaModels: vi.fn() }));
+// Real transport module, but with spies so a test can pretend an origin needed the fallback.
+vi.mock("../providers/transport", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../providers/transport")>();
+  return {
+    ...actual,
+    getTransportMode: vi.fn(actual.getTransportMode),
+    resetTransportCache: vi.fn(actual.resetTransportCache),
+  };
+});
 const desktop = vi.hoisted(() => ({ value: true }));
 vi.mock("../providers/platform", () => ({
   isDesktop: () => desktop.value,
@@ -20,6 +29,7 @@ vi.mock("../providers/platform", () => ({
 
 import { getProviderFor, getScoutProvider } from "../providers/provider-interface";
 import { listOllamaModels } from "../providers/ollama";
+import { getTransportMode, resetTransportCache } from "../providers/transport";
 import { GStackSettingTab, GStackSettings, migrateSettings, testProviderConnection, testScoutConnection } from "../settings";
 import { contextWindowTokens, modelSuggestions, DEFAULT_MODELS, defaultScoutModel } from "../providers/models";
 import { describeScoutChoice, estimatePrompt } from "../providers/health";
@@ -222,6 +232,39 @@ describe("provider health panel (A68 enhancement)", () => {
     render(makePlugin(), { workspace: { getActiveFile: () => null } });
     await flush();
     expect(FakeSetting.byName("Request size").desc).toMatch(/window/);
+  });
+});
+
+describe("provider health panel: transport mode", () => {
+  it("shows streaming by default and offers no retry button", () => {
+    render(makePlugin({ provider: "claude", apiKeys: { claude: "k" } }));
+    const row = FakeSetting.byName("Claude (API key)");
+    expect(row.desc).toContain("Connection: streaming.");
+    expect(row.buttons.map((b) => b.text)).toEqual(["Test"]);
+  });
+
+  it("shows compatibility mode for the right origin and Retry streaming resets the cache", () => {
+    const compat = "compatibility (non-streaming)" as const;
+    vi.mocked(getTransportMode).mockImplementation((url) => (url.includes("api.openai.com") ? compat : "streaming"));
+    render(makePlugin({ provider: "claude", apiKeys: { claude: "k", openai: "o" } }));
+    expect(FakeSetting.byName("Claude (API key)").desc).toContain("Connection: streaming.");
+    const row = FakeSetting.byName("OpenAI (API key)");
+    expect(row.desc).toContain("Connection: compatibility (non-streaming).");
+    expect(row.buttons.map((b) => b.text)).toEqual(["Test", "Retry streaming"]);
+
+    vi.mocked(getTransportMode).mockReturnValue("streaming");
+    void row.buttons[1].click();
+    expect(resetTransportCache).toHaveBeenCalledTimes(1);
+    expect(row.desc).toContain("Connection: streaming.");
+    vi.mocked(getTransportMode).mockReset();
+  });
+
+  it("uses the Ollama host as its origin and leaves CLI providers without a connection line", () => {
+    vi.mocked(getTransportMode).mockClear();
+    render(makePlugin({ provider: "ollama", ollamaHost: "http://box:11434" }));
+    expect(vi.mocked(getTransportMode).mock.calls.some(([u]) => u === "http://box:11434")).toBe(true);
+    render(makePlugin({ provider: "claude-cli" }));
+    expect(FakeSetting.byName("Claude Code CLI (subscription)").desc).not.toContain("Connection:");
   });
 });
 

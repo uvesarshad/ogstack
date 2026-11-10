@@ -4,7 +4,8 @@ import { isSafeCliPath, isSafeModelName } from "./providers/cli";
 import { DEFAULT_MODELS, defaultScoutModel, modelSuggestions } from "./providers/models";
 import { listOllamaModels } from "./providers/ollama";
 import { isDesktop } from "./providers/platform";
-import { estimatePrompt, describeScoutChoice } from "./providers/health";
+import { estimatePrompt, describeScoutChoice, providerOrigin } from "./providers/health";
+import { getTransportMode, resetTransportCache } from "./providers/transport";
 import { resolveScoutTarget } from "./providers/scout-target";
 import { getProvider, getProviderFor, getScoutProvider } from "./providers/provider-interface";
 import { describeProviderError } from "./skill-runner";
@@ -626,26 +627,40 @@ export class GStackSettingTab extends PluginSettingTab {
       const row = new Setting(containerEl).setName(PROVIDER_LABELS[id]);
       const model = getModel(settings, id).trim() || DEFAULT_MODELS[id];
       const who = id === settings.provider ? "Main provider" : "Also set up";
-      const base = `${who}. Model: ${model || "the command-line tool's own default"}.`;
+      const origin = providerOrigin(settings, id);
+      // How calls to this provider are sent: streamed, or the non-streaming
+      // fallback used when the renderer blocks direct requests (CORS).
+      const baseDesc = (): string => {
+        const head = `${who}. Model: ${model || "the command-line tool's own default"}.`;
+        return origin ? `${head} Connection: ${getTransportMode(origin)}.` : head;
+      };
       if (isCliProvider(id) && !isDesktop()) {
-        row.setDesc(`${base} Not available on mobile.`);
+        row.setDesc(`${baseDesc()} Not available on mobile.`);
         continue;
       }
       const state = hasCredentials(settings, id) ? "Ready to test." : "No API key set yet.";
-      row.setDesc(`${base} ${state}`);
+      row.setDesc(`${baseDesc()} ${state}`);
       row.addButton((btn) => {
         btn.setButtonText("Test").onClick(async () => {
           btn.setDisabled(true);
-          row.setDesc(`${base} Testing…`);
+          row.setDesc(`${baseDesc()} Testing…`);
           try {
             const r = await testProviderConnection(settings, id, this.vaultCwd());
-            row.setDesc(`${base} ${r.level === "ok" ? "✓" : r.level === "warn" ? "⚠" : "✕"} ${r.message}`);
+            row.setDesc(`${baseDesc()} ${r.level === "ok" ? "✓" : r.level === "warn" ? "⚠" : "✕"} ${r.message}`);
             row.settingEl.classList.toggle("mod-warning", r.level !== "ok");
           } finally {
             btn.setDisabled(false);
           }
         });
       });
+      if (origin && getTransportMode(origin) !== "streaming") {
+        row.addButton((btn) => {
+          btn.setButtonText("Retry streaming").onClick(() => {
+            resetTransportCache();
+            row.setDesc(`${baseDesc()} ${state}`);
+          });
+        });
+      }
     }
 
     const scoutRow = new Setting(containerEl).setName("Note ranking model").setDesc(describeScoutChoice(settings));
