@@ -1,79 +1,42 @@
-import { LLMProvider, LLMRequest } from "./provider-interface";
-import { fetchWithRetry } from "./retry";
+import type { LLMProvider, LLMRequest } from "./provider-interface";
+import { openAIChatParser } from "./openai";
+import { ProviderOptions, chatMessages, runTextStream } from "./stream-core";
 
+// x.ai speaks the OpenAI chat-completions stream, so the parser is shared.
+//
+// CORS note (audit A8): unlike Anthropic, x.ai documents no special browser-access
+// header, so none is sent. Whether Obsidian's renderer is blocked on
+// api.x.ai has NOT been verified live. If it is, the fix is a header or a
+// non-streaming requestUrl fallback, not something we can guess here.
 export class GrokProvider implements LLMProvider {
-  constructor(private apiKey: string, private model: string) {}
+  constructor(
+    private apiKey: string,
+    private model: string,
+    private opts: ProviderOptions = {}
+  ) {}
 
   async *stream(request: LLMRequest): AsyncGenerator<string, void, unknown> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
-
-    let response: Response;
-    try {
-      response = await fetchWithRetry("https://api.x.ai/v1/chat/completions", {
-        method: "POST",
+    yield* runTextStream({
+      http: {
+        url: "https://api.x.ai/v1/chat/completions",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify({
+        body: {
           model: this.model,
-          messages: [
-            { role: "system", content: request.systemPrompt },
-            ...(request.messages
-              ? request.messages.map((m) => ({ role: m.role, content: m.content }))
-              : [{ role: "user", content: request.userMessage ?? "" }]),
-          ],
+          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
           stream: true,
-        }),
-        signal: controller.signal,
-      }, { signal: controller.signal });
-    } catch (err: unknown) {
-      clearTimeout(timeout);
-      if ((err as { name?: string }).name === "AbortError") throw new Error("timeout");
-      throw err;
-    }
-
-    if (!response.ok) {
-      clearTimeout(timeout);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-
-    const reader = response.body?.getReader();
-    if (!reader) { clearTimeout(timeout); return; }
-
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          const data = line.slice(6).trim();
-          if (data === "[DONE]") return;
-
-          let parsed: unknown;
-          try { parsed = JSON.parse(data); } catch { continue; }
-
-          const p = parsed as Record<string, unknown>;
-          const choices = p.choices as Array<Record<string, unknown>> | undefined;
-          const delta = choices?.[0]?.delta as Record<string, unknown> | undefined;
-          if (typeof delta?.content === "string" && delta.content) {
-            yield delta.content;
-          }
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-      reader.releaseLock();
-    }
+          stream_options: { include_usage: true },
+        },
+        signal: request.signal,
+        timeouts: this.opts.timeouts,
+        maxRetries: this.opts.maxRetries,
+      },
+      format: "sse",
+      parse: openAIChatParser(),
+      request,
+      doneImpliesComplete: true,
+    });
   }
 }

@@ -67,7 +67,7 @@ describe("OllamaProvider (streaming)", () => {
     const mockFetch = vi.fn().mockRejectedValue(new Error("connection refused"));
     vi.stubGlobal("fetch", mockFetch);
 
-    const provider = new OllamaProvider("http://localhost:11434", "llama3.2");
+    const provider = new OllamaProvider("http://localhost:11434", "llama3.2", { maxRetries: 0 });
     await expect(async () => {
       for await (const _ of provider.stream({ systemPrompt: "sys", userMessage: "go" })) { void _; }
     }).rejects.toMatchObject({ status: 0 });
@@ -79,7 +79,7 @@ describe("OllamaProvider (streaming)", () => {
     );
     vi.stubGlobal("fetch", mockFetch);
 
-    const provider = new OllamaProvider("http://localhost:11434", "llama3.2");
+    const provider = new OllamaProvider("http://localhost:11434", "llama3.2", { maxRetries: 0 });
     await expect(async () => {
       for await (const _ of provider.stream({ systemPrompt: "sys", userMessage: "go" })) { void _; }
     }).rejects.toMatchObject({ status: 500 });

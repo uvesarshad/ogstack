@@ -1,88 +1,83 @@
-import { LLMProvider, LLMRequest } from "./provider-interface";
-import { fetchWithRetry } from "./retry";
+import type { LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
+import { ParsedChunk, ProviderOptions, chatMessages, runTextStream } from "./stream-core";
+
+// Map an OpenAI-style finish_reason to the provider-neutral StopInfo.
+export function openAIStop(finish: string): StopInfo {
+  switch (finish) {
+    case "stop":
+    case "tool_calls":
+    case "function_call":
+      return { reason: "complete" };
+    case "length":
+      return { reason: "max_tokens", message: "The reply hit the output token limit and was cut off." };
+    case "content_filter":
+      return { reason: "error", message: "The provider's content filter stopped the reply." };
+    default:
+      return { reason: "unknown", message: `Unrecognised finish reason "${finish}".` };
+  }
+}
+
+// Shared by OpenAI and Grok (x.ai speaks the same chat-completions stream).
+export function openAIChatParser(): (json: unknown) => ParsedChunk | undefined {
+  return (json) => {
+    const p = json as Record<string, unknown>;
+    const out: ParsedChunk = {};
+
+    const err = p.error as { message?: string; type?: string; code?: string } | undefined;
+    if (err && typeof err === "object") {
+      return { error: { message: err.message || "The provider reported an error.", code: err.type ?? err.code } };
+    }
+
+    const u = p.usage as { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } } | null | undefined;
+    if (u && typeof u === "object") {
+      const usage: UsageInfo = {};
+      if (typeof u.prompt_tokens === "number") usage.inputTokens = u.prompt_tokens;
+      if (typeof u.completion_tokens === "number") usage.outputTokens = u.completion_tokens;
+      if (typeof u.prompt_tokens_details?.cached_tokens === "number") {
+        usage.cacheReadTokens = u.prompt_tokens_details.cached_tokens;
+      }
+      out.usage = usage;
+    }
+
+    const choice = (p.choices as Array<Record<string, unknown>> | undefined)?.[0];
+    const delta = choice?.delta as Record<string, unknown> | undefined;
+    if (typeof delta?.content === "string" && delta.content) out.text = delta.content;
+    const finish = choice?.finish_reason;
+    if (typeof finish === "string" && finish) out.stop = openAIStop(finish);
+
+    return out.text || out.usage || out.stop ? out : undefined;
+  };
+}
 
 export class OpenAIProvider implements LLMProvider {
-  constructor(private apiKey: string, private model: string) {}
+  constructor(
+    private apiKey: string,
+    private model: string,
+    private opts: ProviderOptions = {}
+  ) {}
 
   async *stream(request: LLMRequest): AsyncGenerator<string, void, unknown> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 120_000);
-
-    let response: Response;
-    try {
-      response = await fetchWithRetry("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
+    yield* runTextStream({
+      http: {
+        url: "https://api.openai.com/v1/chat/completions",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify({
+        body: {
           model: this.model,
-          messages: [
-            { role: "system", content: request.systemPrompt },
-            ...(request.messages
-              ? request.messages.map((m) => ({ role: m.role, content: m.content }))
-              : [{ role: "user", content: request.userMessage ?? "" }]),
-          ],
+          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
           stream: true,
-        }),
-        signal: controller.signal,
-      }, { signal: controller.signal });
-    } catch (err: unknown) {
-      clearTimeout(timeout);
-      if ((err as { name?: string }).name === "AbortError") {
-        throw new Error("timeout");
-      }
-      throw err;
-    }
-
-    if (!response.ok) {
-      clearTimeout(timeout);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-
-    const reader = response.body?.getReader();
-    if (!reader) {
-      clearTimeout(timeout);
-      return;
-    }
-
-    const decoder = new TextDecoder();
-    let buffer = "";
-
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-
-        for (const line of lines) {
-          if (!line.startsWith("data: ")) continue;
-          const data = line.slice(6).trim();
-          if (data === "[DONE]") return;
-
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(data);
-          } catch {
-            continue;
-          }
-
-          const p = parsed as Record<string, unknown>;
-          const choices = p.choices as Array<Record<string, unknown>> | undefined;
-          const delta = choices?.[0]?.delta as Record<string, unknown> | undefined;
-          if (typeof delta?.content === "string" && delta.content) {
-            yield delta.content;
-          }
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-      reader.releaseLock();
-    }
+          stream_options: { include_usage: true },
+        },
+        signal: request.signal,
+        timeouts: this.opts.timeouts,
+        maxRetries: this.opts.maxRetries,
+      },
+      format: "sse",
+      parse: openAIChatParser(),
+      request,
+      doneImpliesComplete: true,
+    });
   }
 }

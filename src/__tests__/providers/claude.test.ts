@@ -63,7 +63,7 @@ describe("ClaudeProvider", () => {
   it("propagates network errors", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Network error")));
 
-    const provider = new ClaudeProvider("key", "model");
+    const provider = new ClaudeProvider("key", "model", { maxRetries: 0 });
     await expect(async () => {
       for await (const _ of provider.stream({ systemPrompt: "sys", userMessage: "user" })) {}
     }).rejects.toThrow();
@@ -111,7 +111,7 @@ describe("ClaudeProvider", () => {
     await expect(consume).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("streamWithTools throws 'timeout' when the internal 120s budget elapses without a caller abort", async () => {
+  it("streamWithTools throws 'timeout' when the provider goes idle (default 60s) without a caller abort", async () => {
     vi.useFakeTimers();
     try {
       vi.stubGlobal(
@@ -136,7 +136,7 @@ describe("ClaudeProvider", () => {
       // Attach the rejection assertion before advancing the timer so the
       // rejection isn't briefly orphaned (would log PromiseRejectionHandled).
       const assertion = expect(consume).rejects.toThrow("timeout");
-      await vi.advanceTimersByTimeAsync(120_001);
+      await vi.advanceTimersByTimeAsync(125_000);
       await assertion;
     } finally {
       vi.useRealTimers();
