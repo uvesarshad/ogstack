@@ -13,11 +13,19 @@ const SCOUT_CANDIDATE_CAP = 50;
 const SCOUT_PREVIEW_CHARS = 200;
 const SCOUT_TIMEOUT_MS = 8_000;
 
+// Wave-1 contract (audit A20): callers may pass a cancel signal and a failure
+// callback so a failing Scout surfaces once instead of being swallowed.
+export interface ScoutOptions {
+  signal?: AbortSignal;
+  onFailure?: (reason: string) => void;
+}
+
 export async function scoutContext(
   candidates: ScoredFile[],
   ctx: VaultContext,
   app: App,
-  settings: GStackSettings
+  settings: GStackSettings,
+  _options?: ScoutOptions
 ): Promise<ScoutResult[] | null> {
   const topCandidates = candidates.slice(0, SCOUT_CANDIDATE_CAP);
   if (topCandidates.length === 0) return null;
