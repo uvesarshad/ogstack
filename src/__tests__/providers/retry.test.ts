@@ -1,11 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { fetchWithRetry, parseRetryAfter, retryLoop } from "../../providers/retry";
 import { ProviderAbortError, ProviderNetworkError } from "../../providers/errors";
+import { resetTransportCache } from "../../providers/transport";
+import { requestUrl } from "obsidian";
 
 describe("fetchWithRetry", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal("fetch", vi.fn());
+    // A genuine outage: the requestUrl fallback fails too (transport tests cover the fallback).
+    resetTransportCache();
+    vi.mocked(requestUrl).mockReset().mockRejectedValue(new Error("offline"));
   });
 
   afterEach(() => {

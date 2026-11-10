@@ -1,4 +1,5 @@
 import type { LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
+import { isDesktop } from "./platform";
 
 // CLI providers: run a locally installed agent CLI (Claude Code, Codex, Gemini
 // CLI) as a child process and stream its reply. Trust boundary, flags and
@@ -79,10 +80,17 @@ function nodeRequire(): ((m: string) => unknown) | null {
   return w.require ?? null;
 }
 
+// Loaded lazily, only when a CLI turn actually starts (never at module load), so
+// the plugin still loads on mobile where Node built-ins do not exist. esbuild
+// leaves `require("child_process")` alone (builtin modules are external).
 function getChildProcess(): ChildProcessModule {
   const req = nodeRequire();
-  if (!req) throw new Error("Node.js child_process is not available in this Obsidian build");
-  return req("child_process") as ChildProcessModule;
+  if (!req || !isDesktop()) throw new Error("Node.js child_process is not available in this Obsidian build");
+  try {
+    return req("child_process") as ChildProcessModule;
+  } catch {
+    throw new Error("Node.js child_process is not available in this Obsidian build");
+  }
 }
 
 interface FsModule {
