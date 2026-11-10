@@ -47,6 +47,9 @@ export interface GStackSettings {
   cloudDisclosureAccepted: boolean;
   // Which key sends a message in the bar/sidebar input.
   sendKey: "enter" | "mod-enter";
+  // When true, a finished chat reply is inserted into the bound note automatically
+  // (off by default; the Insert/Append buttons remain). Wave-4 contract.
+  autoInsertReplies: boolean;
   // Names of skills the user switched off.
   disabledSkills: string[];
   ollamaHost: string;
@@ -100,6 +103,7 @@ export const DEFAULT_SETTINGS: GStackSettings = {
   gstackSkillsWritten: false,
   cloudDisclosureAccepted: false,
   sendKey: "enter",
+  autoInsertReplies: false,
   disabledSkills: [],
 };
 
