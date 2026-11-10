@@ -174,7 +174,7 @@ function makeOpenButton(doc: Document, url: string, open: (u: string) => void, l
  */
 export function neutralizeRendered(root: HTMLElement, opts: NeutralizeOptions = {}): number {
   const open = opts.openUrl ?? defaultOpen;
-  const doc = root.ownerDocument ?? document;
+  const doc = root.ownerDocument ?? activeDocument;
   let count = 0;
 
   root.querySelectorAll(DROP_SELECTOR).forEach((el) => el.remove());

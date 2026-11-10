@@ -597,7 +597,7 @@ describe("status bar activity (A86)", () => {
     vi.useFakeTimers();
     const h = await startedPlugin({});
     h.plugin.setActivity("streaming", "Thinking…");
-    expect(h.statusEl.style.display).toBe("");
+    expect(h.statusEl.classList.contains("gstack-hidden")).toBe(false);
     expect(h.statusEl.textContent).toContain("Thinking…");
 
     h.plugin.setActivity("done");
@@ -605,7 +605,7 @@ describe("status bar activity (A86)", () => {
     expect(h.statusEl.textContent).toContain("reply ready");
     vi.advanceTimersByTime(3000);
     expect(h.plugin.getActivity()).toBe("idle");
-    expect(h.statusEl.style.display).toBe("none");
+    expect(h.statusEl.classList.contains("gstack-hidden")).toBe(true);
   });
 
   it("flashes errors a little longer", async () => {

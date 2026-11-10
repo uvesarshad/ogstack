@@ -62,11 +62,11 @@ export default class GStackPlugin extends Plugin {
   bar: BarChat | null = null;
   private statusIndicator: HTMLElement | null = null;
   private activityState: ActivityState = "idle";
-  private activityTimer: ReturnType<typeof setTimeout> | null = null;
+  private activityTimer: number | null = null;
 
   // Single serialized writer for data.json (audit A33).
   private saveChain: Promise<void> = Promise.resolve();
-  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private saveTimer: number | null = null;
   private rawSaveData: (data: unknown) => Promise<void> = async () => undefined;
   // Old versions kept chat sessions in data.json; ChatStore migrates them out of it.
   // Until it has, every write keeps them so nothing is lost.
@@ -104,7 +104,7 @@ export default class GStackPlugin extends Plugin {
 
     // Status bar indicator: streaming pulse, brief done/error flash, click opens the sidebar.
     this.statusIndicator = this.addStatusBarItem();
-    this.statusIndicator.style.display = "none";
+    this.statusIndicator.classList.add("gstack-hidden");
     this.statusIndicator.addClass("gstack-statusbar-clickable");
     this.statusIndicator.setAttribute?.("aria-label", "Open the ogstack chat");
     this.registerDomEvent(this.statusIndicator, "click", () => { void this.openSidebar(); });
@@ -288,7 +288,7 @@ export default class GStackPlugin extends Plugin {
   }
 
   onunload(): void {
-    if (this.activityTimer) clearTimeout(this.activityTimer);
+    if (this.activityTimer) window.clearTimeout(this.activityTimer);
     void this.flushSettings();
     this.skillLoader?.destroy();
     this.bar?.destroy();
@@ -316,7 +316,7 @@ export default class GStackPlugin extends Plugin {
   // flash briefly, "idle" hides the indicator.
   setActivity(state: ActivityState, label?: string): void {
     if (this.activityTimer) {
-      clearTimeout(this.activityTimer);
+      window.clearTimeout(this.activityTimer);
       this.activityTimer = null;
     }
     this.activityState = state;
@@ -329,7 +329,7 @@ export default class GStackPlugin extends Plugin {
       return;
     }
     this.showFlash(state === "done" ? "✓ ogstack: reply ready" : "✕ ogstack: something went wrong", state);
-    this.activityTimer = setTimeout(() => {
+    this.activityTimer = window.setTimeout(() => {
       this.activityTimer = null;
       if (this.activityState === state) this.setActivity("idle");
     }, STATUS_FLASH_MS[state]);
@@ -341,7 +341,7 @@ export default class GStackPlugin extends Plugin {
 
   showStreamingIndicator(label: string): void {
     if (!this.statusIndicator) return;
-    this.statusIndicator.style.display = "";
+    this.statusIndicator.classList.remove("gstack-hidden");
     this.statusIndicator.empty();
     const wrap = this.statusIndicator.createSpan({ cls: "gstack-statusbar-streaming" });
     wrap.createSpan({ cls: "dot" });
@@ -356,14 +356,14 @@ export default class GStackPlugin extends Plugin {
 
   private showFlash(text: string, state: "done" | "error"): void {
     if (!this.statusIndicator) return;
-    this.statusIndicator.style.display = "";
+    this.statusIndicator.classList.remove("gstack-hidden");
     this.statusIndicator.empty();
     this.statusIndicator.createSpan({ cls: `gstack-statusbar-${state}`, text });
   }
 
   private hideIndicator(): void {
     if (!this.statusIndicator) return;
-    this.statusIndicator.style.display = "none";
+    this.statusIndicator.classList.add("gstack-hidden");
     this.statusIndicator.empty();
   }
 
@@ -568,7 +568,7 @@ export default class GStackPlugin extends Plugin {
 
   saveSettings(): Promise<void> {
     if (this.saveTimer) {
-      clearTimeout(this.saveTimer);
+      window.clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
     return this.enqueue(async () => {
@@ -580,8 +580,8 @@ export default class GStackPlugin extends Plugin {
   // Typing and slider drags: apply to the bar now, write to disk after a pause.
   scheduleSaveSettings(): void {
     this.bar?.updateSettings(this.settings);
-    if (this.saveTimer) clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
+    if (this.saveTimer) window.clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
       this.saveTimer = null;
       void this.saveSettings();
     }, SAVE_DEBOUNCE_MS);

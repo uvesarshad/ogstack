@@ -265,11 +265,11 @@ export function createSkillLoader(
   let started = false;
   let queue: Promise<void> = Promise.resolve();
 
-  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let debounceTimer: number | null = null;
 
   function debounce(fn: () => void) {
-    if (debounceTimer) clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(fn, DEBOUNCE_MS);
+    if (debounceTimer) window.clearTimeout(debounceTimer);
+    debounceTimer = window.setTimeout(fn, DEBOUNCE_MS);
   }
 
   function unregisterSkill(name: string): void {
@@ -434,7 +434,7 @@ export function createSkillLoader(
       return collisions;
     },
     destroy() {
-      if (debounceTimer) clearTimeout(debounceTimer);
+      if (debounceTimer) window.clearTimeout(debounceTimer);
       // @ts-ignore — Obsidian's EventRef is unsubscribed via offref
       app.vault.offref(watcherRef);
       // @ts-ignore

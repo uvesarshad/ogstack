@@ -872,18 +872,18 @@ export class CliProvider implements LLMProvider {
       try { proc.kill(sig); } catch { /* already gone */ }
     };
 
-    let graceTimer: ReturnType<typeof setTimeout> | null = null;
+    let graceTimer: number | null = null;
     let terminating = false;
     const terminate = (): void => {
       if (closed || terminating) return;
       terminating = true;
       killTree("SIGTERM");
-      graceTimer = setTimeout(() => { if (!closed) killTree("SIGKILL"); }, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
+      graceTimer = window.setTimeout(() => { if (!closed) killTree("SIGKILL"); }, this.options.killGraceMs ?? DEFAULT_KILL_GRACE_MS);
     };
 
     const idleMs = this.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
     const totalMs = this.options.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS;
-    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    let idleTimer: number | null = null;
     const onTimeout = (msg: string): void => {
       if (done) return;
       timedOut = msg;
@@ -892,10 +892,10 @@ export class CliProvider implements LLMProvider {
       wake();
     };
     const resetIdle = (): void => {
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => onTimeout(`${label} produced no output for ${Math.round(idleMs / 1000)}s and was stopped.`), idleMs);
+      if (idleTimer) window.clearTimeout(idleTimer);
+      idleTimer = window.setTimeout(() => onTimeout(`${label} produced no output for ${Math.round(idleMs / 1000)}s and was stopped.`), idleMs);
     };
-    const totalTimer = setTimeout(() => onTimeout(`${label} ran longer than ${Math.round(totalMs / 1000)}s and was stopped.`), totalMs);
+    const totalTimer = window.setTimeout(() => onTimeout(`${label} ran longer than ${Math.round(totalMs / 1000)}s and was stopped.`), totalMs);
     resetIdle();
 
     const onAbort = (): void => {
@@ -932,7 +932,7 @@ export class CliProvider implements LLMProvider {
     // `close` fires after stdout/stderr are drained — `exit` can fire before.
     proc.on("close", (code: unknown, sig: unknown) => {
       closed = true;
-      if (graceTimer) clearTimeout(graceTimer);
+      if (graceTimer) window.clearTimeout(graceTimer);
       exitCode = typeof code === "number" ? code : null;
       exitSignal = typeof sig === "string" ? sig : null;
       for (const t of parser.flush()) queue.push(t);
@@ -998,7 +998,7 @@ export class CliProvider implements LLMProvider {
       finishedNormally = true;
     } finally {
       if (idleTimer) window.clearTimeout(idleTimer);
-      clearTimeout(totalTimer);
+      window.clearTimeout(totalTimer);
       signal?.removeEventListener("abort", onAbort);
       // Consumer stopped early, error, abort or timeout: make sure it dies.
       if (!closed) terminate();

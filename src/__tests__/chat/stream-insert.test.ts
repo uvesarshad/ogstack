@@ -257,7 +257,7 @@ describe("throttled markdown while streaming (A38)", () => {
     feed.push(" two");
     await tick(300);
     expect(h.renders.length).toBeGreaterThanOrEqual(2);
-    expect(m.q<HTMLButtonElement>(".gstack-bar2-jump-latest")!.style.display).toBe("");
+    expect(m.q<HTMLButtonElement>(".gstack-bar2-jump-latest")!.classList.contains("gstack-hidden")).toBe(false);
     expect(conv.scrollTop).toBe(100);
     feed.end();
     await tick(300);

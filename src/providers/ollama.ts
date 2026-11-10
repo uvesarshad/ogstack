@@ -126,7 +126,7 @@ export async function listOllamaModels(host: string, signal?: AbortSignal): Prom
   signal?.addEventListener("abort", onCaller, { once: true });
   if (signal?.aborted) ctl.abort();
   let timedOut = false;
-  const timer = setTimeout(() => { timedOut = true; ctl.abort(); }, 10_000);
+  const timer = window.setTimeout(() => { timedOut = true; ctl.abort(); }, 10_000);
   try {
     const response = await fetchWithRetry(
       `${host.replace(/\/$/, "")}/api/tags`,
@@ -143,7 +143,7 @@ export async function listOllamaModels(host: string, signal?: AbortSignal): Prom
     if (err instanceof ProviderAbortError || err instanceof ProviderHttpError || err instanceof ProviderNetworkError) throw err;
     throw new ProviderNetworkError(err instanceof Error ? err.message : String(err));
   } finally {
-    clearTimeout(timer);
+    window.clearTimeout(timer);
     signal?.removeEventListener("abort", onCaller);
   }
 }

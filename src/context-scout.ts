@@ -141,7 +141,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   let timedOut = false;
   const onExternalAbort = () => ac.abort();
   options?.signal?.addEventListener("abort", onExternalAbort, { once: true });
-  const timer = setTimeout(() => {
+  const timer = window.setTimeout(() => {
     timedOut = true;
     ac.abort();
   }, SCOUT_TIMEOUT_MS);
@@ -160,7 +160,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   } catch (err: unknown) {
     return fail(`scout request failed: ${(err as Error)?.message ?? String(err)}`);
   } finally {
-    clearTimeout(timer);
+    window.clearTimeout(timer);
     options?.signal?.removeEventListener("abort", onExternalAbort);
   }
 

@@ -109,7 +109,7 @@ export function renderSessionMenu(menu: HTMLElement, model: SessionMenuModel, h:
   menu.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
-    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    const i = items.indexOf(activeDocument.activeElement as HTMLButtonElement);
     let next = 0;
     if (e.key === "ArrowDown") next = i < 0 ? 0 : (i + 1) % items.length;
     else if (e.key === "ArrowUp") next = i <= 0 ? items.length - 1 : i - 1;

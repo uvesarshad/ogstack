@@ -72,7 +72,7 @@ export class ImportSkillModal extends Modal {
   private onImported: () => void;
   private scanCancelled = false;
   private closed = false;
-  private timers: Array<ReturnType<typeof setTimeout>> = [];
+  private timers: Array<number> = [];
   // Set when the last repo scan stopped at SCAN_CAP; shown in the status line.
   private lastScanNote = "";
 
@@ -82,7 +82,7 @@ export class ImportSkillModal extends Modal {
   }
 
   private later(fn: () => void, ms: number): void {
-    this.timers.push(setTimeout(fn, ms));
+    this.timers.push(window.setTimeout(fn, ms));
   }
 
   onOpen(): void {
@@ -113,7 +113,7 @@ export class ImportSkillModal extends Modal {
     const btnPickFiles = btnRow.createEl("button", { text: "Import local files…", cls: "gstack-import-btn" });
     btnPickFiles.title = "Pick one or more SKILL.md files from disk";
     const btnCancelScan = btnRow.createEl("button", { text: "Cancel scan", cls: "gstack-import-btn" });
-    btnCancelScan.style.display = "none";
+    btnCancelScan.classList.add("gstack-hidden");
     const fileInput = btnRow.createEl("input", {
       attr: { type: "file", multiple: "true", accept: ".md,text/markdown" },
       cls: "gstack-hidden",
@@ -124,7 +124,7 @@ export class ImportSkillModal extends Modal {
 
     const setStatus = (msg: string): void => { status.textContent = msg; };
     const showCancel = (on: boolean): void => {
-      btnCancelScan.style.display = on ? "" : "none";
+      btnCancelScan.classList.toggle("gstack-hidden", !on);
     };
 
     const updateBtnLabel = (): void => {
@@ -577,7 +577,7 @@ export class ImportSkillModal extends Modal {
     // Stop an in-flight scan and any pending auto-close timers.
     this.closed = true;
     this.scanCancelled = true;
-    for (const t of this.timers) clearTimeout(t);
+    for (const t of this.timers) window.clearTimeout(t);
     this.timers = [];
     this.contentEl.empty();
   }

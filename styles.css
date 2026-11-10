@@ -61,7 +61,7 @@
 }
 
 .gstack-fi-status {
-  display: none;
+  display: flex;
   align-items: center;
   gap: 12px;
   padding: 16px 20px;
@@ -1360,7 +1360,7 @@ span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
   line-height: 1.5;
 }
 
-.gstack-hidden { display: none; }
+.gstack-hidden { display: none !important; }
 
 /* Inline error list for the local-file importer — one row per rejected file
    with the parser's reason, so the user can spot a missing `name:` field. */

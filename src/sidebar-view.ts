@@ -26,7 +26,7 @@ interface Toast {
   id: number;
   message: string;
   token: string;
-  timer: ReturnType<typeof setTimeout>;
+  timer: number;
 }
 
 // The sidebar is a thin shell: it owns the sessions list (history) and, when
@@ -40,15 +40,15 @@ export class OgstackSidebarView extends ItemView {
   private registryUnsubscribe: (() => void) | null = null;
   // Tick once per minute to refresh "5m ago"-style timestamps. Without this,
   // a long-open sidebar shows stale relative times.
-  private relativeTimeInterval: ReturnType<typeof setInterval> | null = null;
+  private relativeTimeInterval: number | null = null;
   // Settings are changed in another window; notice when the checklist changes.
-  private onboardingInterval: ReturnType<typeof setInterval> | null = null;
+  private onboardingInterval: number | null = null;
   private embeddedBar: BarChat | null = null;
   private hostObserver: ResizeObserver | null = null;
 
   // Sessions-screen state (kept across re-renders of the list).
   private query = "";
-  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private searchTimer: number | null = null;
   private collapsed = new Set<string>();
   private editingTitle = false;
   private pendingRefresh = false;
@@ -79,7 +79,7 @@ export class OgstackSidebarView extends ItemView {
       if (this.screen.name === "sessions") this.refreshSessions();
     });
 
-    this.relativeTimeInterval = setInterval(() => {
+    this.relativeTimeInterval = window.setInterval(() => {
       if (this.screen.name !== "sessions") return;
       const root = this.containerEl.children[1] as HTMLElement | undefined;
       if (!root) return;
@@ -93,7 +93,7 @@ export class OgstackSidebarView extends ItemView {
       });
     }, 60_000);
 
-    this.onboardingInterval = setInterval(() => {
+    this.onboardingInterval = window.setInterval(() => {
       if (this.screen.name !== "sessions") return;
       if (onboardingSignature(this.onboardingInput()) !== this.onboardingSig) this.refreshSessions();
     }, 3_000);
@@ -155,8 +155,8 @@ export class OgstackSidebarView extends ItemView {
       search.setAttribute("aria-label", "Search chats");
       search.value = this.query;
       search.addEventListener("input", () => {
-        if (this.searchTimer) clearTimeout(this.searchTimer);
-        this.searchTimer = setTimeout(() => {
+        if (this.searchTimer) window.clearTimeout(this.searchTimer);
+        this.searchTimer = window.setTimeout(() => {
           this.searchTimer = null;
           this.query = search.value;
           this.refreshSessions();
@@ -204,7 +204,7 @@ export class OgstackSidebarView extends ItemView {
   }
 
   private captureFocus(scope: HTMLElement): { id: string; cls: string } | null {
-    const active = document.activeElement as HTMLElement | null;
+    const active = activeDocument.activeElement as HTMLElement | null;
     if (!active || !scope.contains(active)) return null;
     const row = active.closest(".gstack-session-item");
     const id = row?.getAttribute("data-session-id");
@@ -354,14 +354,14 @@ export class OgstackSidebarView extends ItemView {
     const token = await store.trashSession(id);
     if (!token) return;
     const toastId = ++this.toastSeq;
-    const timer = setTimeout(() => this.dismissToast(toastId), TOAST_MS);
+    const timer = window.setTimeout(() => this.dismissToast(toastId), TOAST_MS);
     this.toasts.push({ id: toastId, message: `Deleted "${title}"`, token, timer });
     this.renderToasts();
   }
 
   private dismissToast(id: number): void {
     const t = this.toasts.find((x) => x.id === id);
-    if (t) clearTimeout(t.timer);
+    if (t) window.clearTimeout(t.timer);
     this.toasts = this.toasts.filter((x) => x.id !== id);
     this.renderToasts();
   }
@@ -545,18 +545,18 @@ export class OgstackSidebarView extends ItemView {
     this.registryUnsubscribe?.();
     this.registryUnsubscribe = null;
     if (this.relativeTimeInterval) {
-      clearInterval(this.relativeTimeInterval);
+      window.clearInterval(this.relativeTimeInterval);
       this.relativeTimeInterval = null;
     }
     if (this.onboardingInterval) {
-      clearInterval(this.onboardingInterval);
+      window.clearInterval(this.onboardingInterval);
       this.onboardingInterval = null;
     }
     if (this.searchTimer) {
-      clearTimeout(this.searchTimer);
+      window.clearTimeout(this.searchTimer);
       this.searchTimer = null;
     }
-    for (const t of this.toasts) clearTimeout(t.timer);
+    for (const t of this.toasts) window.clearTimeout(t.timer);
     this.toasts = [];
     this.shell = null;
   }

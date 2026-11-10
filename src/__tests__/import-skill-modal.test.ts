@@ -235,7 +235,7 @@ describe("repo scan (A47)", () => {
     });
     o = openModal();
     const cancel = o.m.button("Cancel scan");
-    expect(cancel.style.display).toBe("none");
+    expect(cancel.classList.contains("gstack-hidden")).toBe(true);
     o.type(repo);
     const run = o.m.button("Scan repo for skills").click();
     await run;
@@ -244,7 +244,7 @@ describe("repo scan (A47)", () => {
     expect(statuses[2]).toMatch(/^Scanning 3\/10 · 2 skills found/);
     expect(statuses.length).toBe(3);
     expect(o.status()).toContain("Scan cancelled — Found 3 skills");
-    expect(cancel.style.display).toBe("none");
+    expect(cancel.classList.contains("gstack-hidden")).toBe(true);
   });
 
   it("closing the dialog stops the scan", async () => {

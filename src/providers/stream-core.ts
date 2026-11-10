@@ -53,8 +53,8 @@ export interface StreamHttpSpec {
 /** Idle + total timers for one attempt. Fires by aborting the attempt's controller. */
 export class TimeoutGuard {
   reason: "idle" | "total" | null = null;
-  private idleTimer: ReturnType<typeof setTimeout> | undefined;
-  private totalTimer: ReturnType<typeof setTimeout> | undefined;
+  private idleTimer: number | undefined;
+  private totalTimer: number | undefined;
   private stopped = false;
 
   constructor(
@@ -62,15 +62,15 @@ export class TimeoutGuard {
     readonly idleMs: number,
     readonly totalMs: number
   ) {
-    this.totalTimer = setTimeout(() => this.fire("total"), totalMs);
+    this.totalTimer = window.setTimeout(() => this.fire("total"), totalMs);
     this.touch();
   }
 
   /** Call whenever the provider shows signs of life. */
   touch(): void {
     if (this.stopped) return;
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => this.fire("idle"), this.idleMs);
+    if (this.idleTimer) window.clearTimeout(this.idleTimer);
+    this.idleTimer = window.setTimeout(() => this.fire("idle"), this.idleMs);
   }
 
   /**
@@ -79,14 +79,14 @@ export class TimeoutGuard {
    * still applies, and the next touch() re-arms the idle timer.
    */
   suspendIdle(): void {
-    if (this.idleTimer) clearTimeout(this.idleTimer);
+    if (this.idleTimer) window.clearTimeout(this.idleTimer);
     this.idleTimer = undefined;
   }
 
   stop(): void {
     this.stopped = true;
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    if (this.totalTimer) clearTimeout(this.totalTimer);
+    if (this.idleTimer) window.clearTimeout(this.idleTimer);
+    if (this.totalTimer) window.clearTimeout(this.totalTimer);
   }
 
   private fire(kind: "idle" | "total"): void {

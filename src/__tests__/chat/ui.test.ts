@@ -175,15 +175,15 @@ describe("slash suggestions and Enter (A27, A85)", () => {
     const m = mount();
     m.bar.show();
     await typeInto(m.input, "see /res");
-    expect(m.q(".gstack-bar2-popup")!.style.display).toBe("none");
+    expect(m.q(".gstack-bar2-popup")!.classList.contains("gstack-hidden")).toBe(true);
     await typeInto(m.input, "/res");
     const popup = m.q(".gstack-bar2-popup")!;
-    expect(popup.style.display).toBe("");
+    expect(popup.classList.contains("gstack-hidden")).toBe(false);
     expect(m.input.getAttribute("role")).toBe("combobox");
     expect(m.input.getAttribute("aria-expanded")).toBe("true");
     expect(m.input.getAttribute("aria-controls")).toBe(popup.id);
     await typeInto(m.input, "line one\n/res");
-    expect(popup.style.display).toBe("");
+    expect(popup.classList.contains("gstack-hidden")).toBe(false);
   });
 
   it("plain Enter sends what was typed when nothing is highlighted", async () => {
@@ -296,11 +296,11 @@ describe("rendering (A38, A49, A77, A85)", () => {
     gate.release();
     await settle(m.bar);
     const pill = m.q(".gstack-bar2-jump-latest")!;
-    expect(pill.style.display).toBe("");
+    expect(pill.classList.contains("gstack-hidden")).toBe(false);
     expect(conv.scrollTop).toBe(100);
     pill.click();
     await flush();
-    expect(pill.style.display).toBe("none");
+    expect(pill.classList.contains("gstack-hidden")).toBe(true);
   });
 
   it("remote images and links in a reply are neutralized; the renderer gets a child component and the note path", async () => {
@@ -374,7 +374,7 @@ describe("ASK form accessibility (A85)", () => {
     m.q<HTMLButtonElement>(".gstack-bar2-ask-submit")!.click();
     await flush();
     expect(h.calls).toHaveLength(0);
-    expect(m.q(".gstack-bar2-ask-error")!.style.display).toBe("");
+    expect(m.q(".gstack-bar2-ask-error")!.classList.contains("gstack-hidden")).toBe(false);
   });
 });
 
@@ -468,7 +468,7 @@ describe("context chip (A31, A24, A60, A61)", () => {
     expect(m.q(".gstack-bar2-model-chip")!.textContent).toContain("openai");
     m.q<HTMLButtonElement>(".gstack-bar2-context-chip")!.click();
     const panel = m.q(".gstack-bar2-context-panel")!;
-    expect(panel.style.display).toBe("");
+    expect(panel.classList.contains("gstack-hidden")).toBe(false);
     expect(panel.textContent).toContain("A (open note)");
     expect(panel.textContent).toContain("@Pricing");
   });
@@ -560,7 +560,7 @@ describe("edit last message", () => {
     await settle(m.bar);
     m.q<HTMLButtonElement>(".gstack-bar2-edit-btn")!.click();
     expect(m.input.value).toBe("secnod");
-    expect(m.q(".gstack-bar2-edit-banner")!.style.display).toBe("");
+    expect(m.q(".gstack-bar2-edit-banner")!.classList.contains("gstack-hidden")).toBe(false);
     h.script = reply("good answer");
     m.send("second");
     await settle(m.bar);

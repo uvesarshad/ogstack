@@ -38,3 +38,7 @@ g.createFragment = (cb?: (f: DocumentFragment) => void) => {
   cb?.(f);
   return f;
 };
+
+// Popout-window helpers: in tests there is only one window.
+g.activeDocument = document;
+g.activeWindow = window;

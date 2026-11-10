@@ -125,12 +125,12 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
       reject(new ProviderAbortError());
       return;
     }
-    const t = setTimeout(() => {
+    const t = window.setTimeout(() => {
       signal?.removeEventListener("abort", onAbort);
       resolve();
     }, ms);
     const onAbort = () => {
-      clearTimeout(t);
+      window.clearTimeout(t);
       reject(new ProviderAbortError());
     };
     signal?.addEventListener("abort", onAbort, { once: true });

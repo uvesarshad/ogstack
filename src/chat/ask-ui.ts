@@ -114,10 +114,10 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
       otherText = ot;
       ot.rows = 1;
       ot.placeholder = "Type your answer… (Enter to send)";
-      otherTextWrap.style.display = "none";
+      otherTextWrap.classList.add("gstack-hidden");
       const syncOther = () => {
         const show = !!otherInput?.checked;
-        otherTextWrap.style.display = show ? "" : "none";
+        otherTextWrap.classList.toggle("gstack-hidden", !show);
         if (show) ot.focus();
       };
       otherInput?.addEventListener("change", syncOther);
@@ -173,7 +173,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
 
   const errorEl = askContainer.createDiv({ cls: "gstack-bar2-ask-error" });
   errorEl.setAttribute("role", "alert");
-  errorEl.style.display = "none";
+  errorEl.classList.add("gstack-hidden");
   const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" }) as HTMLButtonElement;
   const setDisabled = (d: boolean) => {
     submitBtn.disabled = d;
@@ -186,11 +186,11 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
     const answers = readers.map((r) => r());
     if (answers.every((a) => !a)) {
       errorEl.textContent = specs.length > 1 ? "Answer at least one question before sending." : "Type or pick an answer before sending.";
-      errorEl.style.display = "";
+      errorEl.classList.remove("gstack-hidden");
       firstFocusable?.focus();
       return;
     }
-    errorEl.style.display = "none";
+    errorEl.classList.add("gstack-hidden");
     const answerText = formatAnswers(specs, answers);
     setDisabled(true);
     let sent = false;

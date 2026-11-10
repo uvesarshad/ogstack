@@ -320,9 +320,9 @@ async function pingProvider(
 ): Promise<ConnectionResult> {
   const controller = new AbortController();
   let timedOut = false;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let timer: number | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+    timer = window.setTimeout(() => {
       timedOut = true;
       controller.abort();
       reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
@@ -349,7 +349,7 @@ async function pingProvider(
   } catch (err: unknown) {
     return { ok: false, level: "err", message: describeProviderError(err, describeAs, { timedOut }) };
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer) window.clearTimeout(timer);
     controller.abort();
     void run.catch(() => undefined);
   }

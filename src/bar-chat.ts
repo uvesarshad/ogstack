@@ -76,7 +76,7 @@ export interface BarChatConfig {
   /** The plugin (cloud disclosure + status bar). Optional for back-compat. */
   plugin?: ChatHostPlugin;
   onStreamingChange?: (streaming: boolean, label: string) => void;
-  // When provided, BarChat mounts into this element instead of document.body
+  // When provided, BarChat mounts into this element instead of activeDocument.body
   // and runs in "embedded" mode: always visible, no close button, no floating
   // overlay styling. Used by the sidebar to host the same conversation surface.
   host?: HTMLElement;
@@ -130,7 +130,7 @@ interface LiveBubble {
   toolSig: string;
   warnCount: number;
   lastRenderAt: number;
-  timer: ReturnType<typeof setTimeout> | null;
+  timer: number | null;
   rendering: boolean;
   comp: Component | null;
   observer: MutationObserver | null;
@@ -187,7 +187,7 @@ export class BarChat extends Component implements ProgressReporter {
   private includeTags = false;
   private includeFolderSiblings = false;
   private preview: { key: string; report: ContextReport } | null = null;
-  private previewTimer: ReturnType<typeof setTimeout> | null = null;
+  private previewTimer: number | null = null;
   private previewSeq = 0;
   private contextOpen = false;
   private liveContext: ContextReport | null = null;
@@ -200,7 +200,7 @@ export class BarChat extends Component implements ProgressReporter {
   private filteredEntries: SuggestEntry[] = [];
   private selectedSuggestIdx = -1;
   private triggerPos = -1;
-  private suggestDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private suggestDebounceTimer: number | null = null;
 
   private config: BarChatConfig;
   private registry: TurnRegistry;
@@ -225,7 +225,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.suggestPopup = createDiv();
     this.suggestPopup.className = "gstack-bar2-popup";
     this.suggestPopup.id = `${this.uid}-suggest`;
-    this.suggestPopup.style.display = "none";
+    this.suggestPopup.classList.add("gstack-hidden");
     this.suggestPopup.setAttribute("role", "listbox");
     this.suggestPopup.setAttribute("aria-label", "Skill and note suggestions");
 
@@ -240,7 +240,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.chipsEl = this.card.createDiv({ cls: "gstack-bar2-chips" });
     this.contextPanel = this.card.createDiv({ cls: "gstack-bar2-context-panel" });
     this.contextPanel.id = `${this.uid}-context`;
-    this.contextPanel.style.display = "none";
+    this.contextPanel.classList.add("gstack-hidden");
 
     this.conversationWrap = this.card.createDiv({ cls: "gstack-bar2-conversation-wrap" });
     this.conversationEl = this.conversationWrap.createDiv({ cls: "gstack-bar2-conversation" });
@@ -252,14 +252,14 @@ export class BarChat extends Component implements ProgressReporter {
     this.conversationEl.setAttribute("aria-label", "Conversation");
     this.conversationEl.addEventListener("scroll", () => this.onConversationScroll());
     this.jumpPill = this.conversationWrap.createEl("button", { cls: "gstack-bar2-jump-latest", text: "Jump to latest ↓" }) as HTMLButtonElement;
-    this.jumpPill.style.display = "none";
+    this.jumpPill.classList.add("gstack-hidden");
     this.jumpPill.addEventListener("click", () => {
       this.stick = true;
       this.scrollToBottom(true);
     });
 
     this.editBanner = this.card.createDiv({ cls: "gstack-bar2-edit-banner" });
-    this.editBanner.style.display = "none";
+    this.editBanner.classList.add("gstack-hidden");
 
     this.inputRow = createDiv();
     this.inputRow.className = "gstack-bar2-input-row";
@@ -268,7 +268,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.card.appendChild(this.inputRow);
 
     this.container.appendChild(this.card);
-    (config.host ?? document.body).appendChild(this.container);
+    (config.host ?? activeDocument.body).appendChild(this.container);
 
     // A39: Escape works anywhere in the window, not only in the textarea.
     this.container.addEventListener("keydown", (e) => this.onContainerKeydown(e));
@@ -380,8 +380,8 @@ export class BarChat extends Component implements ProgressReporter {
     this.storeUnsubscribe?.();
     this.registryUnsubscribe?.();
     this.activeLeafUnregister?.();
-    if (this.suggestDebounceTimer) clearTimeout(this.suggestDebounceTimer);
-    if (this.previewTimer) clearTimeout(this.previewTimer);
+    if (this.suggestDebounceTimer) window.clearTimeout(this.suggestDebounceTimer);
+    if (this.previewTimer) window.clearTimeout(this.previewTimer);
     this.dropLive();
     this.resizeObserver?.disconnect();
     this.dragCleanup?.();
@@ -466,18 +466,18 @@ export class BarChat extends Component implements ProgressReporter {
 
   private installResizePersistence(): void {
     if (typeof ResizeObserver === "undefined") return;
-    let persistTimer: ReturnType<typeof setTimeout> | null = null;
+    let persistTimer: number | null = null;
     this.resizeObserver = new ResizeObserver(() => {
       // Only a user resize (the CSS grip writes inline width/height) is saved;
       // layout changes and resets are not (A79).
       if (!this.card.style.width && !this.card.style.height) return;
       this.container.style.width = `${this.card.getBoundingClientRect().width}px`;
-      if (persistTimer) clearTimeout(persistTimer);
-      persistTimer = setTimeout(() => this.persistGeometry(), 200);
+      if (persistTimer) window.clearTimeout(persistTimer);
+      persistTimer = window.setTimeout(() => this.persistGeometry(), 200);
     });
     this.resizeObserver.observe(this.card);
     this.register(() => {
-      if (persistTimer) clearTimeout(persistTimer);
+      if (persistTimer) window.clearTimeout(persistTimer);
     });
   }
 
@@ -980,8 +980,8 @@ export class BarChat extends Component implements ProgressReporter {
   // A39: give the keyboard back after a reply, unless the user moved on.
   private refocusInput(): void {
     if (!this.isVisible()) return;
-    const active = document.activeElement;
-    if (!active || active === document.body || this.container.contains(active)) {
+    const active = activeDocument.activeElement;
+    if (!active || active === activeDocument.body || this.container.contains(active)) {
       if (!(active instanceof HTMLElement && active.closest(".gstack-bar2-ask"))) this.inputEl.focus();
     }
   }
@@ -1031,7 +1031,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.editBanner.createSpan({ text: "Editing your last message. Sending replaces it and the reply after it." });
     const cancel = this.editBanner.createEl("button", { cls: "gstack-bar2-action-btn", text: "Cancel" });
     cancel.addEventListener("click", () => this.cancelEdit(true));
-    this.editBanner.style.display = "";
+    this.editBanner.classList.remove("gstack-hidden");
     this.inputEl.focus();
   }
 
@@ -1039,7 +1039,7 @@ export class BarChat extends Component implements ProgressReporter {
     if (!this.pendingEdit) return;
     const original = this.pendingEdit.original;
     this.pendingEdit = null;
-    this.editBanner.style.display = "none";
+    this.editBanner.classList.add("gstack-hidden");
     this.editBanner.empty();
     if (clear && this.inputEl.value === original) this.clearInput();
   }
@@ -1332,7 +1332,7 @@ export class BarChat extends Component implements ProgressReporter {
     if (s.label === COMPACT_LABEL) live.status.textContent = "Compacting older messages…";
     else if (s.phase === "preparing" && !visible) live.status.textContent = s.label.startsWith("/") ? `Preparing ${s.label}…` : "Gathering note context…";
     else live.status.textContent = "";
-    live.status.style.display = live.status.textContent ? "" : "none";
+    live.status.classList.toggle("gstack-hidden", !live.status.textContent);
     if (visible !== live.shown) {
       live.shown = visible;
       this.syncLiveTail(live);
@@ -1352,7 +1352,7 @@ export class BarChat extends Component implements ProgressReporter {
     const live = this.live;
     this.live = null;
     if (!live) return;
-    if (live.timer) clearTimeout(live.timer);
+    if (live.timer) window.clearTimeout(live.timer);
     live.timer = null;
     live.observer?.disconnect();
     live.observer = null;
@@ -1381,7 +1381,7 @@ export class BarChat extends Component implements ProgressReporter {
       void this.renderLiveMarkdown(live);
       return;
     }
-    live.timer = setTimeout(() => {
+    live.timer = window.setTimeout(() => {
       live.timer = null;
       void this.renderLiveMarkdown(live);
     }, wait);
@@ -1563,7 +1563,7 @@ export class BarChat extends Component implements ProgressReporter {
 
   private toggleContextPanel(): void {
     this.contextOpen = !this.contextOpen;
-    this.contextPanel.style.display = this.contextOpen ? "" : "none";
+    this.contextPanel.classList.toggle("gstack-hidden", !this.contextOpen);
     if (this.contextOpen && !this.chipReport()) void this.refreshPreview();
     this.renderChips();
   }
@@ -1598,8 +1598,8 @@ export class BarChat extends Component implements ProgressReporter {
 
   private schedulePreview(): void {
     if (this.destroyed) return;
-    if (this.previewTimer) clearTimeout(this.previewTimer);
-    this.previewTimer = setTimeout(() => {
+    if (this.previewTimer) window.clearTimeout(this.previewTimer);
+    this.previewTimer = window.setTimeout(() => {
       this.previewTimer = null;
       if (this.isVisible() && !this.isBusy()) void this.refreshPreview();
     }, PREVIEW_DELAY_MS);
@@ -1675,8 +1675,9 @@ export class BarChat extends Component implements ProgressReporter {
       if (t && (menu.contains(t) || this.sessionBtn.contains(t))) return;
       this.closeSessionMenu(false);
     };
-    document.addEventListener("mousedown", onDocDown, true);
-    this.menuCleanup = () => document.removeEventListener("mousedown", onDocDown, true);
+    const doc = activeDocument;
+    doc.addEventListener("mousedown", onDocDown, true);
+    this.menuCleanup = () => doc.removeEventListener("mousedown", onDocDown, true);
     this.sessionBtn.setAttribute("aria-expanded", "true");
     (items.find((b) => b.classList.contains("is-current")) ?? items[0])?.focus();
   }
@@ -1732,8 +1733,8 @@ export class BarChat extends Component implements ProgressReporter {
     this.inputEl.setAttribute("aria-expanded", "false");
     this.inputEl.addEventListener("input", () => {
       this.autoResize();
-      if (this.suggestDebounceTimer) clearTimeout(this.suggestDebounceTimer);
-      this.suggestDebounceTimer = setTimeout(() => this.handleInputForSuggest(), 70);
+      if (this.suggestDebounceTimer) window.clearTimeout(this.suggestDebounceTimer);
+      this.suggestDebounceTimer = window.setTimeout(() => this.handleInputForSuggest(), 70);
     });
     this.inputEl.addEventListener("keydown", (e) => this.handleKeydown(e));
 
@@ -1745,7 +1746,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.stopBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-stop", text: "■" }) as HTMLButtonElement;
     this.stopBtn.title = "Stop (Esc)";
     this.stopBtn.setAttribute("aria-label", "Stop generation");
-    this.stopBtn.style.display = "none";
+    this.stopBtn.classList.add("gstack-hidden");
     this.stopBtn.addEventListener("click", () => this.stopStream());
   }
 
@@ -1876,7 +1877,7 @@ export class BarChat extends Component implements ProgressReporter {
       return;
     }
 
-    this.suggestPopup.style.display = "";
+    this.suggestPopup.classList.remove("gstack-hidden");
     this.inputEl.setAttribute("aria-expanded", "true");
     entries.forEach((entry, i) => {
       const item = this.suggestPopup.createDiv({ cls: "gstack-bar2-popup-item" });
@@ -1924,7 +1925,7 @@ export class BarChat extends Component implements ProgressReporter {
   }
 
   private hideSuggestPopup(): void {
-    this.suggestPopup.style.display = "none";
+    this.suggestPopup.classList.add("gstack-hidden");
     this.filteredEntries = [];
     this.selectedSuggestIdx = -1;
     this.inputEl?.setAttribute("aria-expanded", "false");
@@ -1948,8 +1949,8 @@ export class BarChat extends Component implements ProgressReporter {
     const state = this.computeState();
     const busy = this.isBusy();
     this.card.dataset.state = state;
-    this.stopBtn.style.display = busy ? "" : "none";
-    this.sendBtn.style.display = busy ? "none" : "";
+    this.stopBtn.classList.toggle("gstack-hidden", !busy);
+    this.sendBtn.classList.toggle("gstack-hidden", busy);
     this.conversationEl.setAttribute("aria-busy", String(busy));
 
     const session = this.currentSession();
@@ -1967,7 +1968,7 @@ export class BarChat extends Component implements ProgressReporter {
   private onConversationScroll(): void {
     const el = this.conversationEl;
     this.stick = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_THRESHOLD_PX;
-    if (this.stick) this.jumpPill.style.display = "none";
+    if (this.stick) this.jumpPill.classList.add("gstack-hidden");
   }
 
   private scrollPending = false;
@@ -1976,13 +1977,13 @@ export class BarChat extends Component implements ProgressReporter {
   private scrollToBottom(force = false): void {
     if (force) this.stick = true;
     if (!this.stick) {
-      this.jumpPill.style.display = "";
+      this.jumpPill.classList.remove("gstack-hidden");
       return;
     }
-    this.jumpPill.style.display = "none";
+    this.jumpPill.classList.add("gstack-hidden");
     if (this.scrollPending) return;
     this.scrollPending = true;
-    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb: () => void) => setTimeout(cb, 0);
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb: () => void) => window.setTimeout(cb, 0);
     raf(() => {
       this.scrollPending = false;
       if (this.stick) this.conversationEl.scrollTop = this.conversationEl.scrollHeight;
@@ -2048,7 +2049,7 @@ export class BarChat extends Component implements ProgressReporter {
         btn.disabled = true;
         const ok = await undo();
         btn.remove();
-        line.appendChild(document.createTextNode(ok ? " Undone." : " Couldn't undo: the note changed since."));
+        line.appendChild(activeDocument.createTextNode(ok ? " Undone." : " Couldn't undo: the note changed since."));
       });
     }
   }
