@@ -3,7 +3,7 @@ import type { ChatSession, ChatStore, MessageStatus, ToolCall } from "../chat-st
 import { estimateTokens } from "../context-builder";
 import { getApiKey, getModel, isAgentCapableProvider } from "../credentials";
 import { runClaudeAgent } from "../agent-loop";
-import { getProvider, DEFAULT_MODELS, StopInfo } from "../providers/provider-interface";
+import { getProvider, DEFAULT_MODELS, StopInfo, UsageInfo } from "../providers/provider-interface";
 import { describeProviderError, isAbortError } from "../providers/errors";
 import type { GStackSettings } from "../settings";
 import type { Skill } from "../skill-loader";
@@ -21,6 +21,9 @@ import {
 import { ASK_PROTOCOL_PROMPT, basePromptFor, buildTurnPrompt } from "./prompt-builder";
 import { appendAssistantMessage, contextFileFor, contextPathFor } from "./session-ops";
 import type { TurnJob } from "./turn-registry";
+import type { WriteConfirmInfo } from "../tools/vault-tools";
+import { addUsage, buildContextReport, ContextReport, rememberContextReport, rememberRunInfo } from "./context-report";
+import { rememberToolMeta } from "./tool-details";
 
 // One chat turn, start to finish, independent of any window (A9/A17): resolve
 // the skill/agent mode from the session (A2/A26), rebuild the prompt (A3-A5),
@@ -37,12 +40,16 @@ export interface TurnDeps {
   store: ChatStore;
   getSkills: () => Map<string, Skill>;
   setActivity?: (state: ActivityState, label?: string) => void;
+  /** Asked before every agent write (diff preview, A50). Missing = no extra confirmation. */
+  confirmWrite?: (info: WriteConfirmInfo, signal: AbortSignal) => Promise<boolean>;
 }
 
 export interface TurnRequest {
   sessionId: string;
   /** What the agent sees as the latest user turn; defaults to the stored one. */
   kickoff?: string;
+  /** Also send notes that link to the open note (A60). */
+  includeBacklinks?: boolean;
 }
 
 export type TurnStatus = "ok" | "partial" | "error" | "stopped";
@@ -54,6 +61,9 @@ export interface TurnOutcome {
   warnings: string[];
   /** True when an assistant message was written to the session. */
   persisted: boolean;
+  usage?: UsageInfo | null;
+  context?: ContextReport;
+  rounds?: number;
 }
 
 export type TurnMode = "chat" | "agent-loop" | "cli-agent" | "agent-fallback";
@@ -105,17 +115,24 @@ export function vaultBasePath(app: App): string | undefined {
   return undefined;
 }
 
-function liveEditorText(app: App, file: TFile | null): string | undefined {
-  if (!file) return undefined;
+/**
+ * Unsaved editor text and the current selection of `file`, when it is the
+ * note open in the active editor (A61). Otherwise both are undefined and the
+ * saved file is used.
+ */
+export function liveEditorState(app: App, file: TFile | null): { text?: string; selection?: string } {
+  if (!file) return {};
   try {
     const view = app.workspace.getActiveViewOfType(MarkdownView);
     if (view && view.file?.path === file.path && typeof view.editor?.getValue === "function") {
-      return view.editor.getValue();
+      const ed = view.editor as { getValue(): string; getSelection?: () => string };
+      const sel = typeof ed.getSelection === "function" ? ed.getSelection() : "";
+      return { text: ed.getValue(), selection: sel && sel.trim() ? sel : undefined };
     }
   } catch {
     /* no editor */
   }
-  return undefined;
+  return {};
 }
 
 interface StreamResult {
@@ -123,6 +140,7 @@ interface StreamResult {
   text: string;
   errorText?: string;
   toolCalls?: ToolCall[];
+  rounds?: number;
 }
 
 // How a plain stream ended, from the text and the provider's onStop report.
@@ -148,10 +166,18 @@ export function classifyStream(text: string, stop: StopInfo | null): StreamResul
 
 export async function executeTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<TurnOutcome> {
   const label = job.snapshot.label;
+  const started = Date.now();
   deps.setActivity?.("streaming", label);
   let outcome: TurnOutcome;
   try {
     outcome = await runTurn(deps, job, req);
+    rememberRunInfo(req.sessionId, {
+      provider: deps.settings.provider,
+      model: getModel(deps.settings) || DEFAULT_MODELS[deps.settings.provider as keyof typeof DEFAULT_MODELS] || "default",
+      usage: job.snapshot.usage ?? null,
+      rounds: outcome.rounds,
+      durationMs: Date.now() - started,
+    });
   } catch (err) {
     // Preparation failed (or the session vanished). Nothing assistant-side is saved.
     const stopped = job.signal.aborted || isAbortError(err);
@@ -193,18 +219,28 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
   const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
   const windowRoom = window - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
 
+  const live = liveEditorState(app, contextFile);
   const prompt = await buildTurnPrompt({
     app,
     settings,
     sessionId: session.id,
     skill,
     contextFile,
-    liveText: liveEditorText(app, contextFile),
+    liveText: live.text,
+    selection: live.selection,
+    includeBacklinks: !!req.includeBacklinks,
     mentionedPaths: session.mentionedPaths ?? [],
     windowRoom,
     signal,
   });
   prompt.warnings.forEach((w) => job.warn(w));
+  const report = buildContextReport(prompt.context, prompt.mentions, {
+    preview: false,
+    liveText: live.text !== undefined,
+    backlinks: !!req.includeBacklinks,
+  });
+  rememberContextReport(session.id, report);
+  job.update({ context: report });
   if (prompt.mentions && prompt.mentions.skipped.length > 0) {
     job.warn(`Some mentioned notes didn't fit the token budget: ${prompt.mentions.skipped.join(", ")}`);
   }
@@ -244,6 +280,9 @@ async function streamChat(
       onStop: (info) => {
         stop = info;
       },
+      onUsage: (u) => {
+        job.update({ usage: { ...u } });
+      },
     });
     for await (const token of stream) {
       if (signal.aborted) break;
@@ -270,9 +309,11 @@ async function streamAgent(
   const { app, settings } = deps;
   const signal = job.signal;
   const { prior, userMessage } = toAgentInput(messages);
-  const calls: Array<ToolCall & { done: boolean }> = [];
+  const calls: Array<ToolCall & { done: boolean; round?: number; durationMs?: number }> = [];
   let text = "";
   let done = false;
+  let rounds: number | undefined;
+  let usage: UsageInfo | null = null;
   let maxTokens = false;
   let errorText: string | undefined;
   try {
@@ -291,6 +332,7 @@ async function streamAgent(
       excludeFrontmatterKey: settings.excludeFrontmatterKey,
       allowedWriteFolders: settings.allowedWriteFolders,
       maxOutputTokens: settings.maxOutputTokens,
+      confirmWrite: deps.confirmWrite ? (info) => deps.confirmWrite!(info, signal) : undefined,
     });
     for await (const evt of events) {
       if (signal.aborted) break;
@@ -306,6 +348,9 @@ async function streamAgent(
           c.output = evt.output;
           c.isError = evt.isError;
           c.done = true;
+          c.round = evt.round;
+          c.durationMs = evt.durationMs;
+          rememberToolMeta(c.id, { round: evt.round, durationMs: evt.durationMs });
           job.update({ toolCalls: [...calls] });
         }
       } else if (evt.type === "warning") {
@@ -313,14 +358,19 @@ async function streamAgent(
         job.warn(evt.message);
       } else if (evt.type === "error") {
         errorText = evt.message;
+      } else if (evt.type === "usage") {
+        usage = addUsage(usage, evt.usage);
+        job.update({ usage });
       } else if (evt.type === "done") {
         done = true;
+        rounds = evt.rounds;
+        if (evt.usage && Object.keys(evt.usage).length > 0) job.update({ usage: { ...evt.usage } });
       }
     }
   } catch (err) {
     if (!signal.aborted) errorText = describeProviderError(err);
   }
-  const toolCalls: ToolCall[] = calls.map(({ done: _d, ...c }) => c);
+  const toolCalls: ToolCall[] = calls.map(({ done: _d, round: _r, durationMs: _ms, ...c }) => c);
   const content = text.trim() ? text : toolCalls.length > 0 ? AGENT_NO_TEXT : "";
   const has = !!content;
   if (signal.aborted) return { kind: "stopped", text: content, toolCalls };
@@ -335,7 +385,7 @@ async function streamAgent(
   }
   if (maxTokens) return { kind: has ? "partial" : "failed", text: content, errorText: MAX_TOKENS_NOTE, toolCalls };
   if (!has) return { kind: "failed", text: "", errorText: "The model returned an empty reply." };
-  return { kind: "ok", text: content, toolCalls };
+  return { kind: "ok", text: content, toolCalls, rounds };
 }
 
 async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: StreamResult): Promise<TurnOutcome> {
@@ -368,5 +418,46 @@ async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: Stream
       status = "error";
     }
   }
-  return { status, text: r.text, errorText, warnings, persisted };
+  return { status, text: r.text, errorText, warnings, persisted, usage: job.snapshot.usage ?? null, context: job.snapshot.context, rounds: r.rounds };
+}
+
+/**
+ * Dry run of the context the next message in `session` would send, without
+ * calling a model (no Scout): powers the Context chip's preview and Refresh
+ * (A31). `session` may be a draft's stand-in with no messages.
+ */
+export async function previewTurnContext(
+  deps: Pick<TurnDeps, "app" | "settings" | "getSkills">,
+  session: ChatSession,
+  opts: { includeBacklinks?: boolean; signal?: AbortSignal } = {}
+): Promise<ContextReport> {
+  const { app, settings } = deps;
+  const { skill } = resolveTurnMode(session, deps.getSkills(), settings.provider);
+  const activePath = app.workspace.getActiveFile()?.path ?? null;
+  const contextFile = contextFileFor(app, session, activePath);
+  const history = replayMessages(session);
+  const window = modelWindowFor(settings.provider, getModel(settings));
+  const outReserve = outputReserveFor(window, settings.maxOutputTokens);
+  const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
+  const windowRoom = window - outReserve - baseTokens - historyTokens(history.slice(-2)) - WINDOW_SAFETY_TOKENS;
+  const live = liveEditorState(app, contextFile);
+  const prompt = await buildTurnPrompt({
+    app,
+    settings,
+    sessionId: session.id,
+    skill,
+    contextFile,
+    liveText: live.text,
+    selection: live.selection,
+    includeBacklinks: !!opts.includeBacklinks,
+    mentionedPaths: session.mentionedPaths ?? [],
+    windowRoom,
+    signal: opts.signal,
+    useScout: false,
+  });
+  return buildContextReport(prompt.context, prompt.mentions, {
+    preview: true,
+    liveText: live.text !== undefined,
+    backlinks: !!opts.includeBacklinks,
+  });
 }

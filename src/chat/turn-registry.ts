@@ -1,4 +1,7 @@
 import type { ToolCall } from "../chat-store";
+import type { UsageInfo } from "../providers/provider-interface";
+import type { ContextReport } from "./context-report";
+import type { ToolMeta } from "./tool-details";
 
 // In-flight turns, one per session, shared by every chat window on the same
 // ChatStore (A9/A17). A turn owns its AbortController and its live buffers, and
@@ -14,9 +17,13 @@ export interface TurnSnapshot {
   label: string;
   phase: TurnPhase;
   text: string;
-  toolCalls: Array<ToolCall & { done: boolean }>;
+  toolCalls: Array<ToolCall & { done: boolean } & ToolMeta>;
   warnings: string[];
   agent: boolean;
+  /** What this turn sends (set once the prompt is built). */
+  context?: ContextReport;
+  /** Token usage reported so far. */
+  usage?: UsageInfo | null;
 }
 
 export type StopReason = "user" | "unload";

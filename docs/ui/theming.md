@@ -1,29 +1,49 @@
 # Layout and Theming Styling
 
-> Scope: Custom CSS layouts, global themes variable mapping, and animation safety.
+> Scope: Custom CSS layouts, global themes variable mapping, focus, hit targets and animation safety.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-05-17
+> Last updated: 2026-11-11
 
 ## Overview
-ogstack styles its interface through a single global styles.css file at the root. The layout adapts to standard dark and light community themes by leveraging Obsidian's core CSS custom properties, ensuring that colors, borders, and typography harmonize perfectly without manual styling overrides.
+ogstack styles its interface through a single global styles.css file at the root. It uses Obsidian's CSS custom properties only, so colours, borders and type follow the active theme in light and dark mode. styles.css starts with a section index; search the `── header ──` text to jump.
 
 ## Theme Variable Integration
-Custom selectors in styles.css inherit variables from Obsidian's layout stylesheet:
-- Primary Backgrounds: Elements like gstack-bar2-card use --background-primary and --background-secondary to maintain visual alignment with the active editor pane.
-- Typography Colors: Text blocks use --text-normal, --text-muted, and --text-accent to preserve visual hierarchy.
-- Interactive Highlights: Buttons and focused inputs inherit --interactive-accent for brand styling.
-- Border Styling: Containers use --border-color and --border-width to draw separating dividers.
+- Backgrounds: --background-primary / --background-secondary / --background-modifier-*.
+- Text: --text-normal, --text-muted, --text-faint, --text-accent, --text-error, --text-warning.
+- Accent: --interactive-accent, --text-on-accent.
+- Layers: --layer-modal (the floating bar sits one below it).
+- Sizes: --font-ui-smaller, --radius-s with px fallbacks.
 
 ## Key Selectors in styles.css
-- gstack-bar2-container: Controls the full-screen absolute viewport overlay housing the floating input box.
-- gstack-bar2-card: The centered UI panel encapsulating the command bar, scrollable messages list, and inputs.
-- gstack-bar2-msg: Base class for bubbles, styled differently for user roles and assistant roles using role modifiers.
-- gstack-bar2-popup: The popup box holding filtered suggestion listings.
-- gstack-statusbar-streaming: Status bar block that displays animated pulsing dots during asynchronous background runs.
+- gstack-bar2-container / gstack-bar2-card: the floating overlay and its card. `.embedded` = sidebar host.
+- gstack-bar2-conversation-wrap / gstack-bar2-conversation: scroll pane (role=log) and the "Jump to latest" pill (gstack-bar2-jump-latest).
+- gstack-bar2-msg (+ -user, -assistant, -streaming, -failed, -warning, -status): bubbles and turn states.
+- gstack-bar2-msg-tail / -actions / -retry-btn / -edit-btn: controls of the newest turn only.
+- gstack-bar2-chips, gstack-bar2-chip (+ -context-chip, -model-chip, -skill-chip, -run-chip, -chip-warning), gstack-bar2-context-panel: the context and model chips (A31).
+- gstack-bar2-agent-tool-*: the `<details>` tool-call inspector.
+- gstack-bar2-blocked-media, gstack-bar2-ext-link, gstack-bar2-ext-url, gstack-bar2-ext-open: neutralized remote images/links in replies (A49).
+- gstack-bar2-code-copy: copy button on reply code blocks.
+- gstack-bar2-session-menu / -session-item: floating chat picker.
+- gstack-bar2-edit-banner, gstack-bar2-undo: edit-last and insert-undo strips.
+- gstack-write-approval-*: the agent write diff dialog (A50).
+- gstack-bar2-popup: suggestion listbox.
+- gstack-statusbar-streaming / -done / -error / -clickable: status bar indicator states.
+- gstack-manage-skills-group, gstack-import-confirm: skill manager group headings and the inline import confirmation.
+
+## Focus and hit targets (A41, A85)
+- One shared `:focus-visible` ring (2 px --interactive-accent) covers every control inside the bar, sidebar chat, write dialog, welcome, import and manage-skills modals. Many buttons use `all: unset`, so never rely on the browser outline.
+- The chat textarea has no outline; the input row shows the ring through `:has(.gstack-bar2-input:focus-visible)`.
+- Buttons in the bar are at least 2rem (32 px at default size) tall, sized in rem.
+
+## Narrow layouts (A42)
+The card is a size container (`container-name: gstack-bar`). Below 460 px the toolbar buttons hide their text label (`.gstack-bar2-toolbar-label`) and show only the icon; the accessible name stays in aria-label.
 
 ## Motion and Animation Safety
-To support accessibility settings, custom keyframe animations—such as slide-in entries for gstack-bar2-card or background pulsing for status indicators—are wrapped within media queries. Animations execute only when prefers-reduced-motion is set to no-preference, ensuring a stable visual state for motion-sensitive profiles.
+`@media (prefers-reduced-motion: reduce)` at the end of styles.css turns off animations and transitions for the bar container, popups, buttons, the status-bar dots, the progress spinner and the streaming cursor (`.gstack-bar2-msg-streaming::after`).
+
+AGENT NOTE: add any new animated selector to the reduced-motion block.
+AGENT AVOID: class names in CSS that nothing in src/ uses. Check with a grep before adding or after removing UI (A83). Dynamic names (`gstack-statusbar-${state}`, `gstack-test-connection-${worst}`, `gstack-write-approval-${kind}`, `gstack-bar2-ask-${type}`) count as used.
 
 ## Update Triggers
 - When new CSS classes are introduced to the UI in styles.css.
@@ -35,4 +55,4 @@ AGENT UPDATE: update docs/ui/theming.md when selectors are added or custom style
 ## Related Docs
 - docs/overview.md — Tech stack.
 - docs/ui/component-library.md — Markup components.
-- docs/ui/layout-system.md — Layout leaf containers.
+- docs/ui/layout-system.md — Layout leaf containers and bar geometry.
