@@ -8,8 +8,9 @@ import {
   truncate,
   truncateForLog,
   isLocalOrCliProvider,
-  formatProviderError,
+  stripAsksForStreaming,
 } from "../bar-chat";
+import * as barChat from "../bar-chat";
 
 describe("extractAsks", () => {
   it("returns empty when no ASK tags are present", () => {
@@ -229,34 +230,14 @@ describe("isLocalOrCliProvider", () => {
   });
 });
 
-describe("formatProviderError", () => {
-  it("returns timeout message for AbortError", () => {
-    expect(formatProviderError({ name: "AbortError" }, "claude"))
-      .toBe("Timed out after 120s.");
+describe("error text (A87)", () => {
+  it("no longer exports the old formatter that called every abort a 120s timeout", () => {
+    expect((barChat as Record<string, unknown>).formatProviderError).toBeUndefined();
   });
+});
 
-  it("returns timeout message when message === 'timeout'", () => {
-    expect(formatProviderError({ message: "timeout" }, "openai"))
-      .toBe("Timed out after 120s.");
-  });
-
-  it("special-cases 401 as invalid API key", () => {
-    expect(formatProviderError({ status: 401 }, "claude"))
-      .toMatch(/[Ii]nvalid API key/);
-  });
-
-  it("special-cases status 0 as unreachable", () => {
-    expect(formatProviderError({ status: 0, body: "ECONNREFUSED" }, "ollama"))
-      .toContain("Cannot reach ollama");
-  });
-
-  it("renders other 4xx/5xx with body", () => {
-    expect(formatProviderError({ status: 503, body: "service down" }, "gemini"))
-      .toBe("Provider error 503: service down");
-  });
-
-  it("falls back to message or generic when status missing", () => {
-    expect(formatProviderError({ message: "weirdo" }, "claude")).toBe("weirdo");
-    expect(formatProviderError({}, "claude")).toBe("Could not reach claude.");
+describe("stripAsksForStreaming (re-export)", () => {
+  it("hides a half-written ASK tag", () => {
+    expect(stripAsksForStreaming("Answer <ASK>{\"q")).toBe("Answer");
   });
 });

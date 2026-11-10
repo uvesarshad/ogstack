@@ -1,11 +1,17 @@
 import { ItemView, WorkspaceLeaf, setIcon } from "obsidian";
 import { BarChat } from "./bar-chat";
-import { ChatSession } from "./chat-store";
+import { ChatSession, SCRATCH_NOTE_PATH } from "./chat-store";
+import { turnRegistryFor } from "./chat/turn-registry";
 import type GStackPlugin from "./main";
 
 export const SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
 
-type Screen = { name: "sessions" } | { name: "chat"; sessionId: string };
+// A chat screen is bound to a stored session, or to a draft (no session yet:
+// it is created on the first message, A57).
+export type Screen =
+  | { name: "sessions" }
+  | { name: "chat"; sessionId: string }
+  | { name: "draft"; notePath: string; noteTitle: string };
 
 // The sidebar is a thin shell: it owns the sessions list (history) and, when
 // the user picks a session or starts a new one, mounts a BarChat instance into
@@ -15,6 +21,7 @@ type Screen = { name: "sessions" } | { name: "chat"; sessionId: string };
 export class OgstackSidebarView extends ItemView {
   private screen: Screen = { name: "sessions" };
   private storeUnsubscribe: (() => void) | null = null;
+  private registryUnsubscribe: (() => void) | null = null;
   // Tick once per minute to refresh "5m ago"-style timestamps. Without this,
   // a long-open sidebar shows stale relative times.
   private relativeTimeInterval: ReturnType<typeof setInterval> | null = null;
@@ -33,6 +40,11 @@ export class OgstackSidebarView extends ItemView {
       // Only re-render the sessions list — the embedded BarChat manages its
       // own re-render via the same store subscription.
       if (this.screen.name === "sessions") this.render();
+    });
+    // A reply finishing in the background (A17) changes the list's "Writing a
+    // reply…" preview without a store change.
+    this.registryUnsubscribe = turnRegistryFor(this.plugin.chatStore).onChange(() => {
+      if (this.screen.name === "sessions") void this.render();
     });
 
     this.relativeTimeInterval = setInterval(() => {
@@ -61,10 +73,12 @@ export class OgstackSidebarView extends ItemView {
     if (this.screen.name === "sessions") {
       this.renderSessionsScreen(root);
     } else {
-      this.renderChatScreen(root, this.screen.sessionId);
+      this.renderChatScreen(root, this.screen);
     }
   }
 
+  // Leaving the chat screen only detaches the window: a reply that is still
+  // being written keeps running and is saved to its chat (A17).
   private teardownEmbeddedBar(): void {
     if (this.embeddedBar) {
       this.embeddedBar.destroy();
@@ -125,9 +139,14 @@ export class OgstackSidebarView extends ItemView {
     info.createEl("div", { text: session.noteTitle || "Untitled", cls: "gstack-session-title" });
 
     const last = session.messages[session.messages.length - 1];
-    const preview = last
-      ? last.content.slice(0, 72) + (last.content.length > 72 ? "…" : "")
-      : "No messages yet";
+    const running = turnRegistryFor(this.plugin.chatStore).isBusy(session.id);
+    const preview = running
+      ? "Writing a reply…"
+      : last
+        ? last.status === "error"
+          ? `✕ ${last.errorText || "The reply failed"}`
+          : last.content.slice(0, 72) + (last.content.length > 72 ? "…" : "")
+        : "No messages yet";
     info.createEl("div", { text: preview, cls: "gstack-session-preview" });
 
     const meta = item.createDiv({ cls: "gstack-session-meta" });
@@ -140,6 +159,7 @@ export class OgstackSidebarView extends ItemView {
       e.stopPropagation();
       // Quick confirm — sessions are non-trivial to recreate and there's no undo.
       if (!confirm(`Delete chat "${session.noteTitle || "Untitled"}"? This cannot be undone.`)) return;
+      turnRegistryFor(this.plugin.chatStore).get(session.id)?.stop("user");
       await this.plugin.chatStore.deleteSession(session.id);
       this.render();
     });
@@ -159,16 +179,15 @@ export class OgstackSidebarView extends ItemView {
 
   // ── Chat screen (BarChat host) ───────────────────────────────
 
-  private renderChatScreen(root: HTMLElement, sessionId: string): void {
-    const session = this.plugin.chatStore.getSession(sessionId);
-    if (!session) {
+  private renderChatScreen(root: HTMLElement, screen: Exclude<Screen, { name: "sessions" }>): void {
+    if (screen.name === "chat" && !this.plugin.chatStore.getSession(screen.sessionId)) {
       this.screen = { name: "sessions" };
       this.renderSessionsScreen(root);
       return;
     }
 
-    // Mount a BarChat in embedded mode. The host (this view) drives session
-    // switching via setSession; BarChat owns all conversation behavior.
+    // Mount a BarChat in embedded mode. The host (this view) picks the session
+    // explicitly; BarChat never re-binds it from the active note (A1).
     const hostEl = root.createDiv({ cls: "gstack-sidebar-bar-host" });
 
     this.embeddedBar = new BarChat({
@@ -176,42 +195,59 @@ export class OgstackSidebarView extends ItemView {
       settings: this.plugin.settings,
       getSkills: () => this.plugin.getSkills(),
       chatStore: this.plugin.chatStore,
+      plugin: this.plugin,
       host: hostEl,
       followActiveLeaf: false,
+      onSessionBound: (id) => {
+        this.screen = { name: "chat", sessionId: id };
+      },
       onClose: () => {
         this.screen = { name: "sessions" };
-        this.render();
+        void this.render();
       },
     });
 
-    void this.embeddedBar.setSession(sessionId);
+    if (screen.name === "chat") void this.embeddedBar.setSession(screen.sessionId);
+    else void this.embeddedBar.startDraft(screen.notePath, screen.noteTitle);
   }
 
   // ── Public API ───────────────────────────────────────────────
 
+  // "+": an unsaved chat for the active note (or a new scratch chat). The
+  // session is created on the first message, with the same no-note constant
+  // the floating bar uses (A1/A57).
   async startNewChat(): Promise<void> {
     const active = this.plugin.app.workspace.getActiveFile();
-    const session = await this.plugin.chatStore.createSession(
-      active?.path ?? "",
-      active?.basename ?? "New Chat"
-    );
-    this.screen = { name: "chat", sessionId: session.id };
+    this.screen = active
+      ? { name: "draft", notePath: active.path, noteTitle: active.basename }
+      : { name: "draft", notePath: SCRATCH_NOTE_PATH, noteTitle: "Scratch" };
     await this.render();
   }
 
+  // Latest chat for the note, or a draft for it.
   async openForNote(notePath: string, noteTitle: string): Promise<void> {
-    let session = this.plugin.chatStore.getSessionsForNote(notePath)[0];
-    if (!session) {
-      session = await this.plugin.chatStore.createSession(notePath, noteTitle);
-    }
-    this.screen = { name: "chat", sessionId: session.id };
+    const path = notePath || SCRATCH_NOTE_PATH;
+    const session = this.plugin.chatStore.getSessionsForNote(path)[0];
+    this.screen = session
+      ? { name: "chat", sessionId: session.id }
+      : { name: "draft", notePath: path, noteTitle: notePath ? noteTitle : "Scratch" };
     await this.render();
+  }
+
+  getScreen(): Screen {
+    return this.screen;
+  }
+
+  getEmbeddedBar(): BarChat | null {
+    return this.embeddedBar;
   }
 
   async onClose(): Promise<void> {
     this.teardownEmbeddedBar();
     this.storeUnsubscribe?.();
     this.storeUnsubscribe = null;
+    this.registryUnsubscribe?.();
+    this.registryUnsubscribe = null;
     if (this.relativeTimeInterval) {
       clearInterval(this.relativeTimeInterval);
       this.relativeTimeInterval = null;
