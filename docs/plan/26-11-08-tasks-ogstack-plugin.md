@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 16/125 done
+> Updated: 26-11-11 · 19/125 done
 
 # Tasks: ogstack plugin
 
@@ -78,13 +78,13 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A63, P2)** Context titles omit paths; framing is minimal.
 - [x] **(A64, P2)** Token estimate is wrong for CJK/emoji.
 - [ ] **(A65, P2)** No prompt caching; agent loop cost grows quadratically. Fix: cache the system prompt and tools, cap cumulative tool output, show usage.
-- [ ] **(A66, P2)** Agent tool allow-list not enforced; inputs unvalidated. Fix: reject names outside the resolved list and require string `content`.
+- [x] **(A66, P2)** Agent tool allow-list not enforced; inputs unvalidated. Fix: reject names outside the resolved list and require string `content`.
 - [x] **(A67, P2)** Retry policy is narrow.
 - [ ] **(A68, P2)** Hard-coded, likely stale model defaults.
 - [x] **(A69, P2)** Gemini key in URL query string. Fix: use the `x-goog-api-key` header and `encodeURIComponent`.
 - [ ] **(A70, P2)** API keys stored in plaintext; saved per keystroke. Fix: use secret storage when available, and debounce saves.
 - [x] **(A71, P2)** Stream-parser edge cases, copy-pasted five times. Fix: one shared reader with signal, idle timeout and error events.
-- [ ] **(A72, P2)** `search_vault` / `list_notes` scale limits. Fix: use Obsidian's search/metadata index, sort by recency, paginate.
+- [x] **(A72, P2)** `search_vault` / `list_notes` scale limits. Fix: use Obsidian's search/metadata index, sort by recency, paginate.
 - [ ] **(A73, P2)** Any vault rename reloads all skills.
 - [ ] **(A74, P2)** Startup does too much before layout is ready.
 - [ ] **(A75, P2)** Skill loader edge cases; `innerHTML` with skill names.
@@ -134,7 +134,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Native tool-calling adapters for OpenAI, Gemini, Grok and Ollama, so agent skills aren't Claude-only.
 - [ ] Per-skill `provider` / `model` / `max_output_tokens` frontmatter (already promised in CHANGELOG), plus a real output-token setting.
 - [ ] Prompt caching for the system prompt and tool definitions; per-run spend cap.
-- [ ] Use Obsidian's search/metadata index for `search_vault`.
+- [x] Use Obsidian's search/metadata index for `search_vault`.
 - [ ] Pinned-commit, opt-in skill installs with a manifest and hash list; replace the silent first-run download.
 - [x] CLI providers: streaming JSON output modes, read-only permission presets, timeout/kill, Windows `.cmd` support, optional API fallback.
 - [ ] Secure key storage (Obsidian secret storage / OS keychain when available) and a sync-safe mode that keeps keys out of data.json.

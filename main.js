@@ -22,7 +22,7 @@ __export(main_exports, {
   default: () => GStackPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian12 = require("obsidian");
+var import_obsidian14 = require("obsidian");
 
 // src/getting-started.ts
 var GETTING_STARTED_NOTE = `# Welcome to ogstack \u2726
@@ -169,41 +169,205 @@ Inspired by [gstack](https://github.com/garrytan/gstack) by [Garry Tan](https://
 `;
 
 // src/bar-chat.ts
-var import_obsidian3 = require("obsidian");
+var import_obsidian5 = require("obsidian");
+
+// src/credentials.ts
+function getApiKey(settings, provider = settings.provider) {
+  var _a, _b;
+  const own = (_a = settings.apiKeys) == null ? void 0 : _a[provider];
+  if (own !== void 0)
+    return own;
+  return provider === settings.provider ? (_b = settings.apiKey) != null ? _b : "" : "";
+}
+function getModel(settings, provider = settings.provider) {
+  var _a, _b;
+  const own = (_a = settings.models) == null ? void 0 : _a[provider];
+  if (own !== void 0)
+    return own;
+  return provider === settings.provider ? (_b = settings.model) != null ? _b : "" : "";
+}
+
+// src/providers/errors.ts
+var ProviderHttpError = class extends Error {
+  constructor(status, body, retryAfterMs) {
+    super(status === 0 ? `Network error: ${body}` : `HTTP ${status}: ${body.slice(0, 300)}`);
+    this.name = "ProviderHttpError";
+    this.status = status;
+    this.body = body;
+    this.retryAfterMs = retryAfterMs;
+  }
+};
+var ProviderNetworkError = class extends ProviderHttpError {
+  constructor(detail) {
+    super(0, detail);
+    this.name = "ProviderNetworkError";
+  }
+};
+var ProviderAbortError = class extends Error {
+  constructor(message = "aborted") {
+    super(message);
+    this.name = "AbortError";
+  }
+};
+var ProviderTimeoutError = class extends Error {
+  constructor(kind, ms) {
+    super("timeout");
+    this.name = "TimeoutError";
+    this.kind = kind;
+    this.ms = ms;
+  }
+};
+var ProviderStreamError = class extends Error {
+  constructor(message, code) {
+    super(message);
+    this.name = "ProviderStreamError";
+    this.code = code;
+  }
+};
+function isAbortError(err2) {
+  return !!err2 && typeof err2 === "object" && err2.name === "AbortError";
+}
+function seconds(ms) {
+  return ms >= 12e4 ? `${Math.round(ms / 6e4)} minutes` : `${Math.round(ms / 1e3)} seconds`;
+}
+function looksLikeContextLimit(body) {
+  return /context (length|window)|too long|too many tokens|maximum (context|prompt)|token limit|exceeds the (context|maximum)|prompt is too large|input is too long|reduce the length/i.test(body);
+}
+function describeStatus(status, body) {
+  switch (true) {
+    case status === 0:
+      return "Cannot reach the provider. Check your internet connection (or that Ollama is running).";
+    case (status === 400 && looksLikeContextLimit(body)):
+      return "The prompt is too long for this model. Remove some context or pick a model with a larger window.";
+    case status === 400:
+      return `The provider rejected the request (400)${snippet(body)}`;
+    case (status === 401 || status === 403):
+      return "The API key was rejected. Check the key for this provider in Settings \u2192 ogstack.";
+    case status === 404:
+      return "Model not found. Check the model name in Settings \u2192 ogstack (for Ollama, make sure it is pulled).";
+    case status === 408:
+      return "The request timed out before the provider answered. Try again.";
+    case status === 413:
+      return "The request was too large for the provider. Remove some context and try again.";
+    case status === 429:
+      return "Rate limit or quota reached. Wait a moment and try again, or check your plan and billing.";
+    case (status === 529 || status === 503):
+      return "The provider is overloaded right now. Try again in a minute.";
+    case status >= 500:
+      return `The provider had a server error (${status}). Try again shortly.`;
+    default:
+      return `The provider returned an error (${status})${snippet(body)}`;
+  }
+}
+function snippet(body) {
+  const t = (body != null ? body : "").replace(/\s+/g, " ").trim();
+  return t ? `: ${t.slice(0, 200)}` : ".";
+}
+function describeProviderError(err2) {
+  if (err2 instanceof ProviderTimeoutError) {
+    return err2.kind === "idle" ? `The provider stopped responding (nothing received for ${seconds(err2.ms)}). Try again, or pick a faster model.` : `The reply was still running after ${seconds(err2.ms)} and was cut off.`;
+  }
+  if (isAbortError(err2))
+    return "Stopped.";
+  if (err2 instanceof ProviderStreamError) {
+    switch (err2.code) {
+      case "overloaded_error":
+        return "The provider is overloaded right now. Try again in a minute.";
+      case "rate_limit_error":
+        return "Rate limit reached. Wait a moment and try again.";
+      case "authentication_error":
+      case "permission_error":
+        return "The API key was rejected. Check the key for this provider in Settings \u2192 ogstack.";
+      default:
+        return `The provider reported an error mid-reply: ${err2.message}`;
+    }
+  }
+  if (err2 && typeof err2 === "object" && typeof err2.status === "number") {
+    const e = err2;
+    return describeStatus(e.status, typeof e.body === "string" ? e.body : "");
+  }
+  if (err2 instanceof Error) {
+    if (err2.message === "timeout")
+      return "The request timed out. Try again.";
+    return err2.message || "Something went wrong talking to the provider.";
+  }
+  if (typeof err2 === "string" && err2)
+    return err2;
+  return "Something went wrong talking to the provider.";
+}
 
 // src/providers/retry.ts
-var RETRYABLE_STATUSES = /* @__PURE__ */ new Set([429, 503]);
-var DEFAULT_BACKOFF_MS = 1e3;
-var MAX_BACKOFF_MS = 1e4;
-async function fetchWithRetry(url, init, options = {}) {
-  var _a, _b;
-  const maxRetries = (_a = options.maxRetries) != null ? _a : 1;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const response = await fetch(url, init);
-    if (response.ok || !RETRYABLE_STATUSES.has(response.status) || attempt === maxRetries) {
+var RETRYABLE_STATUSES = /* @__PURE__ */ new Set([429, 500, 502, 503, 504, 529]);
+async function retryLoop(attempt, options = {}) {
+  var _a, _b, _c, _d, _e;
+  const maxRetries = (_a = options.maxRetries) != null ? _a : 3;
+  const base = (_b = options.baseDelayMs) != null ? _b : 1e3;
+  const maxDelay = (_c = options.maxDelayMs) != null ? _c : 1e4;
+  const maxRetryAfter = (_d = options.maxRetryAfterMs) != null ? _d : 3e4;
+  const random = (_e = options.random) != null ? _e : Math.random;
+  const signal = options.signal;
+  let timeouts = 0;
+  for (let n = 0; n <= maxRetries; n++) {
+    if (signal == null ? void 0 : signal.aborted)
+      throw new ProviderAbortError();
+    let response;
+    try {
+      response = await attempt(n);
+    } catch (err2) {
+      if ((signal == null ? void 0 : signal.aborted) || isAbortError(err2) && !(err2 instanceof ProviderTimeoutError)) {
+        throw err2 instanceof ProviderAbortError ? err2 : new ProviderAbortError();
+      }
+      if (err2 instanceof ProviderTimeoutError) {
+        if (n === maxRetries || ++timeouts > 1)
+          throw err2;
+      } else if (err2 && typeof err2 === "object" && typeof err2.status === "number") {
+        throw err2;
+      } else {
+        const detail = err2 instanceof Error ? err2.message : String(err2);
+        if (n === maxRetries)
+          throw new ProviderNetworkError(detail);
+      }
+      await sleep(backoff(n, base, maxDelay, random), signal);
+      continue;
+    }
+    if (response.ok || !RETRYABLE_STATUSES.has(response.status) || n === maxRetries) {
       return response;
     }
-    const wait = (_b = parseRetryAfter(response.headers.get("retry-after"))) != null ? _b : DEFAULT_BACKOFF_MS;
+    const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
     try {
       await response.text();
     } catch (e) {
     }
-    await sleep(Math.min(wait, MAX_BACKOFF_MS), options.signal);
+    const wait = retryAfter !== null ? Math.min(retryAfter, maxRetryAfter) : backoff(n, base, maxDelay, random);
+    await sleep(wait, signal);
   }
-  throw new Error("retry loop exhausted");
+  throw new ProviderNetworkError("retry loop exhausted");
 }
-function parseRetryAfter(header) {
+async function fetchWithRetry(url, init, options = {}) {
+  return retryLoop(
+    () => fetch(url, options.signal ? { ...init, signal: options.signal } : init),
+    options
+  );
+}
+function backoff(n, base, max, random) {
+  const ceiling = Math.min(max, base * 2 ** n);
+  return Math.round(ceiling * (0.5 + random() * 0.5));
+}
+function parseRetryAfter(header, now = Date.now()) {
   if (!header)
     return null;
-  const secs = parseInt(header, 10);
-  if (!isNaN(secs) && secs >= 0)
-    return secs * 1e3;
+  const trimmed = header.trim();
+  if (/^\d+(\.\d+)?$/.test(trimmed))
+    return Math.round(parseFloat(trimmed) * 1e3);
+  const date = Date.parse(trimmed);
+  if (!isNaN(date))
+    return Math.max(0, date - now);
   return null;
 }
 function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
     if (signal == null ? void 0 : signal.aborted) {
-      reject(new DOMException("aborted", "AbortError"));
+      reject(new ProviderAbortError());
       return;
     }
     const t = setTimeout(() => {
@@ -212,247 +376,578 @@ function sleep(ms, signal) {
     }, ms);
     const onAbort = () => {
       clearTimeout(t);
-      reject(new DOMException("aborted", "AbortError"));
+      reject(new ProviderAbortError());
     };
     signal == null ? void 0 : signal.addEventListener("abort", onAbort, { once: true });
   });
 }
 
+// src/providers/stream-core.ts
+var DEFAULT_IDLE_TIMEOUT_MS = 6e4;
+var DEFAULT_TOTAL_TIMEOUT_MS = 6e5;
+var TimeoutGuard = class {
+  constructor(ctl, idleMs, totalMs) {
+    this.ctl = ctl;
+    this.idleMs = idleMs;
+    this.totalMs = totalMs;
+    this.reason = null;
+    this.stopped = false;
+    this.totalTimer = setTimeout(() => this.fire("total"), totalMs);
+    this.touch();
+  }
+  /** Call whenever the provider shows signs of life. */
+  touch() {
+    if (this.stopped)
+      return;
+    if (this.idleTimer)
+      clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.fire("idle"), this.idleMs);
+  }
+  stop() {
+    this.stopped = true;
+    if (this.idleTimer)
+      clearTimeout(this.idleTimer);
+    if (this.totalTimer)
+      clearTimeout(this.totalTimer);
+  }
+  fire(kind) {
+    if (this.stopped)
+      return;
+    this.reason = kind;
+    this.stop();
+    this.ctl.abort();
+  }
+  error() {
+    return this.reason ? new ProviderTimeoutError(this.reason, this.reason === "idle" ? this.idleMs : this.totalMs) : null;
+  }
+};
+async function openStream(spec) {
+  var _a, _b, _c, _d, _e, _f;
+  const idleMs = (_b = (_a = spec.timeouts) == null ? void 0 : _a.idleMs) != null ? _b : DEFAULT_IDLE_TIMEOUT_MS;
+  const totalMs = (_d = (_c = spec.timeouts) == null ? void 0 : _c.totalMs) != null ? _d : DEFAULT_TOTAL_TIMEOUT_MS;
+  let current;
+  const attempt = async () => {
+    var _a2, _b2, _c2;
+    current == null ? void 0 : current.dispose();
+    const ctl = new AbortController();
+    const guard = new TimeoutGuard(ctl, idleMs, totalMs);
+    const onCaller = () => ctl.abort();
+    (_a2 = spec.signal) == null ? void 0 : _a2.addEventListener("abort", onCaller, { once: true });
+    const dispose = () => {
+      var _a3;
+      guard.stop();
+      (_a3 = spec.signal) == null ? void 0 : _a3.removeEventListener("abort", onCaller);
+    };
+    current = { ctl, guard, dispose };
+    if ((_b2 = spec.signal) == null ? void 0 : _b2.aborted)
+      ctl.abort();
+    try {
+      return await fetch(spec.url, {
+        method: "POST",
+        headers: spec.headers,
+        body: JSON.stringify(spec.body),
+        signal: ctl.signal
+      });
+    } catch (err2) {
+      dispose();
+      const t = guard.error();
+      if (t)
+        throw t;
+      if (((_c2 = spec.signal) == null ? void 0 : _c2.aborted) || isAbortError(err2))
+        throw new ProviderAbortError();
+      throw err2;
+    }
+  };
+  let response;
+  try {
+    response = await retryLoop(attempt, {
+      ...spec.retry,
+      maxRetries: spec.maxRetries,
+      signal: spec.signal
+    });
+  } catch (err2) {
+    current == null ? void 0 : current.dispose();
+    throw err2;
+  }
+  const state = current;
+  if (!state)
+    throw new ProviderStreamError("No request was made.");
+  if (!response.ok) {
+    let body = "";
+    try {
+      body = await response.text();
+    } catch (e) {
+    }
+    const timeout = state.guard.error();
+    state.dispose();
+    if (timeout)
+      throw timeout;
+    if ((_e = spec.signal) == null ? void 0 : _e.aborted)
+      throw new ProviderAbortError();
+    throw new ProviderHttpError(response.status, body);
+  }
+  const reader = (_f = response.body) == null ? void 0 : _f.getReader();
+  if (!reader) {
+    state.dispose();
+    throw new ProviderStreamError("The provider returned an empty response.");
+  }
+  return {
+    response,
+    reader,
+    ctl: state.ctl,
+    guard: state.guard,
+    abortError: () => {
+      var _a2;
+      return (_a2 = state.guard.error()) != null ? _a2 : new ProviderAbortError();
+    },
+    dispose: state.dispose
+  };
+}
+function newFrameStats() {
+  return { frames: 0, malformed: 0 };
+}
+function parseLine(line, format, stats) {
+  let data;
+  if (format === "sse") {
+    if (!line.startsWith("data:"))
+      return void 0;
+    data = line.slice(5);
+    if (data.startsWith(" "))
+      data = data.slice(1);
+    data = data.trim();
+  } else {
+    data = line.trim();
+  }
+  if (!data)
+    return void 0;
+  if (data === "[DONE]")
+    return { kind: "done" };
+  try {
+    const json = JSON.parse(data);
+    stats.frames++;
+    return { kind: "json", json };
+  } catch (e) {
+    stats.malformed++;
+    stats.lastMalformed = data.slice(0, 120);
+    return void 0;
+  }
+}
+async function* readFrames(handle, format, stats = newFrameStats()) {
+  var _a;
+  const { reader, ctl, guard } = handle;
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const aborted = new Promise((_, reject) => {
+    const on = () => reject(handle.abortError());
+    if (ctl.signal.aborted)
+      on();
+    else
+      ctl.signal.addEventListener("abort", on, { once: true });
+  });
+  aborted.catch(() => {
+  });
+  try {
+    while (true) {
+      if (ctl.signal.aborted)
+        throw handle.abortError();
+      const pending = reader.read();
+      pending.catch(() => {
+      });
+      const { done, value } = await Promise.race([pending, aborted]);
+      guard.touch();
+      if (done) {
+        buffer += decoder.decode();
+        const last = parseLine(buffer, format, stats);
+        buffer = "";
+        if (last)
+          yield last;
+        return;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r\n|\n|\r/);
+      buffer = (_a = lines.pop()) != null ? _a : "";
+      for (const line of lines) {
+        const frame = parseLine(line, format, stats);
+        if (frame)
+          yield frame;
+      }
+    }
+  } finally {
+    try {
+      void reader.cancel().catch(() => {
+      });
+    } catch (e) {
+    }
+    try {
+      reader.releaseLock();
+    } catch (e) {
+    }
+    handle.dispose();
+  }
+}
+function mergeUsage(a, b) {
+  const out = { ...a != null ? a : {} };
+  for (const k of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
+    if (typeof b[k] === "number")
+      out[k] = b[k];
+  }
+  return out;
+}
+async function* runTextStream(spec) {
+  var _a, _b, _c;
+  let stopReported = false;
+  let usageReported = false;
+  let usage;
+  const reportStop = (info) => {
+    var _a2, _b2;
+    if (stopReported)
+      return;
+    stopReported = true;
+    try {
+      (_b2 = (_a2 = spec.request).onStop) == null ? void 0 : _b2.call(_a2, info);
+    } catch (e) {
+    }
+  };
+  const reportUsage = () => {
+    var _a2, _b2;
+    if (usageReported || !usage)
+      return;
+    usageReported = true;
+    try {
+      (_b2 = (_a2 = spec.request).onUsage) == null ? void 0 : _b2.call(_a2, usage);
+    } catch (e) {
+    }
+  };
+  const stats = newFrameStats();
+  let stop;
+  let sawDone = false;
+  let textChars = 0;
+  try {
+    const handle = await openStream(spec.http);
+    for await (const frame of readFrames(handle, spec.format, stats)) {
+      if (frame.kind === "done") {
+        sawDone = true;
+        break;
+      }
+      const chunk = spec.parse(frame.json);
+      if (!chunk)
+        continue;
+      if (chunk.usage)
+        usage = mergeUsage(usage, chunk.usage);
+      if (chunk.error)
+        throw new ProviderStreamError(chunk.error.message, chunk.error.code);
+      if (chunk.text) {
+        textChars += chunk.text.length;
+        yield chunk.text;
+      }
+      if (chunk.stop)
+        stop = chunk.stop;
+      if (chunk.terminal)
+        break;
+    }
+    if (stats.malformed > 0 && stats.frames === 0) {
+      throw new ProviderStreamError(
+        `The provider sent a response ogstack could not read (${(_a = stats.lastMalformed) != null ? _a : "not JSON"}).`
+      );
+    }
+    let info = stop != null ? stop : sawDone && spec.doneImpliesComplete ? { reason: "complete" } : { reason: "unknown", message: "The stream ended without a stop signal; the reply may be cut off." };
+    if (stats.malformed > 0) {
+      const note = `${stats.malformed} unreadable stream line(s) were skipped.`;
+      info = { ...info, message: info.message ? `${info.message} ${note}` : note };
+    }
+    if (textChars === 0 && (info.reason === "unknown" || spec.requireText && info.reason === "complete")) {
+      const message = (_b = info.message) != null ? _b : "The provider returned an empty reply.";
+      reportUsage();
+      reportStop(info.reason === "unknown" ? info : { reason: "error", message });
+      throw new ProviderStreamError(message);
+    }
+    if (info.reason === "error") {
+      reportUsage();
+      reportStop(info);
+      throw new ProviderStreamError((_c = info.message) != null ? _c : "The provider ended the reply with an error.");
+    }
+    reportUsage();
+    reportStop(info);
+  } catch (err2) {
+    reportUsage();
+    reportStop({
+      reason: isAbortError(err2) ? "aborted" : "error",
+      message: isAbortError(err2) ? void 0 : describeProviderError(err2)
+    });
+    throw err2;
+  } finally {
+    reportUsage();
+    reportStop({ reason: "aborted", message: "Reading stopped before the reply finished." });
+  }
+}
+function chatMessages(request) {
+  var _a;
+  return request.messages ? request.messages.map((m) => ({ role: m.role, content: m.content })) : [{ role: "user", content: (_a = request.userMessage) != null ? _a : "" }];
+}
+
 // src/providers/claude.ts
+var CLAUDE_URL = "https://api.anthropic.com/v1/messages";
+var DEFAULT_MAX_OUTPUT_TOKENS = 8192;
+function claudeStop(stopReason) {
+  switch (stopReason) {
+    case void 0:
+    case "end_turn":
+    case "stop_sequence":
+    case "tool_use":
+    case "pause_turn":
+      return { reason: "complete" };
+    case "max_tokens":
+      return { reason: "max_tokens", message: "The reply hit the output token limit and was cut off." };
+    case "model_context_window_exceeded":
+      return { reason: "max_tokens", message: "The reply hit the model's context window and was cut off." };
+    case "refusal":
+      return { reason: "complete", message: "The model declined to answer (refusal)." };
+    default:
+      return { reason: "unknown", message: `Unrecognised stop reason "${stopReason}".` };
+  }
+}
+function claudeUsage(u) {
+  if (!u || typeof u !== "object")
+    return void 0;
+  const r = u;
+  const out = {};
+  if (typeof r.input_tokens === "number")
+    out.inputTokens = r.input_tokens;
+  if (typeof r.output_tokens === "number")
+    out.outputTokens = r.output_tokens;
+  if (typeof r.cache_read_input_tokens === "number")
+    out.cacheReadTokens = r.cache_read_input_tokens;
+  if (typeof r.cache_creation_input_tokens === "number")
+    out.cacheWriteTokens = r.cache_creation_input_tokens;
+  return Object.keys(out).length ? out : void 0;
+}
+function streamErrorOf(evt) {
+  var _a;
+  const e = (_a = evt.error) != null ? _a : {};
+  return { message: e.message || "The provider reported an error.", code: e.type };
+}
 var ClaudeProvider = class {
-  constructor(apiKey, model) {
+  constructor(apiKey, model, opts = {}) {
     this.apiKey = apiKey;
     this.model = model;
+    this.opts = opts;
+  }
+  maxTokens(requested) {
+    var _a;
+    return (_a = requested != null ? requested : this.opts.maxOutputTokens) != null ? _a : DEFAULT_MAX_OUTPUT_TOKENS;
+  }
+  // `anthropic-dangerous-direct-browser-access` lets Anthropic accept the call
+  // from a browser-like origin (Obsidian's renderer). Defensive for audit A8;
+  // whether the call is blocked without it has not been verified live.
+  headers() {
+    return {
+      "Content-Type": "application/json",
+      "x-api-key": this.apiKey,
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true"
+    };
+  }
+  // The system prompt (and tool list) repeat on every turn of a chat or agent
+  // loop, so mark them cacheable (A65). Too-short prompts are simply not cached.
+  systemBlocks(systemPrompt) {
+    if (!systemPrompt)
+      return void 0;
+    return [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }];
+  }
+  cachedTools(tools) {
+    if (tools.length === 0)
+      return void 0;
+    return tools.map(
+      (t, i) => i === tools.length - 1 ? { ...t, cache_control: { type: "ephemeral" } } : { ...t }
+    );
+  }
+  body(systemPrompt, messages, maxTokens, tools, stream) {
+    const body = {
+      model: this.model,
+      max_tokens: maxTokens,
+      messages
+    };
+    const system = this.systemBlocks(systemPrompt);
+    if (system)
+      body.system = system;
+    const t = tools ? this.cachedTools(tools) : void 0;
+    if (t)
+      body.tools = t;
+    if (stream)
+      body.stream = true;
+    return body;
   }
   // Streaming completion with optional tools. Yields structured events so the
   // agent loop can render text deltas live AND collect full tool_use blocks
   // (which arrive as input_json_delta chunks that we re-assemble).
+  //
+  // Abort -> throws ProviderAbortError; idle/total timeout -> ProviderTimeoutError;
+  // non-2xx -> ProviderHttpError. In-stream errors and a stream that ends without
+  // message_stop come back as `{type:"error"}` events (no `stop` event follows).
   async *streamWithTools(systemPrompt, messages, tools, signal) {
-    var _a, _b;
-    const timeoutController = new AbortController();
-    const timeoutId = setTimeout(() => timeoutController.abort(), 12e4);
-    const onCallerAbort = () => timeoutController.abort();
-    if (signal) {
-      if (signal.aborted)
-        timeoutController.abort();
-      else
-        signal.addEventListener("abort", onCallerAbort, { once: true });
-    }
-    let response;
-    try {
-      response = await fetchWithRetry("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": this.apiKey,
-          "anthropic-version": "2023-06-01"
-        },
-        body: JSON.stringify({
-          model: this.model,
-          max_tokens: 4096,
-          system: systemPrompt,
-          messages,
-          tools,
-          stream: true
-        }),
-        signal: timeoutController.signal
-      }, { signal: timeoutController.signal });
-    } catch (err) {
-      clearTimeout(timeoutId);
-      signal == null ? void 0 : signal.removeEventListener("abort", onCallerAbort);
-      if (err.name === "AbortError") {
-        if (signal == null ? void 0 : signal.aborted)
-          throw err;
-        throw new Error("timeout");
-      }
-      throw err;
-    }
-    if (!response.ok) {
-      clearTimeout(timeoutId);
-      signal == null ? void 0 : signal.removeEventListener("abort", onCallerAbort);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-    const reader = (_a = response.body) == null ? void 0 : _a.getReader();
-    if (!reader) {
-      clearTimeout(timeoutId);
-      signal == null ? void 0 : signal.removeEventListener("abort", onCallerAbort);
-      return;
-    }
-    const decoder = new TextDecoder();
+    var _a;
+    const handle = await openStream({
+      url: CLAUDE_URL,
+      headers: this.headers(),
+      body: this.body(systemPrompt, messages, this.maxTokens(), tools, true),
+      signal,
+      timeouts: this.opts.timeouts,
+      maxRetries: this.opts.maxRetries
+    });
     const blocks = {};
     let stopReason = "end_turn";
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = (_b = lines.pop()) != null ? _b : "";
-        for (const line of lines) {
-          if (!line.startsWith("data: "))
-            continue;
-          const data = line.slice(6).trim();
-          if (!data || data === "[DONE]")
-            continue;
-          let evt;
+    let usage;
+    let sawStop = false;
+    const stats = newFrameStats();
+    const usageEvent = () => usage ? { type: "usage", usage } : void 0;
+    for await (const frame of readFrames(handle, "sse", stats)) {
+      if (frame.kind === "done")
+        break;
+      const evt = frame.json;
+      const type = evt.type;
+      if (type === "message_start") {
+        const u = claudeUsage((_a = evt.message) == null ? void 0 : _a.usage);
+        if (u)
+          usage = mergeUsage(usage, u);
+      } else if (type === "content_block_start") {
+        const idx = evt.index;
+        const cb = evt.content_block;
+        if (cb.type === "text") {
+          blocks[idx] = { type: "text", partialJson: "" };
+        } else if (cb.type === "tool_use") {
+          blocks[idx] = { type: "tool_use", id: cb.id, name: cb.name, partialJson: "" };
+        }
+      } else if (type === "content_block_delta") {
+        const idx = evt.index;
+        const delta = evt.delta;
+        const block = blocks[idx];
+        if (!block)
+          continue;
+        if (delta.type === "text_delta" && typeof delta.text === "string") {
+          yield { type: "text", text: delta.text };
+        } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
+          block.partialJson += delta.partial_json;
+        }
+      } else if (type === "content_block_stop") {
+        const idx = evt.index;
+        const block = blocks[idx];
+        if ((block == null ? void 0 : block.type) === "tool_use" && block.id && block.name) {
+          let input = {};
+          let ok = true;
           try {
-            evt = JSON.parse(data);
+            input = block.partialJson ? JSON.parse(block.partialJson) : {};
           } catch (e) {
-            continue;
+            ok = false;
           }
-          const type = evt.type;
-          if (type === "content_block_start") {
-            const idx = evt.index;
-            const cb = evt.content_block;
-            if (cb.type === "text") {
-              blocks[idx] = { type: "text", partialJson: "" };
-            } else if (cb.type === "tool_use") {
-              blocks[idx] = { type: "tool_use", id: cb.id, name: cb.name, partialJson: "" };
-            }
-          } else if (type === "content_block_delta") {
-            const idx = evt.index;
-            const delta = evt.delta;
-            const block = blocks[idx];
-            if (!block)
-              continue;
-            if (delta.type === "text_delta" && typeof delta.text === "string") {
-              yield { type: "text", text: delta.text };
-            } else if (delta.type === "input_json_delta" && typeof delta.partial_json === "string") {
-              block.partialJson += delta.partial_json;
-            }
-          } else if (type === "content_block_stop") {
-            const idx = evt.index;
-            const block = blocks[idx];
-            if ((block == null ? void 0 : block.type) === "tool_use" && block.id && block.name) {
-              let input = {};
-              try {
-                input = block.partialJson ? JSON.parse(block.partialJson) : {};
-              } catch (e) {
-              }
-              yield { type: "tool_use", id: block.id, name: block.name, input };
-            }
-            delete blocks[idx];
-          } else if (type === "message_delta") {
-            const delta = evt.delta;
-            if (delta == null ? void 0 : delta.stop_reason)
-              stopReason = delta.stop_reason;
-          } else if (type === "message_stop") {
-            yield { type: "stop", stopReason };
+          if (!ok) {
+            const u = usageEvent();
+            if (u)
+              yield u;
+            yield { type: "error", message: `The model's "${block.name}" tool call was cut off or malformed.` };
             return;
           }
+          yield { type: "tool_use", id: block.id, name: block.name, input };
         }
+        delete blocks[idx];
+      } else if (type === "message_delta") {
+        const delta = evt.delta;
+        if (delta == null ? void 0 : delta.stop_reason)
+          stopReason = delta.stop_reason;
+        const u = claudeUsage(evt.usage);
+        if (u)
+          usage = mergeUsage(usage, u);
+      } else if (type === "message_stop") {
+        sawStop = true;
+        const u = usageEvent();
+        if (u)
+          yield u;
+        yield { type: "stop", stopReason };
+        return;
+      } else if (type === "error") {
+        const e = streamErrorOf(evt);
+        const u = usageEvent();
+        if (u)
+          yield u;
+        yield { type: "error", message: e.code ? `${e.code}: ${e.message}` : e.message };
+        return;
       }
-    } finally {
-      clearTimeout(timeoutId);
-      signal == null ? void 0 : signal.removeEventListener("abort", onCallerAbort);
-      reader.releaseLock();
+    }
+    if (!sawStop) {
+      const u = usageEvent();
+      if (u)
+        yield u;
+      yield { type: "error", message: "The stream ended before the reply was complete." };
     }
   }
   // Non-streaming completion with optional tools. Kept for unit tests and as a
   // fallback path; the agent loop uses streamWithTools.
   async complete(systemPrompt, messages, tools, signal) {
-    const body = {
-      model: this.model,
-      max_tokens: 4096,
-      system: systemPrompt,
-      messages
-    };
-    if (tools && tools.length > 0)
-      body.tools = tools;
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": this.apiKey,
-        "anthropic-version": "2023-06-01"
+    const response = await fetchWithRetry(
+      CLAUDE_URL,
+      {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify(this.body(systemPrompt, messages, this.maxTokens(), tools, false))
       },
-      body: JSON.stringify(body),
-      signal
-    });
+      { signal, maxRetries: this.opts.maxRetries }
+    );
     if (!response.ok) {
       const errBody = await response.text();
-      throw { status: response.status, body: errBody };
+      throw new ProviderHttpError(response.status, errBody);
     }
     const json = await response.json();
     return { stopReason: json.stop_reason, content: json.content };
   }
   async *stream(request) {
-    var _a, _b, _c;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12e4);
-    let response;
-    try {
-      response = await fetchWithRetry("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": this.apiKey,
-          "anthropic-version": "2023-06-01"
-        },
-        body: JSON.stringify({
-          model: this.model,
-          max_tokens: 4096,
-          system: request.systemPrompt,
-          messages: request.messages ? request.messages.map((m) => ({ role: m.role, content: m.content })) : [{ role: "user", content: (_a = request.userMessage) != null ? _a : "" }],
-          stream: true
-        }),
-        signal: controller.signal
-      }, { signal: controller.signal });
-    } catch (err) {
-      clearTimeout(timeout);
-      if (err.name === "AbortError") {
-        throw new Error("timeout");
-      }
-      throw err;
-    }
-    if (!response.ok) {
-      clearTimeout(timeout);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-    const reader = (_b = response.body) == null ? void 0 : _b.getReader();
-    if (!reader) {
-      clearTimeout(timeout);
-      return;
-    }
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = (_c = lines.pop()) != null ? _c : "";
-        for (const line of lines) {
-          if (!line.startsWith("data: "))
-            continue;
-          const data = line.slice(6).trim();
-          if (data === "[DONE]")
-            return;
-          let parsed;
-          try {
-            parsed = JSON.parse(data);
-          } catch (e) {
-            continue;
-          }
-          const p = parsed;
-          if (p.type === "content_block_delta") {
-            const delta = p.delta;
-            if ((delta == null ? void 0 : delta.type) === "text_delta" && typeof delta.text === "string") {
-              yield delta.text;
-            }
-          }
+    let stopReason;
+    const parse = (json) => {
+      var _a;
+      const p = json;
+      switch (p.type) {
+        case "message_start": {
+          const usage = claudeUsage((_a = p.message) == null ? void 0 : _a.usage);
+          return usage ? { usage } : void 0;
         }
+        case "content_block_delta": {
+          const delta = p.delta;
+          if ((delta == null ? void 0 : delta.type) === "text_delta" && typeof delta.text === "string")
+            return { text: delta.text };
+          return void 0;
+        }
+        case "message_delta": {
+          const delta = p.delta;
+          if (delta == null ? void 0 : delta.stop_reason)
+            stopReason = delta.stop_reason;
+          const usage = claudeUsage(p.usage);
+          return usage ? { usage } : void 0;
+        }
+        case "message_stop":
+          return { stop: claudeStop(stopReason), terminal: true };
+        case "error":
+          return { error: streamErrorOf(p) };
+        default:
+          return void 0;
       }
-    } finally {
-      clearTimeout(timeout);
-      reader.releaseLock();
-    }
+    };
+    yield* runTextStream({
+      http: {
+        url: CLAUDE_URL,
+        headers: this.headers(),
+        body: this.body(
+          request.systemPrompt,
+          chatMessages(request),
+          this.maxTokens(request.maxOutputTokens),
+          void 0,
+          true
+        ),
+        signal: request.signal,
+        timeouts: this.opts.timeouts,
+        maxRetries: this.opts.maxRetries
+      },
+      format: "sse",
+      parse,
+      request
+    });
   }
 };
 
@@ -462,16 +957,26 @@ var BINARY_NAMES = {
   "codex-cli": "codex",
   "gemini-cli": "gemini"
 };
-var SHELL_METACHAR_RX = /[\s&|;<>$`"'(){}[\]\\]/;
+var CLI_LABELS = {
+  "claude-cli": "Claude Code CLI",
+  "codex-cli": "Codex CLI",
+  "gemini-cli": "Gemini CLI"
+};
+var INSTALL_HINTS = {
+  "claude-cli": "npm install -g @anthropic-ai/claude-code",
+  "codex-cli": "npm install -g @openai/codex",
+  "gemini-cli": "npm install -g @google/gemini-cli"
+};
+var MAX_CLI_PATH_LENGTH = 1024;
 var MODEL_NAME_RX = /^[a-zA-Z0-9._:\-/]{1,80}$/;
 function isSafeCliPath(path) {
   if (typeof path !== "string")
     return false;
   if (path.length === 0)
     return true;
-  if (path.length > 260)
+  if (path.length > MAX_CLI_PATH_LENGTH)
     return false;
-  return !SHELL_METACHAR_RX.test(path);
+  return !/[\0\r\n]/.test(path);
 }
 function isSafeModelName(model) {
   if (typeof model !== "string")
@@ -480,18 +985,18 @@ function isSafeModelName(model) {
     return true;
   return MODEL_NAME_RX.test(model);
 }
-function getChildProcess() {
-  const req = typeof require !== "undefined" ? require : window.require;
-  if (!req)
-    throw new Error("Node.js child_process is not available in this Obsidian build");
-  return req("child_process");
-}
 function nodeRequire() {
   var _a;
   if (typeof require !== "undefined")
     return require;
-  const w = window;
+  const w = typeof window !== "undefined" ? window : {};
   return (_a = w.require) != null ? _a : null;
+}
+function getChildProcess() {
+  const req = nodeRequire();
+  if (!req)
+    throw new Error("Node.js child_process is not available in this Obsidian build");
+  return req("child_process");
 }
 function binaryExistsOnPath(name) {
   const req = nodeRequire();
@@ -513,7 +1018,7 @@ function binaryExistsOnPath(name) {
   }
 }
 function resolveBinary(binary) {
-  var _a, _b, _c;
+  var _a, _b, _c, _d;
   const req = nodeRequire();
   if (!req)
     return binary;
@@ -541,8 +1046,8 @@ function resolveBinary(binary) {
   if (typeof process === "undefined")
     return binary;
   const pathSep = process.platform === "win32" ? ";" : ":";
-  const dirs = ((_b = process.env.PATH) != null ? _b : "").split(pathSep).filter(Boolean);
-  const exts = process.platform === "win32" ? ((_c = process.env.PATHEXT) != null ? _c : ".COM;.EXE;.BAT;.CMD").split(";") : [""];
+  const dirs = ((_c = (_b = process.env.PATH) != null ? _b : process.env.Path) != null ? _c : "").split(pathSep).filter(Boolean);
+  const exts = process.platform === "win32" ? ((_d = process.env.PATHEXT) != null ? _d : ".COM;.EXE;.BAT;.CMD").split(";") : [""];
   for (const dir of dirs) {
     for (const ext of exts) {
       const candidate = path.join(dir, binary + ext);
@@ -555,726 +1060,1928 @@ function resolveBinary(binary) {
   }
   return binary;
 }
+var ROLE_LINE_RX = /^([ \t]*)(human|assistant)([ \t]*):/gim;
+var SYSTEM_TAG_RX = /<(\/?)(system)>/gi;
+function neutraliseTranscriptMarkers(text) {
+  return text.replace(ROLE_LINE_RX, "$1\\$2$3:").replace(SYSTEM_TAG_RX, "<\\$1$2>");
+}
 function buildPrompt(req) {
-  const lines = [];
+  var _a;
+  const parts = [];
   if (req.systemPrompt) {
-    lines.push(`<system>
-${req.systemPrompt}
+    parts.push(`<system>
+${neutraliseTranscriptMarkers(req.systemPrompt)}
 </system>`);
   }
-  if (req.messages && req.messages.length > 0) {
-    for (const m of req.messages) {
-      const tag = m.role === "user" ? "Human" : "Assistant";
-      lines.push(`
-${tag}: ${m.content}`);
-    }
-  } else if (req.userMessage) {
-    lines.push(`
-Human: ${req.userMessage}`);
+  const turns = req.messages && req.messages.length > 0 ? req.messages : req.userMessage ? [{ role: "user", content: req.userMessage }] : [];
+  for (const m of turns) {
+    const tag = m.role === "user" ? "Human" : "Assistant";
+    parts.push(`
+
+${tag}: ${neutraliseTranscriptMarkers((_a = m.content) != null ? _a : "")}`);
   }
-  return lines.join("");
+  if (turns.length > 0 && turns[turns.length - 1].role === "user") {
+    parts.push("\n\nAssistant:");
+  }
+  return parts.join("");
 }
-function buildArgs(kind, model) {
+var CLAUDE_WRITE_TOOLS = ["Edit", "MultiEdit", "Write", "NotebookEdit"];
+var CLAUDE_ALWAYS_DENIED = ["Bash", "WebFetch", "WebSearch"];
+function claudeDeniedTools(allowWrites) {
+  return allowWrites ? [...CLAUDE_ALWAYS_DENIED] : [...CLAUDE_ALWAYS_DENIED, ...CLAUDE_WRITE_TOOLS];
+}
+function buildArgs(kind, model, allowWrites = false) {
   switch (kind) {
     case "claude-cli":
-      return ["-p", ...model ? ["--model", model] : [], "--output-format", "text"];
+      return [
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--include-partial-messages",
+        "--permission-mode",
+        allowWrites ? "acceptEdits" : "default",
+        "--disallowedTools",
+        claudeDeniedTools(allowWrites).join(","),
+        "--strict-mcp-config",
+        "--setting-sources",
+        "user",
+        ...model ? ["--model", model] : []
+      ];
     case "codex-cli":
       return [
         "exec",
         "--skip-git-repo-check",
         "--json",
         "--sandbox",
-        "read-only",
+        allowWrites ? "workspace-write" : "read-only",
         ...model ? ["--model", model] : []
       ];
     case "gemini-cli":
-      return ["-p", ...model ? ["--model", model] : []];
+      return [
+        "-p",
+        "--approval-mode",
+        allowWrites ? "auto_edit" : "default",
+        ...model ? ["--model", model] : []
+      ];
   }
 }
+var BASE_ENV_NAMES = /* @__PURE__ */ new Set([
+  // POSIX basics
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "TERM",
+  "LANG",
+  "LANGUAGE",
+  "TZ",
+  // Proxies and TLS trust (corporate networks)
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  // Node version managers whose shims need their home dir
+  "NVM_DIR",
+  "NVM_BIN",
+  "VOLTA_HOME",
+  "ASDF_DIR",
+  "ASDF_DATA_DIR",
+  // Windows basics
+  "SYSTEMROOT",
+  "SYSTEMDRIVE",
+  "WINDIR",
+  "COMSPEC",
+  "PATHEXT",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "HOMEDRIVE",
+  "HOMEPATH",
+  "PROGRAMDATA",
+  "PROGRAMFILES",
+  "PROGRAMFILES(X86)",
+  "PROGRAMW6432",
+  "COMMONPROGRAMFILES",
+  "COMMONPROGRAMFILES(X86)",
+  "ALLUSERSPROFILE",
+  "PUBLIC",
+  "OS",
+  "PROCESSOR_ARCHITECTURE",
+  "NUMBER_OF_PROCESSORS",
+  "USERNAME",
+  "USERDOMAIN",
+  "COMPUTERNAME"
+]);
+var BASE_ENV_PREFIXES = ["LC_", "XDG_"];
+function cliEnvRule(kind, env) {
+  const has = (n) => Object.keys(env).some((k) => k.toUpperCase() === n && !!env[k]);
+  switch (kind) {
+    case "claude-cli": {
+      const names = ["CLAUDE_CONFIG_DIR"];
+      const prefixes = ["ANTHROPIC_", "CLAUDE_CODE_"];
+      if (has("CLAUDE_CODE_USE_BEDROCK"))
+        prefixes.push("AWS_");
+      if (has("CLAUDE_CODE_USE_VERTEX")) {
+        names.push("CLOUD_ML_REGION", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT");
+        prefixes.push("VERTEX_REGION_");
+      }
+      return { names, prefixes };
+    }
+    case "codex-cli":
+      return { names: [], prefixes: ["OPENAI_", "CODEX_"] };
+    case "gemini-cli":
+      return {
+        names: ["GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION", "GOOGLE_APPLICATION_CREDENTIALS"],
+        prefixes: ["GEMINI_", "GOOGLE_GENAI_"]
+      };
+  }
+}
+function buildChildEnv(kind, source, opts = {}) {
+  var _a, _b;
+  const rule = cliEnvRule(kind, source);
+  const names = /* @__PURE__ */ new Set([...BASE_ENV_NAMES, ...rule.names]);
+  const prefixes = [...BASE_ENV_PREFIXES, ...rule.prefixes];
+  const out = {};
+  for (const key of Object.keys(source)) {
+    const value = source[key];
+    if (typeof value !== "string")
+      continue;
+    const upper = key.toUpperCase();
+    if (names.has(upper) || prefixes.some((p) => upper.startsWith(p)))
+      out[key] = value;
+  }
+  if (opts.binaryDir) {
+    const sep = opts.platform === "win32" ? ";" : ":";
+    const pathKey = (_a = Object.keys(out).find((k) => k.toUpperCase() === "PATH")) != null ? _a : "PATH";
+    const current = (_b = out[pathKey]) != null ? _b : "";
+    const parts = current.split(sep).filter(Boolean);
+    if (!parts.includes(opts.binaryDir))
+      out[pathKey] = [opts.binaryDir, ...parts].join(sep);
+  }
+  out.NO_COLOR = "1";
+  if (kind === "claude-cli" && opts.maxOutputTokens && Number.isInteger(opts.maxOutputTokens) && opts.maxOutputTokens > 0) {
+    out.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(opts.maxOutputTokens);
+  }
+  return out;
+}
+var CMD_META_RX = /([()\][%!^"`<>&|;, *?])/g;
+function escapeCmdArgument(arg, doubleEscape = false) {
+  let a = String(arg);
+  a = a.replace(/(?=(\\+?)?)\1"/g, '$1$1\\"');
+  a = a.replace(/(?=(\\+?)?)\1$/, "$1$1");
+  a = `"${a}"`;
+  a = a.replace(CMD_META_RX, "^$1");
+  if (doubleEscape)
+    a = a.replace(CMD_META_RX, "^$1");
+  return a;
+}
+function escapeCmdCommand(command) {
+  return command.replace(CMD_META_RX, "^$1");
+}
+function isWindowsShim(file) {
+  return /\.(cmd|bat)$/i.test(file);
+}
+function buildWindowsShimInvocation(shimPath, args, comspec = "cmd.exe") {
+  if (/["%\0\r\n]/.test(shimPath)) {
+    throw new Error('CLI path contains a character that cannot be passed safely to cmd.exe (" or %).');
+  }
+  const command = shimPath.replace(/\//g, "\\");
+  const doubleEscape = /node_modules[\\/]\.bin[\\/][^\\/]+\.cmd$/i.test(command);
+  const line = [escapeCmdCommand(command), ...args.map((a) => escapeCmdArgument(a, doubleEscape))].join(" ");
+  return { file: comspec, args: ["/d", "/s", "/c", `"${line}"`], windowsVerbatimArguments: true };
+}
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var str = (v) => typeof v === "string" ? v : void 0;
+var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+function lineSplitter(onLine) {
+  let buf = "";
+  return {
+    push(chunk) {
+      buf += chunk;
+      let nl;
+      while ((nl = buf.indexOf("\n")) !== -1) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        onLine(line);
+      }
+    },
+    flush() {
+      if (buf.length > 0) {
+        const rest = buf;
+        buf = "";
+        onLine(rest);
+      }
+    }
+  };
+}
+function parseJsonLine(line) {
+  const t = line.trim();
+  if (!t.startsWith("{"))
+    return null;
+  try {
+    const v = JSON.parse(t);
+    return isObj(v) ? v : null;
+  } catch (e) {
+    return null;
+  }
+}
+function createPlainTextParser() {
+  return {
+    push: (chunk) => chunk ? [chunk] : [],
+    flush: () => [],
+    fatalError: () => void 0,
+    diagnostics: () => [],
+    usage: () => void 0,
+    stopReason: () => void 0
+  };
+}
+function createClaudeStreamJsonParser() {
+  let out = [];
+  let emitted = false;
+  let sawDeltas = false;
+  let needSeparator = false;
+  let finalResult;
+  let fatal;
+  let usage;
+  let stop;
+  const emit = (text) => {
+    if (!text)
+      return;
+    if (needSeparator && emitted)
+      out.push("\n\n");
+    needSeparator = false;
+    out.push(text);
+    emitted = true;
+  };
+  const onLine = (line) => {
+    var _a;
+    if (!line.trim())
+      return;
+    const evt = parseJsonLine(line);
+    if (!evt) {
+      emit(line + "\n");
+      return;
+    }
+    const type = str(evt.type);
+    if (type === "stream_event" && isObj(evt.event)) {
+      const e = evt.event;
+      const et = str(e.type);
+      if (et === "message_start") {
+        needSeparator = emitted;
+      } else if (et === "content_block_delta" && isObj(e.delta) && e.delta.type === "text_delta") {
+        const t = str(e.delta.text);
+        if (t) {
+          sawDeltas = true;
+          emit(t);
+        }
+      } else if (et === "message_delta" && isObj(e.delta)) {
+        const sr = str(e.delta.stop_reason);
+        if (sr)
+          stop = sr === "max_tokens" ? "max_tokens" : "complete";
+      }
+    } else if (type === "assistant" && isObj(evt.message)) {
+      const msg = evt.message;
+      const sr = str(msg.stop_reason);
+      if (sr)
+        stop = sr === "max_tokens" ? "max_tokens" : "complete";
+      if (sawDeltas)
+        return;
+      const content = Array.isArray(msg.content) ? msg.content : [];
+      const text = content.filter((b) => isObj(b) && b.type === "text").map((b) => {
+        var _a2;
+        return (_a2 = str(b.text)) != null ? _a2 : "";
+      }).join("");
+      if (text) {
+        needSeparator = emitted;
+        emit(text);
+      }
+    } else if (type === "result") {
+      const u = evt.usage;
+      if (isObj(u)) {
+        usage = {
+          inputTokens: num(u.input_tokens),
+          outputTokens: num(u.output_tokens),
+          cacheReadTokens: num(u.cache_read_input_tokens),
+          cacheWriteTokens: num(u.cache_creation_input_tokens)
+        };
+      }
+      const subtype = (_a = str(evt.subtype)) != null ? _a : "";
+      if (evt.is_error === true || subtype.startsWith("error")) {
+        fatal = str(evt.result) || subtype || "the CLI reported an error";
+      } else {
+        finalResult = str(evt.result);
+      }
+    }
+  };
+  const split = lineSplitter(onLine);
+  const drain = () => {
+    const o = out;
+    out = [];
+    return o;
+  };
+  return {
+    push(chunk) {
+      split.push(chunk);
+      return drain();
+    },
+    flush() {
+      split.flush();
+      if (!emitted && finalResult)
+        emit(finalResult);
+      return drain();
+    },
+    fatalError: () => fatal,
+    diagnostics: () => [],
+    usage: () => usage,
+    stopReason: () => stop
+  };
+}
+var CODEX_MESSAGE_TYPES = /* @__PURE__ */ new Set(["agent_message", "assistant_message"]);
+function createCodexJsonParser() {
+  let out = [];
+  let emitted = false;
+  let needSeparator = false;
+  let currentDeltaItem = null;
+  const deltaItems = /* @__PURE__ */ new Set();
+  let legacyDeltaOpen = false;
+  let fallback;
+  let fatal;
+  const diags = [];
+  let usage;
+  const emit = (text) => {
+    if (!text)
+      return;
+    if (needSeparator && emitted)
+      out.push("\n\n");
+    needSeparator = false;
+    out.push(text);
+    emitted = true;
+  };
+  const startMessage = () => {
+    needSeparator = emitted;
+  };
+  const onLine = (line) => {
+    var _a, _b, _c, _d, _e;
+    const evt = parseJsonLine(line);
+    if (!evt)
+      return;
+    const type = str(evt.type);
+    const item = isObj(evt.item) ? evt.item : void 0;
+    const itemType = item ? str(item.type) : void 0;
+    const itemId = item ? (_a = str(item.id)) != null ? _a : "" : "";
+    if (type === "item.delta" && item && itemType && CODEX_MESSAGE_TYPES.has(itemType)) {
+      const d = (_b = str(item.delta)) != null ? _b : str(evt.delta);
+      if (d) {
+        if (currentDeltaItem !== itemId) {
+          startMessage();
+          currentDeltaItem = itemId;
+        }
+        deltaItems.add(itemId);
+        emit(d);
+      }
+      return;
+    }
+    if (type === "item.completed" && item && itemType && CODEX_MESSAGE_TYPES.has(itemType)) {
+      const t = str(item.text);
+      if (t && !deltaItems.has(itemId)) {
+        startMessage();
+        emit(t);
+      }
+      currentDeltaItem = null;
+      return;
+    }
+    if (type === "item.completed" && itemType === "error") {
+      const m = item ? str(item.message) : void 0;
+      if (m)
+        diags.push(m);
+      return;
+    }
+    if (type === "turn.completed" && isObj(evt.usage)) {
+      usage = {
+        inputTokens: num(evt.usage.input_tokens),
+        outputTokens: num(evt.usage.output_tokens),
+        cacheReadTokens: num(evt.usage.cached_input_tokens)
+      };
+      return;
+    }
+    if (type === "turn.failed") {
+      fatal = (_c = isObj(evt.error) ? str(evt.error.message) : void 0) != null ? _c : "the turn failed";
+      return;
+    }
+    if (type === "error") {
+      const m = (_d = str(evt.message)) != null ? _d : isObj(evt.msg) ? str(evt.msg.message) : void 0;
+      if (m)
+        diags.push(m);
+      return;
+    }
+    if (isObj(evt.msg)) {
+      const m = evt.msg;
+      const mt = str(m.type);
+      if (mt === "agent_message_delta") {
+        const d = str(m.delta);
+        if (d) {
+          if (!legacyDeltaOpen) {
+            startMessage();
+            legacyDeltaOpen = true;
+          }
+          emit(d);
+        }
+      } else if (mt === "agent_message") {
+        const t = str(m.message);
+        if (legacyDeltaOpen)
+          legacyDeltaOpen = false;
+        else if (t) {
+          startMessage();
+          emit(t);
+        }
+      } else if (mt === "task_complete") {
+        const t = str(m.last_agent_message);
+        if (t)
+          fallback = t;
+      } else if (mt === "error") {
+        const t = str(m.message);
+        if (t)
+          diags.push(t);
+      }
+      return;
+    }
+    if (item && itemType && /message/i.test(itemType) && !/reasoning/i.test(itemType)) {
+      const t = (_e = str(item.text)) != null ? _e : str(item.message);
+      if (t)
+        fallback = t;
+    } else {
+      const t = str(evt.last_agent_message);
+      if (t)
+        fallback = t;
+    }
+  };
+  const split = lineSplitter(onLine);
+  const drain = () => {
+    const o = out;
+    out = [];
+    return o;
+  };
+  return {
+    push(chunk) {
+      split.push(chunk);
+      return drain();
+    },
+    flush() {
+      split.flush();
+      if (!emitted && fallback)
+        emit(fallback);
+      return drain();
+    },
+    fatalError: () => fatal,
+    diagnostics: () => diags,
+    usage: () => usage,
+    stopReason: () => void 0
+  };
+}
+function createOutputParser(kind) {
+  switch (kind) {
+    case "claude-cli":
+      return createClaudeStreamJsonParser();
+    case "codex-cli":
+      return createCodexJsonParser();
+    case "gemini-cli":
+      return createPlainTextParser();
+  }
+}
+var SECRET_RX = /\b(sk-[A-Za-z0-9_-]{8,}|sk-ant-[A-Za-z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|xai-[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{20,})\b/g;
+var BEARER_RX = /(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
+var STDERR_TAIL_CHARS = 600;
+function redactSecrets(text) {
+  return text.replace(SECRET_RX, "[redacted]").replace(BEARER_RX, "$1[redacted]");
+}
+function stderrTail(stderr, max = STDERR_TAIL_CHARS) {
+  const cleaned = stderr.split(/\r?\n/).filter((l) => !l.includes("Reading prompt from stdin")).join("\n").trim();
+  const tail = cleaned.length > max ? "\u2026" + cleaned.slice(cleaned.length - max) : cleaned;
+  return redactSecrets(tail);
+}
+var UNKNOWN_OPTION_RX = /unknown option|unrecognized option|unknown argument|unexpected argument|invalid value for/i;
+var DEFAULT_IDLE_TIMEOUT_MS2 = 18e4;
+var DEFAULT_TOTAL_TIMEOUT_MS2 = 9e5;
+var DEFAULT_KILL_GRACE_MS = 3e3;
+function abortError() {
+  const e = new Error("The operation was aborted.");
+  e.name = "AbortError";
+  return e;
+}
+function dirOf(file) {
+  const i = Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"));
+  return i > 0 ? file.slice(0, i) : void 0;
+}
 var CliProvider = class {
-  constructor(kind, model, cliPath, cwd) {
+  constructor(kind, model, cliPath, cwd, allowWrites = false, options = {}) {
     this.kind = kind;
     this.model = model;
     this.cliPath = cliPath;
     this.cwd = cwd;
+    this.allowWrites = allowWrites;
+    this.options = options;
   }
   async *stream(request) {
+    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q, _r;
+    const label = CLI_LABELS[this.kind];
+    const signal = request.signal;
+    let stopReported = false;
+    const reportStop = (info) => {
+      var _a2;
+      if (stopReported)
+        return;
+      stopReported = true;
+      try {
+        (_a2 = request.onStop) == null ? void 0 : _a2.call(request, info);
+      } catch (e) {
+      }
+    };
+    const fail = (body) => {
+      reportStop({ reason: "error", message: body });
+      return { status: 0, body };
+    };
+    if (signal == null ? void 0 : signal.aborted) {
+      reportStop({ reason: "aborted" });
+      throw abortError();
+    }
     let cp;
     try {
-      cp = getChildProcess();
-    } catch (err) {
-      throw { status: 0, body: err.message };
+      cp = (_a = this.options.childProcess) != null ? _a : getChildProcess();
+    } catch (err2) {
+      throw fail(err2.message);
     }
     if (!isSafeCliPath(this.cliPath)) {
-      throw {
-        status: 0,
-        body: `Unsafe CLI path "${this.cliPath}" \u2014 must not contain spaces or shell metacharacters. Configure in Settings \u2192 ogstack.`
-      };
+      throw fail(`Invalid CLI path \u2014 it must be a single line under ${MAX_CLI_PATH_LENGTH} characters. Configure in Settings \u2192 ogstack.`);
     }
     if (!isSafeModelName(this.model)) {
-      throw {
-        status: 0,
-        body: `Unsafe model name "${this.model}" \u2014 allowed: letters, digits, ._:-/`
-      };
+      throw fail(`Unsafe model name "${this.model}" \u2014 allowed: letters, digits, ._:-/`);
     }
+    const platform = (_b = this.options.platform) != null ? _b : typeof process !== "undefined" ? process.platform : "";
+    const resolve = (_c = this.options.resolveBinary) != null ? _c : resolveBinary;
+    const exists = (_d = this.options.binaryExists) != null ? _d : (resolved) => binaryExistsOnPath(resolved);
     const requestedName = this.cliPath || BINARY_NAMES[this.kind];
-    const binary = resolveBinary(requestedName);
+    const binary = resolve(requestedName);
     const isBareName = !requestedName.includes("/") && !requestedName.includes("\\");
     const looksUnresolved = isBareName && binary === requestedName;
-    if (looksUnresolved && !binaryExistsOnPath(requestedName)) {
-      throw {
-        status: 0,
-        body: `Could not find "${requestedName}" on PATH. 
+    if (looksUnresolved && !exists(binary, requestedName)) {
+      throw fail(
+        `Could not find "${requestedName}" on PATH. 
 
-\u2022 Install: run \`npm install -g @openai/codex\` (or the CLI's installer) in your terminal.
+\u2022 Install: run \`${INSTALL_HINTS[this.kind]}\` (or the CLI's own installer) in your terminal.
 \u2022 Verify: \`${requestedName} --version\` should work in a fresh terminal.
 \u2022 Already installed? Quit and reopen Obsidian \u2014 GUI apps cache PATH at launch on Windows/macOS, so a newly-installed CLI isn't visible until you restart.
 \u2022 Custom location: set the absolute path in Settings \u2192 ogstack \u2192 CLI binary path.`
-      };
+      );
     }
-    const args = buildArgs(this.kind, this.model);
+    const cliArgs = buildArgs(this.kind, this.model, this.allowWrites);
     const prompt = buildPrompt(request);
+    const isWin = platform === "win32";
+    let file = binary;
+    let args = cliArgs;
+    const spawnOpts = {
+      // shell:false (explicit): argv goes straight to the OS, no shell parsing.
+      shell: false,
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+      // POSIX: own process group, so a kill reaches tools the CLI started.
+      detached: !isWin,
+      env: buildChildEnv(this.kind, (_e = this.options.env) != null ? _e : typeof process !== "undefined" ? process.env : {}, {
+        platform,
+        binaryDir: binary === requestedName && isBareName ? void 0 : dirOf(binary),
+        maxOutputTokens: request.maxOutputTokens
+      })
+    };
+    if (this.cwd)
+      spawnOpts.cwd = this.cwd;
+    if (isWin && isWindowsShim(binary)) {
+      try {
+        const srcEnv = (_f = this.options.env) != null ? _f : typeof process !== "undefined" ? process.env : {};
+        const comspecKey = Object.keys(srcEnv).find((k) => k.toUpperCase() === "COMSPEC");
+        const comspec = comspecKey ? srcEnv[comspecKey] : void 0;
+        const inv = buildWindowsShimInvocation(binary, cliArgs, comspec || "cmd.exe");
+        file = inv.file;
+        args = inv.args;
+        spawnOpts.windowsVerbatimArguments = true;
+      } catch (err2) {
+        throw fail(err2.message);
+      }
+    }
     let proc;
     try {
-      const spawnOpts = {};
-      if (this.cwd)
-        spawnOpts.cwd = this.cwd;
-      proc = cp.spawn(binary, args, spawnOpts);
-    } catch (err) {
-      throw { status: 0, body: `Failed to spawn ${binary}: ${err.message}. Run \`${binary} --version\` in your terminal to verify the CLI is installed.` };
+      proc = cp.spawn(file, args, spawnOpts);
+    } catch (err2) {
+      throw fail(`Failed to start ${label}: ${err2.message}. Run \`${requestedName} --version\` in your terminal to verify the CLI is installed.`);
     }
-    try {
-      proc.stdin.write(prompt);
-      proc.stdin.end();
-    } catch (err) {
-      throw { status: 0, body: `Failed to send prompt to ${binary}: ${err.message}` };
-    }
+    const parser = createOutputParser(this.kind);
     const queue = [];
-    let finished = false;
-    let errorMsg = "";
+    let done = false;
+    let closed = false;
+    let aborted = false;
+    let timedOut = null;
+    let spawnError = null;
+    let exitCode = null;
+    let exitSignal = null;
+    let stderr = "";
     let resolver = null;
     const wake = () => {
-      resolver == null ? void 0 : resolver();
+      const r = resolver;
       resolver = null;
+      r == null ? void 0 : r();
     };
-    const useJsonl = this.kind === "codex-cli";
-    let jsonlBuffer = "";
-    let emittedFromDeltas = false;
-    let lastFullAgentMessage = "";
-    const handleJsonlLine = (line) => {
-      var _a, _b, _c;
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith("{"))
+    const processKill = (_g = this.options.processKill) != null ? _g : (pid, sig) => {
+      process.kill(pid, sig);
+    };
+    const killTree = (sig) => {
+      const pid = proc.pid;
+      if (isWin && typeof pid === "number") {
+        try {
+          const k = cp.spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { shell: false, windowsHide: true, stdio: "ignore" });
+          k.on("error", () => {
+            try {
+              proc.kill();
+            } catch (e) {
+            }
+          });
+        } catch (e) {
+          try {
+            proc.kill();
+          } catch (e2) {
+          }
+        }
         return;
-      let evt;
+      }
+      if (typeof pid === "number") {
+        try {
+          processKill(-pid, sig);
+          return;
+        } catch (e) {
+        }
+      }
       try {
-        evt = JSON.parse(trimmed);
+        proc.kill(sig);
       } catch (e) {
-        return;
-      }
-      if (evt.type === "item.delta" && ((_a = evt.item) == null ? void 0 : _a.type) === "agent_message" && typeof evt.item.delta === "string") {
-        emittedFromDeltas = true;
-        queue.push(evt.item.delta);
-        wake();
-      } else if (evt.type === "item.completed" && ((_b = evt.item) == null ? void 0 : _b.type) === "agent_message" && typeof evt.item.text === "string") {
-        lastFullAgentMessage = evt.item.text;
-      } else if (evt.type === "error" && ((_c = evt.msg) == null ? void 0 : _c.message)) {
-        errorMsg += evt.msg.message + "\n";
       }
     };
-    proc.stdout.on("data", (chunk) => {
-      const text = chunk.toString("utf8");
-      if (!useJsonl) {
-        queue.push(text);
-        wake();
+    let graceTimer = null;
+    let terminating = false;
+    const terminate = () => {
+      var _a2;
+      if (closed || terminating)
         return;
-      }
-      jsonlBuffer += text;
-      let nl;
-      while ((nl = jsonlBuffer.indexOf("\n")) !== -1) {
-        const line = jsonlBuffer.slice(0, nl);
-        jsonlBuffer = jsonlBuffer.slice(nl + 1);
-        handleJsonlLine(line);
-      }
-    });
-    proc.stdout.on("end", () => {
-      if (useJsonl) {
-        if (jsonlBuffer.trim().length > 0) {
-          handleJsonlLine(jsonlBuffer);
-          jsonlBuffer = "";
-        }
-        if (!emittedFromDeltas && lastFullAgentMessage) {
-          queue.push(lastFullAgentMessage);
-        }
-      }
-      finished = true;
+      terminating = true;
+      killTree("SIGTERM");
+      graceTimer = setTimeout(() => {
+        if (!closed)
+          killTree("SIGKILL");
+      }, (_a2 = this.options.killGraceMs) != null ? _a2 : DEFAULT_KILL_GRACE_MS);
+    };
+    const idleMs = (_h = this.options.idleTimeoutMs) != null ? _h : DEFAULT_IDLE_TIMEOUT_MS2;
+    const totalMs = (_i = this.options.totalTimeoutMs) != null ? _i : DEFAULT_TOTAL_TIMEOUT_MS2;
+    let idleTimer = null;
+    const onTimeout = (msg) => {
+      if (done)
+        return;
+      timedOut = msg;
+      terminate();
+      done = true;
+      wake();
+    };
+    const resetIdle = () => {
+      if (idleTimer)
+        clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => onTimeout(`${label} produced no output for ${Math.round(idleMs / 1e3)}s and was stopped.`), idleMs);
+    };
+    const totalTimer = setTimeout(() => onTimeout(`${label} ran longer than ${Math.round(totalMs / 1e3)}s and was stopped.`), totalMs);
+    resetIdle();
+    const onAbort = () => {
+      if (done && closed)
+        return;
+      aborted = true;
+      terminate();
+      done = true;
+      wake();
+    };
+    signal == null ? void 0 : signal.addEventListener("abort", onAbort, { once: true });
+    (_j = proc.stdout) == null ? void 0 : _j.on("data", (chunk) => {
+      resetIdle();
+      for (const t of parser.push(String(chunk)))
+        queue.push(t);
       wake();
     });
-    proc.stderr.on("data", (chunk) => {
-      const text = chunk.toString("utf8");
-      const cleaned = text.split("\n").filter((l) => !l.includes("Reading prompt from stdin")).join("\n");
-      errorMsg += cleaned;
+    (_k = proc.stdout) == null ? void 0 : _k.on("error", () => {
     });
-    proc.on("exit", (code) => {
-      finished = true;
-      if (typeof code === "number" && code !== 0 && !errorMsg) {
-        errorMsg = `${binary} exited with code ${code}`;
-      }
+    (_l = proc.stderr) == null ? void 0 : _l.on("data", (chunk) => {
+      resetIdle();
+      stderr += String(chunk);
+      if (stderr.length > 16384)
+        stderr = stderr.slice(stderr.length - 8192);
+    });
+    (_m = proc.stderr) == null ? void 0 : _m.on("error", () => {
+    });
+    (_n = proc.stdin) == null ? void 0 : _n.on("error", () => {
+    });
+    proc.on("error", (err2) => {
+      var _a2;
+      spawnError = (_a2 = err2 == null ? void 0 : err2.message) != null ? _a2 : String(err2);
+      done = true;
       wake();
     });
-    proc.on("error", (err) => {
-      errorMsg = err.message;
-      finished = true;
+    proc.on("close", (code, sig) => {
+      closed = true;
+      if (graceTimer)
+        clearTimeout(graceTimer);
+      exitCode = typeof code === "number" ? code : null;
+      exitSignal = typeof sig === "string" ? sig : null;
+      for (const t of parser.flush())
+        queue.push(t);
+      done = true;
       wake();
     });
+    try {
+      (_o = proc.stdin) == null ? void 0 : _o.write(prompt);
+      (_p = proc.stdin) == null ? void 0 : _p.end();
+    } catch (e) {
+    }
     let yieldedAnything = false;
+    let finishedNormally = false;
     try {
       while (true) {
+        if (aborted)
+          break;
         if (queue.length > 0) {
+          const next = queue.shift();
+          if (next.length === 0)
+            continue;
           yieldedAnything = true;
-          yield queue.shift();
+          yield next;
           continue;
         }
-        if (finished) {
-          if (!yieldedAnything && errorMsg.trim().length > 0) {
-            throw { status: 0, body: errorMsg.trim() };
-          }
-          return;
-        }
-        await new Promise((resolve) => {
-          resolver = resolve;
+        if (done)
+          break;
+        await new Promise((r) => {
+          resolver = r;
         });
       }
-    } finally {
-      try {
-        proc.kill();
-      } catch (e) {
+      if (aborted) {
+        reportStop({ reason: "aborted" });
+        throw abortError();
       }
+      const tail = stderrTail(stderr);
+      const withTail = (msg) => tail ? `${msg}
+
+${tail}` : msg;
+      if (timedOut)
+        throw fail(withTail(timedOut));
+      if (spawnError) {
+        throw fail(`Failed to start ${label}: ${redactSecrets(spawnError)}. Run \`${requestedName} --version\` in your terminal to verify the CLI is installed.`);
+      }
+      if (exitSignal || exitCode !== null && exitCode !== 0) {
+        const how = exitSignal ? `was stopped by ${exitSignal}` : `exited with code ${exitCode}`;
+        let msg = `${label} ${how}${yieldedAnything ? " before finishing its reply" : ""}.`;
+        const inBand2 = parser.fatalError();
+        if (inBand2)
+          msg += ` ${redactSecrets(inBand2)}`;
+        if (UNKNOWN_OPTION_RX.test(stderr)) {
+          msg += ` It may be too old for the safety flags ogstack passes \u2014 update it and try again.`;
+        }
+        throw fail(withTail(msg));
+      }
+      const inBand = parser.fatalError();
+      if (inBand)
+        throw fail(withTail(`${label} reported an error: ${redactSecrets(inBand)}`));
+      if (!yieldedAnything) {
+        const diag = parser.diagnostics().slice(-3).map(redactSecrets).join("\n");
+        throw fail(withTail(`${label} finished without a reply.${diag ? `
+
+${diag}` : ""}`));
+      }
+      const usage = parser.usage();
+      if (usage) {
+        try {
+          (_q = request.onUsage) == null ? void 0 : _q.call(request, usage);
+        } catch (e) {
+        }
+      }
+      reportStop({ reason: (_r = parser.stopReason()) != null ? _r : "complete" });
+      finishedNormally = true;
+    } finally {
+      if (idleTimer)
+        clearTimeout(idleTimer);
+      clearTimeout(totalTimer);
+      signal == null ? void 0 : signal.removeEventListener("abort", onAbort);
+      if (!closed)
+        terminate();
+      if (!finishedNormally && !stopReported)
+        reportStop({ reason: "aborted" });
     }
   }
 };
 
 // src/providers/gemini.ts
+var BLOCKED_FINISH = /* @__PURE__ */ new Set([
+  "SAFETY",
+  "RECITATION",
+  "BLOCKLIST",
+  "PROHIBITED_CONTENT",
+  "SPII",
+  "IMAGE_SAFETY",
+  "LANGUAGE",
+  "MALFORMED_FUNCTION_CALL"
+]);
+function geminiStop(finish) {
+  if (finish === "STOP")
+    return { reason: "complete" };
+  if (finish === "MAX_TOKENS") {
+    return { reason: "max_tokens", message: "The reply hit the output token limit and was cut off." };
+  }
+  if (BLOCKED_FINISH.has(finish)) {
+    return { reason: "error", message: `Gemini stopped the reply (${finish}). Try rephrasing, or use a different model.` };
+  }
+  return { reason: "unknown", message: `Unrecognised finish reason "${finish}".` };
+}
+function parseGeminiChunk(json) {
+  var _a, _b, _c;
+  const p = json;
+  const out = {};
+  const topError = p.error;
+  if (topError && typeof topError === "object") {
+    return { error: { message: topError.message || "The provider reported an error.", code: topError.status } };
+  }
+  const block = (_a = p.promptFeedback) == null ? void 0 : _a.blockReason;
+  if (block) {
+    return { error: { message: `Gemini blocked the prompt (${block}). Try rephrasing, or use a different model.`, code: block } };
+  }
+  const md = p.usageMetadata;
+  if (md && typeof md === "object") {
+    const usage = {};
+    if (typeof md.promptTokenCount === "number")
+      usage.inputTokens = md.promptTokenCount;
+    if (typeof md.candidatesTokenCount === "number")
+      usage.outputTokens = md.candidatesTokenCount;
+    if (typeof md.cachedContentTokenCount === "number")
+      usage.cacheReadTokens = md.cachedContentTokenCount;
+    out.usage = usage;
+  }
+  const candidate = (_b = p.candidates) == null ? void 0 : _b[0];
+  const parts = (_c = candidate == null ? void 0 : candidate.content) == null ? void 0 : _c.parts;
+  if (Array.isArray(parts)) {
+    const text = parts.filter((part) => part.thought !== true && typeof part.text === "string").map((part) => part.text).join("");
+    if (text)
+      out.text = text;
+  }
+  const finish = candidate == null ? void 0 : candidate.finishReason;
+  if (typeof finish === "string" && finish)
+    out.stop = geminiStop(finish);
+  return out.text || out.usage || out.stop ? out : void 0;
+}
 var GeminiProvider = class {
-  constructor(apiKey, model) {
+  constructor(apiKey, model, opts = {}) {
     this.apiKey = apiKey;
     this.model = model;
+    this.opts = opts;
   }
   async *stream(request) {
-    var _a, _b, _c, _d, _e;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12e4);
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:streamGenerateContent?key=${this.apiKey}&alt=sse`;
-    let response;
-    try {
-      response = await fetchWithRetry(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          system_instruction: {
-            parts: [{ text: request.systemPrompt }]
-          },
+    var _a;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:streamGenerateContent?alt=sse`;
+    yield* runTextStream({
+      http: {
+        url,
+        headers: { "Content-Type": "application/json", "x-goog-api-key": this.apiKey },
+        body: {
+          system_instruction: { parts: [{ text: request.systemPrompt }] },
           contents: request.messages ? request.messages.map((m) => ({
             role: m.role === "assistant" ? "model" : "user",
             parts: [{ text: m.content }]
           })) : [{ role: "user", parts: [{ text: (_a = request.userMessage) != null ? _a : "" }] }]
-        }),
-        signal: controller.signal
-      }, { signal: controller.signal });
-    } catch (err) {
-      clearTimeout(timeout);
-      if (err.name === "AbortError") {
-        throw new Error("timeout");
+        },
+        signal: request.signal,
+        timeouts: this.opts.timeouts,
+        maxRetries: this.opts.maxRetries
+      },
+      format: "sse",
+      parse: parseGeminiChunk,
+      request,
+      requireText: true
+    });
+  }
+};
+
+// src/providers/openai.ts
+function openAIStop(finish) {
+  switch (finish) {
+    case "stop":
+    case "tool_calls":
+    case "function_call":
+      return { reason: "complete" };
+    case "length":
+      return { reason: "max_tokens", message: "The reply hit the output token limit and was cut off." };
+    case "content_filter":
+      return { reason: "error", message: "The provider's content filter stopped the reply." };
+    default:
+      return { reason: "unknown", message: `Unrecognised finish reason "${finish}".` };
+  }
+}
+function openAIChatParser() {
+  return (json) => {
+    var _a, _b, _c;
+    const p = json;
+    const out = {};
+    const err2 = p.error;
+    if (err2 && typeof err2 === "object") {
+      return { error: { message: err2.message || "The provider reported an error.", code: (_a = err2.type) != null ? _a : err2.code } };
+    }
+    const u = p.usage;
+    if (u && typeof u === "object") {
+      const usage = {};
+      if (typeof u.prompt_tokens === "number")
+        usage.inputTokens = u.prompt_tokens;
+      if (typeof u.completion_tokens === "number")
+        usage.outputTokens = u.completion_tokens;
+      if (typeof ((_b = u.prompt_tokens_details) == null ? void 0 : _b.cached_tokens) === "number") {
+        usage.cacheReadTokens = u.prompt_tokens_details.cached_tokens;
       }
-      throw err;
+      out.usage = usage;
     }
-    if (!response.ok) {
-      clearTimeout(timeout);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-    const reader = (_b = response.body) == null ? void 0 : _b.getReader();
-    if (!reader) {
-      clearTimeout(timeout);
-      return;
-    }
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = (_c = lines.pop()) != null ? _c : "";
-        for (const line of lines) {
-          if (!line.startsWith("data: "))
-            continue;
-          const data = line.slice(6).trim();
-          if (!data)
-            continue;
-          let parsed;
-          try {
-            parsed = JSON.parse(data);
-          } catch (e) {
-            continue;
-          }
-          const p = parsed;
-          const candidates = p.candidates;
-          const content = (_d = candidates == null ? void 0 : candidates[0]) == null ? void 0 : _d.content;
-          const parts = content == null ? void 0 : content.parts;
-          const text = (_e = parts == null ? void 0 : parts[0]) == null ? void 0 : _e.text;
-          if (typeof text === "string" && text) {
-            yield text;
-          }
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-      reader.releaseLock();
-    }
+    const choice = (_c = p.choices) == null ? void 0 : _c[0];
+    const delta = choice == null ? void 0 : choice.delta;
+    if (typeof (delta == null ? void 0 : delta.content) === "string" && delta.content)
+      out.text = delta.content;
+    const finish = choice == null ? void 0 : choice.finish_reason;
+    if (typeof finish === "string" && finish)
+      out.stop = openAIStop(finish);
+    return out.text || out.usage || out.stop ? out : void 0;
+  };
+}
+var OpenAIProvider = class {
+  constructor(apiKey, model, opts = {}) {
+    this.apiKey = apiKey;
+    this.model = model;
+    this.opts = opts;
+  }
+  async *stream(request) {
+    yield* runTextStream({
+      http: {
+        url: "https://api.openai.com/v1/chat/completions",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`
+        },
+        body: {
+          model: this.model,
+          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
+          stream: true,
+          stream_options: { include_usage: true }
+        },
+        signal: request.signal,
+        timeouts: this.opts.timeouts,
+        maxRetries: this.opts.maxRetries
+      },
+      format: "sse",
+      parse: openAIChatParser(),
+      request,
+      doneImpliesComplete: true
+    });
   }
 };
 
 // src/providers/grok.ts
 var GrokProvider = class {
-  constructor(apiKey, model) {
+  constructor(apiKey, model, opts = {}) {
     this.apiKey = apiKey;
     this.model = model;
+    this.opts = opts;
   }
   async *stream(request) {
-    var _a, _b, _c, _d;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12e4);
-    let response;
-    try {
-      response = await fetchWithRetry("https://api.x.ai/v1/chat/completions", {
-        method: "POST",
+    yield* runTextStream({
+      http: {
+        url: "https://api.x.ai/v1/chat/completions",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${this.apiKey}`
         },
-        body: JSON.stringify({
+        body: {
           model: this.model,
-          messages: [
-            { role: "system", content: request.systemPrompt },
-            ...request.messages ? request.messages.map((m) => ({ role: m.role, content: m.content })) : [{ role: "user", content: (_a = request.userMessage) != null ? _a : "" }]
-          ],
-          stream: true
-        }),
-        signal: controller.signal
-      }, { signal: controller.signal });
-    } catch (err) {
-      clearTimeout(timeout);
-      if (err.name === "AbortError")
-        throw new Error("timeout");
-      throw err;
-    }
-    if (!response.ok) {
-      clearTimeout(timeout);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-    const reader = (_b = response.body) == null ? void 0 : _b.getReader();
-    if (!reader) {
-      clearTimeout(timeout);
-      return;
-    }
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = (_c = lines.pop()) != null ? _c : "";
-        for (const line of lines) {
-          if (!line.startsWith("data: "))
-            continue;
-          const data = line.slice(6).trim();
-          if (data === "[DONE]")
-            return;
-          let parsed;
-          try {
-            parsed = JSON.parse(data);
-          } catch (e) {
-            continue;
-          }
-          const p = parsed;
-          const choices = p.choices;
-          const delta = (_d = choices == null ? void 0 : choices[0]) == null ? void 0 : _d.delta;
-          if (typeof (delta == null ? void 0 : delta.content) === "string" && delta.content) {
-            yield delta.content;
-          }
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-      reader.releaseLock();
-    }
+          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
+          stream: true,
+          stream_options: { include_usage: true }
+        },
+        signal: request.signal,
+        timeouts: this.opts.timeouts,
+        maxRetries: this.opts.maxRetries
+      },
+      format: "sse",
+      parse: openAIChatParser(),
+      request,
+      doneImpliesComplete: true
+    });
   }
 };
 
 // src/providers/ollama.ts
+var OLLAMA_IDLE_MS = 18e4;
+var OLLAMA_RETRIES = 1;
+var CHARS_PER_TOKEN = 3;
+var OUTPUT_RESERVE_TOKENS = 2048;
+var CTX_STEP = 1024;
+function estimatePromptTokens(request) {
+  let chars = request.systemPrompt.length;
+  for (const m of chatMessages(request))
+    chars += m.content.length;
+  return Math.ceil(chars / CHARS_PER_TOKEN);
+}
+function computeNumCtx(request, min = 4096, max = 32768) {
+  var _a;
+  const reserve = Math.min((_a = request.maxOutputTokens) != null ? _a : OUTPUT_RESERVE_TOKENS, 4096);
+  const wanted = estimatePromptTokens(request) + reserve;
+  const rounded = Math.ceil(wanted / CTX_STEP) * CTX_STEP;
+  return Math.max(min, Math.min(max, rounded));
+}
+function ollamaStop(reason) {
+  switch (reason) {
+    case void 0:
+    case "stop":
+    case "load":
+    case "unload":
+      return { reason: "complete" };
+    case "length":
+      return { reason: "max_tokens", message: "The reply hit the output token limit and was cut off." };
+    default:
+      return { reason: "unknown", message: `Unrecognised done reason "${reason}".` };
+  }
+}
+function parseOllamaChunk(json) {
+  var _a;
+  const p = json;
+  if (typeof p.error === "string" && p.error)
+    return { error: { message: p.error } };
+  if (p.error && typeof p.error === "object") {
+    return { error: { message: String((_a = p.error.message) != null ? _a : "Ollama reported an error.") } };
+  }
+  const out = {};
+  const message = p.message;
+  if (typeof (message == null ? void 0 : message.content) === "string" && message.content)
+    out.text = message.content;
+  if (p.done === true) {
+    const usage = {};
+    if (typeof p.prompt_eval_count === "number")
+      usage.inputTokens = p.prompt_eval_count;
+    if (typeof p.eval_count === "number")
+      usage.outputTokens = p.eval_count;
+    if (Object.keys(usage).length)
+      out.usage = usage;
+    out.stop = ollamaStop(typeof p.done_reason === "string" ? p.done_reason : void 0);
+    out.terminal = true;
+  }
+  return out.text || out.usage || out.stop ? out : void 0;
+}
 var OllamaProvider = class {
-  constructor(host, model) {
+  constructor(host, model, opts = {}) {
     this.host = host;
     this.model = model;
+    this.opts = opts;
   }
   async *stream(request) {
-    var _a, _b, _c;
-    const url = `${this.host.replace(/\/$/, "")}/api/chat`;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12e4);
-    let response;
-    try {
-      response = await fetchWithRetry(url, {
-        method: "POST",
+    var _a;
+    const options = {
+      num_ctx: computeNumCtx(request, this.opts.minContext, this.opts.maxContext)
+    };
+    if (request.maxOutputTokens)
+      options.num_predict = request.maxOutputTokens;
+    yield* runTextStream({
+      http: {
+        url: `${this.host.replace(/\/$/, "")}/api/chat`,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: {
           model: this.model,
-          messages: [
-            { role: "system", content: request.systemPrompt },
-            ...request.messages ? request.messages.map((m) => ({ role: m.role, content: m.content })) : [{ role: "user", content: (_a = request.userMessage) != null ? _a : "" }]
-          ],
-          stream: true
-        }),
-        signal: controller.signal
-      }, { signal: controller.signal });
-    } catch (err) {
-      clearTimeout(timeout);
-      if (err.name === "AbortError")
-        throw new Error("timeout");
-      throw { status: 0, body: String(err) };
-    }
-    if (!response.ok) {
-      clearTimeout(timeout);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-    const reader = (_b = response.body) == null ? void 0 : _b.getReader();
-    if (!reader) {
-      clearTimeout(timeout);
-      return;
-    }
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = (_c = lines.pop()) != null ? _c : "";
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed)
-            continue;
-          let parsed;
-          try {
-            parsed = JSON.parse(trimmed);
-          } catch (e) {
-            continue;
-          }
-          const p = parsed;
-          const message = p.message;
-          if (typeof (message == null ? void 0 : message.content) === "string" && message.content) {
-            yield message.content;
-          }
-          if (p.done === true)
-            return;
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-      reader.releaseLock();
-    }
+          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
+          stream: true,
+          options
+        },
+        signal: request.signal,
+        timeouts: { idleMs: OLLAMA_IDLE_MS, ...this.opts.timeouts },
+        maxRetries: (_a = this.opts.maxRetries) != null ? _a : OLLAMA_RETRIES
+      },
+      // Ollama streams NDJSON: one JSON object per line, no SSE framing.
+      format: "ndjson",
+      parse: parseOllamaChunk,
+      request
+    });
   }
 };
 
-// src/providers/openai.ts
-var OpenAIProvider = class {
-  constructor(apiKey, model) {
-    this.apiKey = apiKey;
-    this.model = model;
-  }
-  async *stream(request) {
-    var _a, _b, _c, _d;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12e4);
-    let response;
-    try {
-      response = await fetchWithRetry("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`
-        },
-        body: JSON.stringify({
-          model: this.model,
-          messages: [
-            { role: "system", content: request.systemPrompt },
-            ...request.messages ? request.messages.map((m) => ({ role: m.role, content: m.content })) : [{ role: "user", content: (_a = request.userMessage) != null ? _a : "" }]
-          ],
-          stream: true
-        }),
-        signal: controller.signal
-      }, { signal: controller.signal });
-    } catch (err) {
-      clearTimeout(timeout);
-      if (err.name === "AbortError") {
-        throw new Error("timeout");
-      }
-      throw err;
-    }
-    if (!response.ok) {
-      clearTimeout(timeout);
-      const body = await response.text();
-      throw { status: response.status, body };
-    }
-    const reader = (_b = response.body) == null ? void 0 : _b.getReader();
-    if (!reader) {
-      clearTimeout(timeout);
-      return;
-    }
-    const decoder = new TextDecoder();
-    let buffer = "";
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done)
-          break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = (_c = lines.pop()) != null ? _c : "";
-        for (const line of lines) {
-          if (!line.startsWith("data: "))
-            continue;
-          const data = line.slice(6).trim();
-          if (data === "[DONE]")
-            return;
-          let parsed;
-          try {
-            parsed = JSON.parse(data);
-          } catch (e) {
-            continue;
-          }
-          const p = parsed;
-          const choices = p.choices;
-          const delta = (_d = choices == null ? void 0 : choices[0]) == null ? void 0 : _d.delta;
-          if (typeof (delta == null ? void 0 : delta.content) === "string" && delta.content) {
-            yield delta.content;
-          }
-        }
-      }
-    } finally {
-      clearTimeout(timeout);
-      reader.releaseLock();
-    }
-  }
+// src/providers/models.ts
+var DEFAULT_MODELS = {
+  claude: "claude-sonnet-4-6",
+  openai: "gpt-4o",
+  gemini: "gemini-2.0-flash",
+  grok: "grok-2-latest",
+  ollama: "llama3.2",
+  "claude-cli": "",
+  "codex-cli": "",
+  "gemini-cli": ""
 };
+var SCOUT_MODELS = {
+  claude: "claude-haiku-4-5",
+  openai: "gpt-4o-mini",
+  gemini: "gemini-2.0-flash-lite",
+  grok: "grok-3-mini",
+  ollama: "",
+  "claude-cli": "",
+  "codex-cli": "",
+  "gemini-cli": ""
+};
+function defaultScoutModel(provider) {
+  var _a;
+  return (_a = SCOUT_MODELS[provider]) != null ? _a : "";
+}
 
 // src/providers/provider-interface.ts
+function unknownProvider(p) {
+  return new Error(`Unknown provider "${String(p)}". Choose a provider in Settings \u2192 ogstack.`);
+}
 function getProvider(settings, cwd) {
-  const model = settings.model;
-  switch (settings.provider) {
+  const provider = settings.provider;
+  const model = getModel(settings, provider);
+  const key = getApiKey(settings, provider);
+  switch (provider) {
     case "claude":
-      return new ClaudeProvider(settings.apiKey, model || "claude-sonnet-4-6");
+      return new ClaudeProvider(key, model || DEFAULT_MODELS.claude, {
+        maxOutputTokens: settings.maxOutputTokens
+      });
     case "openai":
-      return new OpenAIProvider(settings.apiKey, model || "gpt-4o");
+      return new OpenAIProvider(key, model || DEFAULT_MODELS.openai);
     case "gemini":
-      return new GeminiProvider(settings.apiKey, model || "gemini-2.0-flash");
+      return new GeminiProvider(key, model || DEFAULT_MODELS.gemini);
     case "grok":
-      return new GrokProvider(settings.apiKey, model || "grok-2-latest");
+      return new GrokProvider(key, model || DEFAULT_MODELS.grok);
     case "ollama":
-      return new OllamaProvider(settings.ollamaHost, model || "llama3.2");
+      return new OllamaProvider(settings.ollamaHost, model || DEFAULT_MODELS.ollama);
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
-      return new CliProvider(settings.provider, model, settings.cliPath, cwd);
+      return new CliProvider(provider, model, settings.cliPath, cwd, settings.allowAgentWrites === true);
+    default:
+      throw unknownProvider(provider);
   }
 }
+var LEGACY_SCOUT_MODEL = "gemini-2.0-flash-lite";
 function getScoutProvider(settings, cwd) {
-  const scoutModel = settings.scoutModel || "gemini-2.0-flash-lite";
+  var _a;
   const useInherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
   const scoutProviderId = useInherit ? settings.provider : settings.scoutProvider;
-  const scoutApiKey = useInherit ? settings.apiKey : settings.scoutApiKey;
+  const scoutApiKey = useInherit ? getApiKey(settings, settings.provider) : settings.scoutApiKey;
   const scoutCliPath = useInherit ? settings.cliPath : settings.scoutCliPath;
   const scoutOllamaHost = useInherit ? settings.ollamaHost : settings.scoutOllamaHost || settings.ollamaHost;
+  if (!Object.prototype.hasOwnProperty.call(DEFAULT_MODELS, scoutProviderId)) {
+    throw unknownProvider(scoutProviderId);
+  }
+  const explicit = ((_a = settings.scoutModel) != null ? _a : "").trim();
+  const untouchedLegacy = explicit === LEGACY_SCOUT_MODEL && scoutProviderId !== "gemini";
+  const mainModel = getModel(settings, scoutProviderId) || DEFAULT_MODELS[scoutProviderId];
+  const scoutModel = (explicit && !untouchedLegacy ? explicit : "") || defaultScoutModel(scoutProviderId) || mainModel;
   switch (scoutProviderId) {
     case "claude":
-      return new ClaudeProvider(scoutApiKey, scoutModel);
+      return new ClaudeProvider(scoutApiKey, scoutModel, { maxOutputTokens: settings.maxOutputTokens, maxRetries: 0 });
     case "openai":
-      return new OpenAIProvider(scoutApiKey, scoutModel);
+      return new OpenAIProvider(scoutApiKey, scoutModel, { maxRetries: 0 });
     case "gemini":
-      return new GeminiProvider(scoutApiKey, scoutModel);
+      return new GeminiProvider(scoutApiKey, scoutModel, { maxRetries: 0 });
     case "grok":
-      return new GrokProvider(scoutApiKey, scoutModel);
+      return new GrokProvider(scoutApiKey, scoutModel, { maxRetries: 0 });
     case "ollama":
-      return new OllamaProvider(scoutOllamaHost, scoutModel);
+      return new OllamaProvider(scoutOllamaHost, scoutModel, { maxRetries: 0 });
     case "claude-cli":
     case "codex-cli":
     case "gemini-cli":
       return new CliProvider(scoutProviderId, scoutModel, scoutCliPath, cwd);
+    default:
+      throw unknownProvider(scoutProviderId);
   }
 }
 
 // src/context-builder.ts
 var import_obsidian = require("obsidian");
-function estimateTokens(text) {
-  return Math.ceil(text.length / 4);
+
+// src/privacy.ts
+function normalise(p) {
+  return p.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "").toLowerCase();
 }
-function scoreFile(depth, mtime, decayDays) {
-  const daysSince = (Date.now() - mtime) / 864e5;
-  return 1 / depth * 0.6 + Math.exp(-daysSince / decayDays) * 0.4;
+function isExcludedPath(path, excludeFolders) {
+  if (!excludeFolders || excludeFolders.length === 0)
+    return false;
+  const target = normalise(path);
+  for (const raw of excludeFolders) {
+    const folder = normalise(raw != null ? raw : "");
+    if (!folder)
+      continue;
+    if (target === folder || target.startsWith(folder + "/"))
+      return true;
+  }
+  return false;
+}
+function isPrivateByFrontmatter(app, file, key) {
+  var _a, _b, _c;
+  const k = (key != null ? key : "private").trim();
+  if (!k)
+    return false;
+  const fm = (_c = (_b = (_a = app.metadataCache) == null ? void 0 : _a.getFileCache) == null ? void 0 : _b.call(_a, file)) == null ? void 0 : _c.frontmatter;
+  if (!fm)
+    return false;
+  const v = fm[k];
+  return v === true || typeof v === "string" && v.trim().toLowerCase() === "true";
+}
+function isExcluded(app, file, settings) {
+  return isExcludedPath(file.path, settings.excludeFolders) || isPrivateByFrontmatter(app, file, settings.excludeFrontmatterKey);
+}
+
+// src/context-builder.ts
+function unitCost(c) {
+  if (c < 128)
+    return 1;
+  if (c >= 55296 && c <= 56319)
+    return 8;
+  if (c >= 56320 && c <= 57343)
+    return 0;
+  if (c >= 11904 && c <= 40959 || // CJK radicals, kana, ideographs
+  c >= 44032 && c <= 55215 || // Hangul
+  c >= 63744 && c <= 64255 || // CJK compatibility
+  c >= 65280 && c <= 65519) {
+    return 4;
+  }
+  return 2;
+}
+function estimateTokens(text) {
+  if (!text)
+    return 0;
+  let q = 0;
+  for (let i = 0; i < text.length; i++)
+    q += unitCost(text.charCodeAt(i));
+  return Math.ceil(q / 4);
+}
+function sliceToTokens(text, maxTokens) {
+  if (maxTokens <= 0)
+    return "";
+  const maxQ = maxTokens * 4;
+  let q = 0;
+  let i = 0;
+  for (; i < text.length; i++) {
+    q += unitCost(text.charCodeAt(i));
+    if (q > maxQ)
+      break;
+  }
+  if (i >= text.length)
+    return text;
+  const prev = text.charCodeAt(i - 1);
+  if (prev >= 55296 && prev <= 56319)
+    i -= 1;
+  let cut = i;
+  const nl = text.lastIndexOf("\n", i - 1);
+  if (nl > i * 0.85)
+    cut = nl;
+  return text.slice(0, cut);
+}
+function truncateToTokens(text, maxTokens) {
+  const total = estimateTokens(text);
+  if (total <= maxTokens)
+    return { text, truncated: false, tokens: total };
+  const probe = `
+
+[\u2026 truncated: ~${total} of ~${total} tokens shown \u2026]`;
+  const markerTokens = estimateTokens(probe);
+  const body = sliceToTokens(text, Math.max(0, maxTokens - markerTokens));
+  const shown = estimateTokens(body);
+  const out = `${body}
+
+[\u2026 truncated: ~${shown} of ~${total} tokens shown \u2026]`;
+  return { text: out, truncated: true, tokens: estimateTokens(out) };
+}
+var SCORE_WEIGHTS = { depth: 0.55, links: 0.2, recency: 0.25 };
+function scoreCandidate(i) {
+  const depth = Math.max(1, i.depth);
+  const links = Math.max(1, i.linkCount);
+  const decay = i.decayDays > 0 ? i.decayDays : 14;
+  const recency = Number.isFinite(i.mtime) && i.mtime > 0 ? Math.exp(-Math.max(0, i.now - i.mtime) / 864e5 / decay) : 0.3;
+  const linkScore = Math.min(1, Math.log(1 + links) / Math.log(6));
+  const s = SCORE_WEIGHTS.depth / depth + SCORE_WEIGHTS.links * linkScore + SCORE_WEIGHTS.recency * recency;
+  return Math.min(1, Math.max(0, s));
 }
 var BFS_NODE_CAP = 200;
 var MAX_DEPTH_CEILING = 5;
-async function buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride) {
+var MAX_NOTE_BYTES = 1e6;
+var FRAME_OVERHEAD_TOKENS = 30;
+var MIN_NOTE_TOKENS = 60;
+var ACTIVE_SHARE = 0.6;
+var PER_NOTE_SHARE = 0.4;
+var SELECTION_SHARE = 0.25;
+var OMITTED_LIST_MAX = 20;
+var ALLOWED_EXTENSIONS = /* @__PURE__ */ new Set(["md", "txt"]);
+var CACHE_MAX_ENTRIES = 400;
+var EXCLUDED_ACTIVE_PLACEHOLDER = "[This note is excluded from AI context by the user's privacy settings (excluded folder or private frontmatter). Its content was not shared.]";
+function noteTitle(path) {
+  var _a;
+  return ((_a = path.split("/").pop()) != null ? _a : path).replace(/\.(md|txt)$/i, "");
+}
+function isContextFile(file) {
+  var _a;
+  return ALLOWED_EXTENSIONS.has(((_a = file.extension) != null ? _a : "").toLowerCase());
+}
+function abortError2() {
+  const e = new Error("Context build aborted");
+  e.name = "AbortError";
+  return e;
+}
+function throwIfAborted(signal) {
+  if (signal == null ? void 0 : signal.aborted)
+    throw abortError2();
+}
+var readCaches = /* @__PURE__ */ new WeakMap();
+async function readNoteText(app, file) {
+  var _a, _b, _c, _d;
+  let cache = readCaches.get(app);
+  if (!cache) {
+    cache = /* @__PURE__ */ new Map();
+    readCaches.set(app, cache);
+  }
+  const mtime = (_b = (_a = file.stat) == null ? void 0 : _a.mtime) != null ? _b : 0;
+  const size = (_d = (_c = file.stat) == null ? void 0 : _c.size) != null ? _d : 0;
+  const hit = cache.get(file.path);
+  if (hit && mtime > 0 && hit.mtime === mtime && hit.size === size) {
+    cache.delete(file.path);
+    cache.set(file.path, hit);
+    return hit.text;
+  }
+  const text = await app.vault.cachedRead(file);
+  if (mtime > 0) {
+    cache.delete(file.path);
+    cache.set(file.path, { mtime, size, text });
+    if (cache.size > CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest !== void 0)
+        cache.delete(oldest);
+    }
+  }
+  return text;
+}
+function fnv1a(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(36);
+}
+function contextStalenessKey(app, file) {
+  var _a, _b, _c, _d, _e, _f;
+  const links = (_b = (_a = app.metadataCache.resolvedLinks) == null ? void 0 : _a[file.path]) != null ? _b : {};
+  const parts = Object.keys(links).sort().map((p) => {
+    var _a2, _b2;
+    const f = app.vault.getAbstractFileByPath(p);
+    const m = f instanceof import_obsidian.TFile ? (_b2 = (_a2 = f.stat) == null ? void 0 : _a2.mtime) != null ? _b2 : 0 : 0;
+    return `${p}:${links[p]}:${m}`;
+  });
+  return `${file.path}|${(_d = (_c = file.stat) == null ? void 0 : _c.mtime) != null ? _d : 0}|${(_f = (_e = file.stat) == null ? void 0 : _e.size) != null ? _f : 0}|${fnv1a(parts.join(","))}`;
+}
+function normHeading(s) {
+  return s.replace(/\[\[|\]\]|[*_`~]/g, "").replace(/[:#|^\[\]%]/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+}
+function parseHeadings(lines) {
+  const out = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const f = /^\s*(```|~~~)/.exec(l);
+    if (f) {
+      if (fence === null)
+        fence = f[1];
+      else if (fence === f[1])
+        fence = null;
+      continue;
+    }
+    if (fence)
+      continue;
+    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+    if (m)
+      out.push({ line: i, level: m[1].length, text: normHeading(m[2]) });
+  }
+  return out;
+}
+function extractHeading(lines, parts) {
+  const headings = parseHeadings(lines);
+  let start = 0;
+  let end = lines.length;
+  let found = null;
+  for (const raw of parts) {
+    const want = normHeading(raw);
+    const idx = headings.findIndex((h) => h.line >= start && h.line < end && h.text === want);
+    if (idx < 0)
+      return null;
+    found = headings[idx];
+    start = found.line;
+    end = lines.length;
+    for (let j = idx + 1; j < headings.length; j++) {
+      if (headings[j].level <= found.level) {
+        end = headings[j].line;
+        break;
+      }
+    }
+  }
+  if (!found)
+    return null;
+  return lines.slice(start, end).join("\n").trim();
+}
+function extractBlock(lines, id) {
+  const rx = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
+  const at = lines.findIndex((l) => rx.test(l));
+  if (at < 0)
+    return null;
+  const listItem = /^(\s*)([-*+]|\d+[.)])\s/.exec(lines[at]);
+  if (listItem) {
+    const indent = listItem[1].length;
+    let end = at + 1;
+    while (end < lines.length && lines[end].trim() !== "" && /^(\s*)/.exec(lines[end])[1].length > indent)
+      end++;
+    return lines.slice(at, end).join("\n").trim();
+  }
+  let s = at;
+  let e = at + 1;
+  while (s > 0 && lines[s - 1].trim() !== "")
+    s--;
+  while (e < lines.length && lines[e].trim() !== "")
+    e++;
+  return lines.slice(s, e).join("\n").trim();
+}
+function extractSubpath(text, subpath) {
+  const sp = subpath.trim().replace(/^#+/, "").trim();
+  if (!sp)
+    return null;
+  const lines = text.split(/\r?\n/);
+  if (sp.startsWith("^"))
+    return extractBlock(lines, sp.slice(1));
+  return extractHeading(
+    lines,
+    sp.split("#").map((s) => s.trim()).filter(Boolean)
+  );
+}
+function collectSectionScopes(app, active) {
+  var _a, _b, _c, _d;
+  const out = /* @__PURE__ */ new Map();
+  const cache = (_b = (_a = app.metadataCache).getFileCache) == null ? void 0 : _b.call(_a, active);
+  const resolve = app.metadataCache.getFirstLinkpathDest;
+  if (!cache || typeof resolve !== "function")
+    return out;
+  for (const l of [...(_c = cache.links) != null ? _c : [], ...(_d = cache.embeds) != null ? _d : []]) {
+    if (!(l == null ? void 0 : l.link))
+      continue;
+    const hash = l.link.indexOf("#");
+    const linkpath = (hash >= 0 ? l.link.slice(0, hash) : l.link).trim();
+    if (!linkpath)
+      continue;
+    const dest = resolve.call(app.metadataCache, linkpath, active.path);
+    if (!dest)
+      continue;
+    const sub = hash >= 0 ? l.link.slice(hash + 1).trim() : "";
+    const prev = out.get(dest.path);
+    if (!sub || prev === "whole")
+      out.set(dest.path, "whole");
+    else
+      out.set(dest.path, [...prev != null ? prev : [], sub]);
+  }
+  return out;
+}
+function discover(app, active, settings, maxDepth, includeBacklinks, now) {
+  var _a, _b, _c, _d, _e, _f, _g, _h;
+  const resolved = (_a = app.metadataCache.resolvedLinks) != null ? _a : {};
+  const visited = /* @__PURE__ */ new Set([active.path]);
+  const found = /* @__PURE__ */ new Map();
+  let excludedCount = 0;
+  let capped = false;
+  const accept = (path) => {
+    if (visited.has(path))
+      return null;
+    visited.add(path);
+    const f = app.vault.getAbstractFileByPath(path);
+    if (!f || !(f instanceof import_obsidian.TFile))
+      return null;
+    if (!isContextFile(f))
+      return null;
+    if (isExcluded(app, f, settings)) {
+      excludedCount++;
+      return null;
+    }
+    return f;
+  };
+  let frontier = [];
+  for (const p of Object.keys((_b = resolved[active.path]) != null ? _b : {}))
+    frontier.push({ path: p, depth: 1 });
+  if (includeBacklinks) {
+    for (const [src, targets] of Object.entries(resolved)) {
+      if (src !== active.path && targets && targets[active.path]) {
+        frontier.push({ path: src, depth: -1 });
+      }
+    }
+  }
+  while (frontier.length > 0 && !capped) {
+    const next = [];
+    for (const item of frontier) {
+      const backlink = item.depth === -1;
+      const depth = backlink ? 1 : item.depth;
+      const file = accept(item.path);
+      if (!file)
+        continue;
+      if (found.size >= BFS_NODE_CAP) {
+        capped = true;
+        break;
+      }
+      found.set(file.path, { file, depth, backlink });
+      if (depth < maxDepth) {
+        for (const p of Object.keys((_c = resolved[file.path]) != null ? _c : {})) {
+          if (!visited.has(p))
+            next.push({ path: p, depth: depth + 1 });
+        }
+      }
+    }
+    frontier = next;
+  }
+  const sources = /* @__PURE__ */ new Set([active.path, ...found.keys()]);
+  const inbound = /* @__PURE__ */ new Map();
+  for (const src of sources) {
+    const targets = (_d = resolved[src]) != null ? _d : {};
+    for (const [t, n] of Object.entries(targets)) {
+      if (found.has(t))
+        inbound.set(t, ((_e = inbound.get(t)) != null ? _e : 0) + Math.min(3, Math.max(1, n || 1)));
+    }
+  }
+  for (const [path, info] of found) {
+    if (info.backlink && !inbound.has(path))
+      inbound.set(path, 1);
+  }
+  const scopes = collectSectionScopes(app, active);
+  const candidates = [];
+  for (const [path, info] of found) {
+    const linkCount = (_f = inbound.get(path)) != null ? _f : 1;
+    const scope = scopes.get(path);
+    candidates.push({
+      file: info.file,
+      depth: info.depth,
+      backlink: info.backlink || void 0,
+      linkCount,
+      sections: info.depth === 1 && Array.isArray(scope) ? scope : void 0,
+      score: scoreCandidate({
+        depth: info.depth,
+        linkCount,
+        mtime: (_h = (_g = info.file.stat) == null ? void 0 : _g.mtime) != null ? _h : 0,
+        decayDays: settings.contextDecayDays,
+        now
+      })
+    });
+  }
+  sortCandidates(candidates);
+  return { candidates, excludedCount, capped };
+}
+function sortCandidates(c) {
+  c.sort((a, b) => b.score - a.score || (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
+}
+async function fillLinkedNotes(app, items, available, signal) {
   var _a, _b;
+  const res = { linked: [], included: [], dropped: [], truncated: [], omitted: [], used: 0 };
+  let remaining = Math.max(0, available);
+  const pushSummary = (item) => {
+    if (!item.annotation)
+      return false;
+    const tokens = estimateTokens(item.annotation);
+    if (tokens + FRAME_OVERHEAD_TOKENS > remaining)
+      return false;
+    const path = item.file.path;
+    res.linked.push({
+      path,
+      content: item.annotation,
+      score: item.score,
+      depth: item.depth,
+      annotation: item.annotation,
+      summaryOnly: true,
+      tokens,
+      backlink: item.backlink || void 0
+    });
+    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)" });
+    remaining -= tokens + FRAME_OVERHEAD_TOKENS;
+    return true;
+  };
+  for (const item of items) {
+    throwIfAborted(signal);
+    const path = item.file.path;
+    const title = noteTitle(path);
+    const size = (_b = (_a = item.file.stat) == null ? void 0 : _a.size) != null ? _b : 0;
+    const lowerBound = Math.ceil(size / 4);
+    const budgetDrop = (tokens2) => res.dropped.push({ path, title, tokens: tokens2, reason: "token budget exhausted" });
+    if (size > MAX_NOTE_BYTES) {
+      res.omitted.push({ path, title, tokens: lowerBound, reason: `file too large (${Math.round(size / 1024)} KB)` });
+      continue;
+    }
+    if (remaining < FRAME_OVERHEAD_TOKENS + MIN_NOTE_TOKENS) {
+      if (!(item.lowPriority && pushSummary(item)))
+        budgetDrop(lowerBound);
+      continue;
+    }
+    if (item.lowPriority && lowerBound + FRAME_OVERHEAD_TOKENS > remaining) {
+      if (!pushSummary(item))
+        budgetDrop(lowerBound);
+      continue;
+    }
+    let text;
+    try {
+      text = await readNoteText(app, item.file);
+    } catch (e) {
+      res.omitted.push({ path, title, tokens: lowerBound, reason: "could not be read" });
+      continue;
+    }
+    throwIfAborted(signal);
+    let section;
+    if (item.sections && item.sections.length > 0) {
+      const parts = [];
+      const names = [];
+      for (const sp of item.sections) {
+        const part = extractSubpath(text, sp);
+        if (part) {
+          parts.push(part);
+          names.push(sp);
+        }
+      }
+      if (parts.length > 0) {
+        text = parts.join("\n\n[\u2026]\n\n");
+        section = names.join(", ");
+      }
+    }
+    const tokens = estimateTokens(text);
+    const base = {
+      path,
+      score: item.score,
+      depth: item.depth,
+      annotation: item.annotation,
+      backlink: item.backlink || void 0,
+      section
+    };
+    if (tokens + FRAME_OVERHEAD_TOKENS <= remaining) {
+      res.linked.push({ ...base, content: text, tokens });
+      res.included.push({ path, title, tokens, reason: "included" });
+      remaining -= tokens + FRAME_OVERHEAD_TOKENS;
+      continue;
+    }
+    if (item.lowPriority) {
+      if (!pushSummary(item))
+        budgetDrop(tokens);
+      continue;
+    }
+    const allowance = Math.min(
+      remaining - FRAME_OVERHEAD_TOKENS,
+      Math.max(MIN_NOTE_TOKENS * 2, Math.floor(available * PER_NOTE_SHARE))
+    );
+    if (allowance < MIN_NOTE_TOKENS) {
+      budgetDrop(tokens);
+      continue;
+    }
+    const cut = truncateToTokens(text, allowance);
+    res.linked.push({ ...base, content: cut.text, tokens: cut.tokens, truncated: true });
+    res.included.push({ path, title, tokens: cut.tokens, reason: "truncated to fit budget" });
+    res.truncated.push({ path, title, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens` });
+    remaining -= cut.tokens + FRAME_OVERHEAD_TOKENS;
+  }
+  res.used = Math.max(0, available) - remaining;
+  return res;
+}
+async function buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride, options) {
+  var _a, _b, _c, _d;
   if (!activeFile) {
     new import_obsidian.Notice("gstack: open a note first");
     return null;
   }
-  const maxDepth = Math.min(maxDepthOverride, MAX_DEPTH_CEILING);
-  const effectiveMaxTokens = maxTokensOverride != null ? maxTokensOverride : settings.maxTokens;
-  const tokenBudget = Math.floor(effectiveMaxTokens * 0.8);
-  const activeContent = await app.vault.cachedRead(activeFile);
-  const activeTokens = estimateTokens(activeContent);
-  if (activeTokens >= tokenBudget) {
+  const opts = options != null ? options : {};
+  throwIfAborted(opts.signal);
+  const now = (_a = opts.now) != null ? _a : Date.now();
+  const maxDepth = Math.max(0, Math.min(Math.floor(maxDepthOverride), MAX_DEPTH_CEILING));
+  const limit = Math.max(0, Math.floor(maxTokensOverride != null ? maxTokensOverride : settings.maxTokens));
+  const available = Math.max(0, limit - Math.max(0, Math.floor((_b = opts.reservedTokens) != null ? _b : 0)));
+  const staleKey = contextStalenessKey(app, activeFile);
+  if (isExcluded(app, activeFile, settings)) {
+    const used2 = estimateTokens(EXCLUDED_ACTIVE_PLACEHOLDER);
     return {
-      activeNote: { path: activeFile.path, content: activeContent },
+      activeNote: { path: activeFile.path, content: EXCLUDED_ACTIVE_PLACEHOLDER, excluded: true },
       linkedNotes: [],
-      tokenCount: activeTokens,
-      candidates: []
+      tokenCount: used2,
+      candidates: [],
+      included: [],
+      dropped: [],
+      truncated: [],
+      omitted: [],
+      excludedCount: 0,
+      budget: { limit, used: used2, remaining: Math.max(0, limit - used2) },
+      linkedBudget: 0,
+      staleKey
     };
   }
-  const visited = /* @__PURE__ */ new Set([activeFile.path]);
-  const queue = [];
-  const candidates = [];
-  const initialLinks = (_a = app.metadataCache.resolvedLinks[activeFile.path]) != null ? _a : {};
-  for (const linkedPath of Object.keys(initialLinks)) {
-    if (!visited.has(linkedPath)) {
-      queue.push({ path: linkedPath, depth: 1 });
-    }
+  const activeText = (_c = opts.liveText) != null ? _c : await app.vault.cachedRead(activeFile);
+  throwIfAborted(opts.signal);
+  const discovery = maxDepth >= 1 ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now) : { candidates: [], excludedCount: 0, capped: false };
+  const { candidates } = discovery;
+  if (discovery.capped) {
+    new import_obsidian.Notice(`gstack: large vault \u2014 context capped at ${BFS_NODE_CAP} notes`);
   }
-  let capReached = false;
-  while (queue.length > 0) {
-    const batch = queue.splice(0, queue.length);
-    for (const { path, depth } of batch) {
-      if (visited.has(path))
-        continue;
-      visited.add(path);
-      const file = app.vault.getAbstractFileByPath(path);
-      if (!file || !(file instanceof import_obsidian.TFile))
-        continue;
-      const score = scoreFile(depth, file.stat.mtime, settings.contextDecayDays);
-      candidates.push({ file, score, depth });
-      if (candidates.length >= BFS_NODE_CAP) {
-        capReached = true;
-        break;
-      }
-      if (depth < maxDepth) {
-        const links = (_b = app.metadataCache.resolvedLinks[path]) != null ? _b : {};
-        for (const nextPath of Object.keys(links)) {
-          if (!visited.has(nextPath)) {
-            queue.push({ path: nextPath, depth: depth + 1 });
-          }
-        }
-      }
-    }
-    if (capReached)
-      break;
+  let selection;
+  let selectionTokens = 0;
+  const rawSel = (_d = opts.selection) == null ? void 0 : _d.trim();
+  if (rawSel) {
+    const cut = truncateToTokens(rawSel, Math.max(MIN_NOTE_TOKENS, Math.floor(available * SELECTION_SHARE)));
+    selection = cut.text;
+    selectionTokens = cut.tokens + FRAME_OVERHEAD_TOKENS;
   }
-  if (capReached) {
-    new import_obsidian.Notice("gstack: large vault \u2014 context capped at 200 notes");
-  }
-  candidates.sort((a, b) => b.score - a.score);
-  let remaining = tokenBudget - activeTokens;
-  const linkedNotes = [];
-  const readResults = await Promise.allSettled(
-    candidates.map((c) => app.vault.cachedRead(c.file))
+  const omittedReserve = candidates.length > 0 ? Math.min(200, Math.floor(available * 0.05)) : 0;
+  const afterSelection = Math.max(0, available - selectionTokens - omittedReserve);
+  const activeCap = Math.max(
+    MIN_NOTE_TOKENS,
+    (candidates.length > 0 ? Math.floor(afterSelection * ACTIVE_SHARE) : afterSelection) - FRAME_OVERHEAD_TOKENS
   );
-  for (let i = 0; i < candidates.length; i++) {
-    const result = readResults[i];
-    if (result.status === "rejected")
-      continue;
-    const content = result.value;
-    const tokens = estimateTokens(content);
-    if (tokens > remaining)
-      continue;
-    remaining -= tokens;
-    linkedNotes.push({
-      path: candidates[i].file.path,
-      content,
-      score: candidates[i].score,
-      depth: candidates[i].depth
+  const activeCut = truncateToTokens(activeText, activeCap);
+  const activeUsed = activeCut.tokens + FRAME_OVERHEAD_TOKENS;
+  const linkedBudget = Math.max(0, afterSelection - activeUsed);
+  const fill = await fillLinkedNotes(
+    app,
+    candidates.map((c) => ({
+      file: c.file,
+      score: c.score,
+      depth: c.depth,
+      backlink: c.backlink,
+      sections: c.sections
+    })),
+    linkedBudget,
+    opts.signal
+  );
+  const used = activeUsed + selectionTokens + fill.used;
+  const truncated = [...fill.truncated];
+  if (activeCut.truncated) {
+    truncated.unshift({
+      path: activeFile.path,
+      title: noteTitle(activeFile.path),
+      tokens: activeCut.tokens,
+      reason: "open note truncated to its share of the budget"
     });
   }
-  const totalTokens = activeTokens + linkedNotes.reduce((sum, n) => sum + estimateTokens(n.content), 0);
   return {
-    activeNote: { path: activeFile.path, content: activeContent },
-    linkedNotes,
-    tokenCount: totalTokens,
-    candidates
+    activeNote: { path: activeFile.path, content: activeCut.text, truncated: activeCut.truncated || void 0 },
+    linkedNotes: fill.linked,
+    tokenCount: used,
+    candidates,
+    selection,
+    included: fill.included,
+    dropped: fill.dropped,
+    truncated,
+    omitted: fill.omitted,
+    budget: { limit, used, remaining: Math.max(0, limit - used) },
+    linkedBudget,
+    excludedCount: discovery.excludedCount,
+    capped: discovery.capped || void 0,
+    staleKey
   };
 }
 function formatVaultContext(ctx) {
-  var _a, _b, _c, _d, _e;
-  const activeTitle = (_b = (_a = ctx.activeNote.path.split("/").pop()) == null ? void 0 : _a.replace(/\.md$/, "")) != null ? _b : ctx.activeNote.path;
-  const parts = [
-    `<active-note title="${escapeAttr(activeTitle)}">
-${escapeForFraming(ctx.activeNote.content)}
-</active-note>`
-  ];
+  var _a;
+  const a = ctx.activeNote;
+  const activeAttrs = `title="${escapeAttr(noteTitle(a.path))}" path="${escapeAttr(a.path)}"` + (a.truncated ? ` truncated="true"` : "") + (a.excluded ? ` excluded="true"` : "");
+  const parts = [`<active-note ${activeAttrs}>
+${escapeForFraming(a.content)}
+</active-note>`];
+  if (ctx.selection && ctx.selection.trim()) {
+    parts.push(`<selection>
+${escapeForFraming(ctx.selection)}
+</selection>`);
+  }
   for (const note of ctx.linkedNotes) {
-    const title = (_d = (_c = note.path.split("/").pop()) == null ? void 0 : _c.replace(/\.md$/, "")) != null ? _d : note.path;
+    const title = noteTitle(note.path);
     const score = note.score.toFixed(2);
-    const annotation = (_e = note.annotation) != null ? _e : "";
+    const annotation = (_a = note.annotation) != null ? _a : "";
+    const common = `title="${escapeAttr(title)}" path="${escapeAttr(note.path)}" score="${score}" depth="${note.depth}"` + (note.backlink ? ` backlink="true"` : "") + (note.section ? ` section="${escapeAttr(note.section)}"` : "") + (note.truncated ? ` truncated="true"` : "");
     if (note.summaryOnly && annotation) {
       parts.push(
-        `<context title="${escapeAttr(title)}" score="${score}" depth="${note.depth}" annotation="${escapeAttr(annotation)}" summary-only="true">${escapeForFraming(annotation)}</context>`
+        `<context ${common} annotation="${escapeAttr(annotation)}" summary-only="true">${escapeForFraming(annotation)}</context>`
       );
     } else {
       const annotationAttr = annotation ? ` annotation="${escapeAttr(annotation)}"` : "";
-      parts.push(
-        `<context title="${escapeAttr(title)}" score="${score}" depth="${note.depth}"${annotationAttr}>
+      parts.push(`<context ${common}${annotationAttr}>
 ${escapeForFraming(note.content)}
-</context>`
-      );
+</context>`);
     }
   }
+  const omitted = formatOmittedNotes(ctx);
+  if (omitted)
+    parts.push(omitted);
   return parts.join("\n\n");
 }
-function escapeAttr(s) {
-  return s.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function oneLine(s) {
+  return s.replace(/[\r\n]+/g, " ");
 }
-var FRAMING_RX = /<\/?(?:context|active-note|mentioned-note)\b/gi;
+function formatOmittedNotes(ctx) {
+  var _a, _b, _c;
+  const entries = [...(_a = ctx.dropped) != null ? _a : [], ...(_b = ctx.omitted) != null ? _b : []];
+  const excluded = (_c = ctx.excludedCount) != null ? _c : 0;
+  if (entries.length === 0 && excluded === 0 && !ctx.capped)
+    return "";
+  const lines = [
+    "These notes are linked to the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing."
+  ];
+  for (const e of entries.slice(0, OMITTED_LIST_MAX)) {
+    lines.push(`- ${escapeForFraming(oneLine(e.path))} \u2014 ${escapeForFraming(oneLine(e.reason))}`);
+  }
+  if (entries.length > OMITTED_LIST_MAX)
+    lines.push(`- \u2026 and ${entries.length - OMITTED_LIST_MAX} more`);
+  if (excluded > 0)
+    lines.push(`- ${excluded} linked note(s) withheld by the user's privacy settings`);
+  if (ctx.capped)
+    lines.push(`- link traversal stopped at ${BFS_NODE_CAP} notes; further linked notes were not considered`);
+  return `<omitted-notes>
+${lines.join("\n")}
+</omitted-notes>`;
+}
+function escapeAttr(s) {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/[\r\n]+/g, " ");
+}
+var FRAMING_TAGS = "context|active-note|mentioned-note|selection|omitted-notes|ask";
+var GAP = "[\\s\\u200b-\\u200d\\u2060\\ufeff]*";
+var FRAMING_RX = new RegExp(`<${GAP}\\/?${GAP}(?:${FRAMING_TAGS})(?![\\w])`, "gi");
 function escapeForFraming(content) {
-  return content.replace(FRAMING_RX, (m) => m.replace("<", "&lt;"));
+  return content.replace(FRAMING_RX, (m) => "&lt;" + m.slice(1));
 }
 
 // src/context-scout.ts
 var SCOUT_CANDIDATE_CAP = 50;
 var SCOUT_PREVIEW_CHARS = 200;
 var SCOUT_TIMEOUT_MS = 8e3;
-async function scoutContext(candidates, ctx, app, settings) {
+var MAX_PREVIEW_BYTES = 1e6;
+function normaliseScoutPath(p) {
+  return p.normalize("NFC").trim().replace(/\\/g, "/").replace(/^(\.\/)+/, "").replace(/^\/+/, "").toLowerCase();
+}
+function clamp01(n) {
+  return Math.min(1, Math.max(0, n));
+}
+function previewOf(content) {
+  const body = content.replace(/^﻿?---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
+  return escapeForFraming(body.replace(/\s+/g, " ").trim().slice(0, SCOUT_PREVIEW_CHARS));
+}
+async function previewFor(c, ctx, app) {
   var _a, _b;
+  const included = ctx.linkedNotes.find((n) => n.path === c.file.path && !n.summaryOnly);
+  if (included)
+    return previewOf(included.content);
+  if (!isContextFile(c.file) || ((_b = (_a = c.file.stat) == null ? void 0 : _a.size) != null ? _b : 0) > MAX_PREVIEW_BYTES)
+    return "";
+  try {
+    return previewOf(await readNoteText(app, c.file));
+  } catch (e) {
+    return "";
+  }
+}
+async function scoutContext(candidates, ctx, app, settings, options) {
+  var _a, _b, _c, _d, _e, _f, _g;
   const topCandidates = candidates.slice(0, SCOUT_CANDIDATE_CAP);
   if (topCandidates.length === 0)
     return null;
-  const activeTitle = (_b = (_a = ctx.activeNote.path.split("/").pop()) == null ? void 0 : _a.replace(/\.md$/, "")) != null ? _b : ctx.activeNote.path;
-  const activePreview = ctx.activeNote.content.slice(0, SCOUT_PREVIEW_CHARS);
-  const candidateList = topCandidates.map((c, i) => {
-    var _a2, _b2, _c, _d;
-    const title = (_b2 = (_a2 = c.file.path.split("/").pop()) == null ? void 0 : _a2.replace(/\.md$/, "")) != null ? _b2 : c.file.path;
-    const preview = ((_d = (_c = ctx.linkedNotes.find((n) => n.path === c.file.path)) == null ? void 0 : _c.content) != null ? _d : "").slice(0, SCOUT_PREVIEW_CHARS);
-    return `${i + 1}. "${title}" \u2014 ${preview || "[no preview]"}`;
-  }).join("\n");
+  if (ctx.activeNote.excluded)
+    return null;
+  if ((_a = options == null ? void 0 : options.signal) == null ? void 0 : _a.aborted)
+    return null;
+  let failed = false;
+  const fail = (reason) => {
+    var _a2;
+    if (!failed) {
+      failed = true;
+      try {
+        (_a2 = options == null ? void 0 : options.onFailure) == null ? void 0 : _a2.call(options, reason);
+      } catch (e) {
+      }
+    }
+    return null;
+  };
+  const adapter = app.vault.adapter;
+  const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
+  let provider;
+  try {
+    provider = getScoutProvider(settings, cwd);
+  } catch (err2) {
+    return fail(`scout provider unavailable: ${(_b = err2 == null ? void 0 : err2.message) != null ? _b : String(err2)}`);
+  }
+  if (!provider)
+    return null;
+  const activeTitle = noteTitle(ctx.activeNote.path);
+  const activePreview = previewOf(ctx.activeNote.content);
+  const previews = await Promise.all(topCandidates.map((c) => previewFor(c, ctx, app)));
+  if ((_c = options == null ? void 0 : options.signal) == null ? void 0 : _c.aborted)
+    return null;
+  const candidateList = topCandidates.map((c, i) => `${i + 1}. "${noteTitle(c.file.path)}" \u2014 ${previews[i] || "[no preview]"}`).join("\n");
   const systemPrompt = `You are a relevance scorer. The user is working on a note titled "${activeTitle}".
 Active note preview: ${activePreview}
 
@@ -1287,56 +2994,94 @@ Candidate notes:
 ${candidateList}
 
 Paths for reference:
-${topCandidates.map((c) => `${topCandidates.indexOf(c) + 1}. ${c.file.path}`).join("\n")}`;
-  const adapter = app.vault.adapter;
-  const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-  const provider = getScoutProvider(settings, cwd);
-  let raceResult;
+${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
+  const ac = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => ac.abort();
+  (_d = options == null ? void 0 : options.signal) == null ? void 0 : _d.addEventListener("abort", onExternalAbort, { once: true });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    ac.abort();
+  }, SCOUT_TIMEOUT_MS);
+  const stop = {};
+  const collecting = collectStream(provider, systemPrompt, ac.signal, stop);
+  collecting.catch(() => void 0);
+  const aborted = new Promise((resolve) => {
+    if (ac.signal.aborted)
+      resolve("aborted");
+    else
+      ac.signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+  });
+  let output;
   try {
-    raceResult = await Promise.race([
-      collectStream(provider, systemPrompt),
-      new Promise((resolve) => setTimeout(() => resolve(null), SCOUT_TIMEOUT_MS))
-    ]);
-  } catch (e) {
-    return null;
+    output = await Promise.race([collecting, aborted]);
+  } catch (err2) {
+    return fail(`scout request failed: ${(_e = err2 == null ? void 0 : err2.message) != null ? _e : String(err2)}`);
+  } finally {
+    clearTimeout(timer);
+    (_f = options == null ? void 0 : options.signal) == null ? void 0 : _f.removeEventListener("abort", onExternalAbort);
   }
-  if (raceResult === null)
-    return null;
+  if (output === "aborted") {
+    return timedOut ? fail(`scout timed out after ${SCOUT_TIMEOUT_MS / 1e3}s`) : null;
+  }
+  if (!output.trim()) {
+    return fail(stop.reason === "error" ? `scout request failed: ${(_g = stop.message) != null ? _g : "provider error"}` : "scout returned an empty response");
+  }
   try {
-    const jsonMatch = raceResult.match(/\[[\s\S]*\]/);
+    const jsonMatch = output.match(/\[[\s\S]*\]/);
     if (!jsonMatch)
-      return null;
+      return fail("scout response had no JSON array");
     const parsed = JSON.parse(jsonMatch[0]);
     if (!Array.isArray(parsed))
-      return null;
-    return parsed.filter(
-      (r) => typeof r.path === "string" && typeof r.score === "number" && typeof r.annotation === "string"
-    );
+      return fail("scout response was not a JSON array");
+    const results = [];
+    for (const r of parsed) {
+      if (!r || typeof r.path !== "string")
+        continue;
+      const score = typeof r.score === "string" ? Number(r.score) : r.score;
+      if (typeof score !== "number" || !Number.isFinite(score))
+        continue;
+      const annotation = typeof r.annotation === "string" ? r.annotation.replace(/\s+/g, " ").trim().slice(0, 240) : "";
+      results.push({ path: r.path, score: clamp01(score), annotation });
+    }
+    return results;
   } catch (e) {
-    return null;
+    return fail("scout response was not valid JSON");
   }
 }
-async function collectStream(provider, systemPrompt) {
+async function collectStream(provider, systemPrompt, signal, stop) {
   let result = "";
   for await (const chunk of provider.stream({
     systemPrompt,
-    userMessage: "Score the candidate notes now."
+    userMessage: "Score the candidate notes now.",
+    signal,
+    onStop: (info) => {
+      stop.reason = info.reason;
+      stop.message = info.message;
+    }
   })) {
-    result += chunk;
+    if (signal.aborted)
+      break;
+    if (typeof chunk === "string")
+      result += chunk;
   }
   return result;
 }
+function scoreMapOf(results) {
+  return new Map(results.map((r) => [normaliseScoutPath(r.path), { ...r, score: clamp01(r.score) }]));
+}
 function applyScoutResults(ctx, scoutResults, highScoreThreshold = 0.5) {
-  const scoreMap = new Map(scoutResults.map((r) => [r.path, r]));
+  const scoreMap = scoreMapOf(scoutResults);
+  const hide = ctx.budget === void 0;
   const updatedNotes = ctx.linkedNotes.map((note) => {
-    const scout = scoreMap.get(note.path);
+    const scout = scoreMap.get(normaliseScoutPath(note.path));
     if (!scout)
       return note;
     return {
       ...note,
       score: scout.score,
       annotation: `Scout: ${scout.annotation}`,
-      summaryOnly: scout.score < highScoreThreshold
+      summaryOnly: hide ? scout.score < highScoreThreshold : note.summaryOnly
     };
   });
   updatedNotes.sort((a, b) => b.score - a.score);
@@ -1344,61 +3089,293 @@ function applyScoutResults(ctx, scoutResults, highScoreThreshold = 0.5) {
 }
 
 // src/tools/vault-tools.ts
+var import_obsidian3 = require("obsidian");
+
+// src/tools/tool-paths.ts
+var MAX_PATH_LENGTH = 512;
+var AGENT_FOLDER = "_agent";
+var DEFAULT_SNAPSHOT_FOLDER = "_agent/snapshots";
+var FORBIDDEN_CHARS = /[:*?"<>|]/;
+var CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+function normaliseVaultPath(raw, opts = {}) {
+  if (typeof raw !== "string")
+    return { ok: false, reason: "path must be a string" };
+  let p = raw.trim();
+  if (p === "") {
+    return opts.allowEmpty ? { ok: true, path: "" } : { ok: false, reason: "path is required" };
+  }
+  if (p.length > MAX_PATH_LENGTH)
+    return { ok: false, reason: `path is longer than ${MAX_PATH_LENGTH} characters` };
+  if (CONTROL_CHARS.test(p))
+    return { ok: false, reason: "path contains control characters" };
+  p = p.normalize("NFC").replace(/[\u00a0\u202f]/g, " ").replace(/\\/g, "/");
+  if (p.startsWith("/") || p.startsWith("~") || /^[a-zA-Z]:/.test(p)) {
+    return { ok: false, reason: "absolute paths are not allowed; use a path relative to the vault root" };
+  }
+  p = p.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
+  if (p === "")
+    return opts.allowEmpty ? { ok: true, path: "" } : { ok: false, reason: "path is required" };
+  const segments = p.split("/");
+  for (const seg of segments) {
+    if (seg === "." || seg === "..")
+      return { ok: false, reason: "'.' and '..' path segments are not allowed" };
+    if (seg.startsWith("."))
+      return { ok: false, reason: "hidden (dot) files and folders are not accessible" };
+    if (seg !== seg.trim() || seg.endsWith(".")) {
+      return { ok: false, reason: "path segments may not start or end with a space or end with a dot" };
+    }
+    if (FORBIDDEN_CHARS.test(seg))
+      return { ok: false, reason: 'path contains a character that is not allowed (: * ? " < > |)' };
+  }
+  return { ok: true, path: segments.join("/") };
+}
+function isInsideFolder(path, folder) {
+  const p = path.toLowerCase();
+  const f = folder.toLowerCase();
+  if (f === "")
+    return true;
+  return p === f || p.startsWith(f + "/");
+}
+function hasHiddenSegment(path) {
+  return path.split("/").some((s) => s.startsWith("."));
+}
+function normaliseAllowedFolders(folders) {
+  const out = [];
+  for (const raw of folders != null ? folders : []) {
+    if (typeof raw !== "string")
+      continue;
+    const t = raw.trim();
+    if (t === "/" || t === ".") {
+      out.push("");
+      continue;
+    }
+    const r = normaliseVaultPath(t);
+    if (r.ok && r.path)
+      out.push(r.path);
+  }
+  return out;
+}
+
+// src/tools/write-gate.ts
 var import_obsidian2 = require("obsidian");
+var NO_WRITE_FOLDERS_MSG = 'ERROR: agent writes are enabled but no folders are allowed. Add one or more folders under Settings \u2192 ogstack \u2192 Agent safety \u2192 "Allowed write folders" (use / for the whole vault).';
+function err(msg) {
+  return `ERROR: ${msg}`;
+}
+function resolveSnapshotFolder(raw) {
+  if (raw === void 0 || raw.trim() === "")
+    return { ok: true, path: DEFAULT_SNAPSHOT_FOLDER };
+  const r = normaliseVaultPath(raw);
+  if (!r.ok)
+    return { ok: false, reason: `invalid snapshot folder: ${r.reason}` };
+  if (r.path.toLowerCase() === AGENT_FOLDER) {
+    return { ok: false, reason: "snapshot folder may not be the _agent folder itself" };
+  }
+  return r;
+}
+function checkWritePath(rawPath, opts) {
+  const r = normaliseVaultPath(rawPath);
+  if (!r.ok)
+    return r;
+  const path = r.path;
+  if (!path.endsWith(".md"))
+    return { ok: false, reason: "agent writes are limited to .md notes" };
+  if (isInsideFolder(path, AGENT_FOLDER)) {
+    return { ok: false, reason: "writes inside _agent/ (skills, chats, snapshots) are not allowed" };
+  }
+  const snap = resolveSnapshotFolder(opts.snapshotFolder);
+  if (snap.ok && isInsideFolder(path, snap.path)) {
+    return { ok: false, reason: "writes inside the snapshot folder are not allowed" };
+  }
+  if (isExcludedPath(path, opts.excludeFolders)) {
+    return { ok: false, reason: "this note is not accessible to agent tools" };
+  }
+  const allowed = normaliseAllowedFolders(opts.allowedWriteFolders);
+  if (allowed.length === 0)
+    return { ok: false, reason: NO_WRITE_FOLDERS_MSG.replace(/^ERROR: /, "") };
+  if (!allowed.some((f) => isInsideFolder(path, f))) {
+    return {
+      ok: false,
+      reason: `writes are only allowed inside: ${allowed.map((f) => f === "" ? "/" : f).join(", ")}`
+    };
+  }
+  return { ok: true, path };
+}
+function snapshotName(path, now, n) {
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  const flat = path.replace(/\//g, "__").replace(/\.md$/, "");
+  return `${stamp}__${flat}${n > 0 ? `-${n}` : ""}.snapshot.md`;
+}
+async function ensureFolder(app, folder) {
+  if (!folder)
+    return;
+  const existing = app.vault.getAbstractFileByPath(folder);
+  if (existing instanceof import_obsidian2.TFolder)
+    return;
+  if (await app.vault.adapter.exists(folder))
+    return;
+  await app.vault.adapter.mkdir(folder);
+}
+async function takeSnapshot(app, path, before, folder) {
+  await ensureFolder(app, folder);
+  const now = /* @__PURE__ */ new Date();
+  for (let n = 0; n < 50; n++) {
+    const snapPath = `${folder}/${snapshotName(path, now, n)}`;
+    if (await app.vault.adapter.exists(snapPath))
+      continue;
+    await app.vault.create(snapPath, before);
+    return snapPath;
+  }
+  throw new Error("could not find a free snapshot file name");
+}
+async function gatedWrite(app, mode, rawPath, content, opts) {
+  var _a, _b;
+  const check = checkWritePath(rawPath, opts);
+  if (!check.ok)
+    return err(check.reason);
+  const path = check.path;
+  const snap = resolveSnapshotFolder(opts.snapshotFolder);
+  if (!snap.ok)
+    return err(snap.reason);
+  const existing = app.vault.getAbstractFileByPath(path);
+  if (existing && !(existing instanceof import_obsidian2.TFile))
+    return err(`${path} is a folder, not a note`);
+  if (existing instanceof import_obsidian2.TFile) {
+    if (existing.extension !== "md")
+      return err("agent writes are limited to .md notes");
+    if (isExcluded(app, existing, opts))
+      return err("this note is not accessible to agent tools");
+  }
+  const before = existing instanceof import_obsidian2.TFile ? await app.vault.read(existing) : null;
+  let after;
+  if (mode === "append" && before !== null) {
+    const sep = before === "" || before.endsWith("\n") ? "" : "\n";
+    after = before + sep + content;
+  } else {
+    after = content;
+  }
+  if (opts.confirmWrite) {
+    let approved = false;
+    try {
+      approved = await opts.confirmWrite({ path, before, after, mode }) === true;
+    } catch (e) {
+      approved = false;
+    }
+    if (!approved)
+      return err(`the user declined the ${mode === "append" ? "append to" : "write to"} ${path}`);
+  }
+  if ((_a = opts.signal) == null ? void 0 : _a.aborted)
+    return err("cancelled");
+  const current = app.vault.getAbstractFileByPath(path);
+  if (before === null && current)
+    return err(`${path} was created while waiting for confirmation; nothing written`);
+  if (before !== null) {
+    if (!(current instanceof import_obsidian2.TFile))
+      return err(`${path} was moved or deleted while waiting for confirmation; nothing written`);
+    const now = await app.vault.read(current);
+    if (now !== before)
+      return err(`${path} changed while waiting for confirmation; nothing written`);
+  }
+  let snapshotPath = null;
+  if (before !== null && current instanceof import_obsidian2.TFile) {
+    try {
+      snapshotPath = await takeSnapshot(app, path, before, snap.path);
+    } catch (e) {
+      return err(`could not save a snapshot of ${path} before writing (${(_b = e.message) != null ? _b : "unknown error"}); nothing written`);
+    }
+    await app.vault.modify(current, after);
+    return mode === "append" ? `appended to ${path} (+${content.length} chars; previous version saved to ${snapshotPath})` : `wrote ${path} (${after.length} chars, overwritten; previous version saved to ${snapshotPath})`;
+  }
+  const lastSlash = path.lastIndexOf("/");
+  if (lastSlash > 0)
+    await ensureFolder(app, path.slice(0, lastSlash));
+  await app.vault.create(path, after);
+  return `created ${path} (${after.length} chars)`;
+}
+
+// src/tools/vault-tools.ts
+var READ_NOTE_CHAR_CAP = 12e3;
+var SEARCH_VAULT_CHAR_CAP = 4e3;
+var GET_ACTIVE_NOTE_CHAR_CAP = 12e3;
+var LINKS_CHAR_CAP = 6e3;
+var SEARCH_VAULT_FILE_CAP = 5e3;
+var SEARCH_READ_CHUNK = 25;
+var MAX_CONTENT_CHARS = 2e5;
+var PATH_PROP = {
+  type: "string",
+  description: "Path to the note relative to vault root, including .md extension.",
+  minLength: 1,
+  maxLength: 512
+};
+var OFFSET_PROP = {
+  type: "integer",
+  description: "Number of results to skip (for paging). Default 0.",
+  minimum: 0,
+  maximum: 1e5
+};
+var FOLDER_PROP = {
+  type: "string",
+  description: "Folder path relative to vault root (case-insensitive). Omit or pass empty string for the entire vault.",
+  maxLength: 512
+};
 var VAULT_TOOLS = {
   read_note: {
     name: "read_note",
     description: "Read the full contents of a note from the vault. Returns the markdown text.",
-    input_schema: {
-      type: "object",
-      properties: {
-        path: { type: "string", description: "Path to the note relative to vault root, including .md extension." }
-      },
-      required: ["path"]
-    }
+    input_schema: { type: "object", properties: { path: PATH_PROP }, required: ["path"] }
   },
   write_note: {
     name: "write_note",
-    description: "Create a new note or overwrite an existing one with the given content. Use carefully \u2014 overwrites without warning.",
+    description: "Create a new note or overwrite an existing one with the given content. Only .md notes inside the user's allowed write folders; the previous version is snapshotted and the user may be asked to confirm.",
     input_schema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path to the note relative to vault root, including .md extension." },
-        content: { type: "string", description: "The full markdown content of the note." }
+        path: PATH_PROP,
+        content: {
+          type: "string",
+          description: "The full markdown content of the note.",
+          minLength: 1,
+          maxLength: MAX_CONTENT_CHARS
+        }
       },
       required: ["path", "content"]
     }
   },
   append_note: {
     name: "append_note",
-    description: "Append content to the end of an existing note. Creates the note if it doesn't exist.",
+    description: "Append content to the end of a note (creates it if missing). Same folder restrictions as write_note.",
     input_schema: {
       type: "object",
       properties: {
-        path: { type: "string", description: "Path to the note relative to vault root, including .md extension." },
-        content: { type: "string", description: "Markdown content to append." }
+        path: PATH_PROP,
+        content: { type: "string", description: "Markdown content to append.", minLength: 1, maxLength: MAX_CONTENT_CHARS }
       },
       required: ["path", "content"]
     }
   },
   list_notes: {
     name: "list_notes",
-    description: "List markdown notes in a folder (or vault root). Returns relative paths, one per line.",
+    description: "List markdown notes in a folder (or the whole vault), most recently modified first. Returns relative paths, one per line. Use offset/limit to page.",
     input_schema: {
       type: "object",
       properties: {
-        folder: { type: "string", description: "Folder path relative to vault root. Omit or pass empty string for the entire vault." }
+        folder: FOLDER_PROP,
+        offset: OFFSET_PROP,
+        limit: { type: "integer", description: "Max paths to return (1-500). Default 200.", minimum: 1, maximum: 500 }
       },
       required: []
     }
   },
   search_vault: {
     name: "search_vault",
-    description: "Search note contents for a case-insensitive substring. Returns up to 20 matches as 'path: snippet' lines.",
+    description: "Search note paths and contents for a case-insensitive substring, newest notes first. Returns 'path: snippet' lines. Use offset/limit to page.",
     input_schema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Substring to search for." }
+        query: { type: "string", description: "Substring to search for.", minLength: 1, maxLength: 200 },
+        folder: FOLDER_PROP,
+        offset: OFFSET_PROP,
+        limit: { type: "integer", description: "Max matches to return (1-50). Default 20.", minimum: 1, maximum: 50 }
       },
       required: ["query"]
     }
@@ -1406,18 +3383,34 @@ var VAULT_TOOLS = {
   get_active_note: {
     name: "get_active_note",
     description: "Return the path and contents of the note the user currently has open. Empty if no note is active.",
+    input_schema: { type: "object", properties: {}, required: [] }
+  },
+  get_backlinks: {
+    name: "get_backlinks",
+    description: "List notes that link to the given note, with link counts, most links first.",
+    input_schema: { type: "object", properties: { path: PATH_PROP }, required: ["path"] }
+  },
+  get_outgoing_links: {
+    name: "get_outgoing_links",
+    description: "List the notes the given note links to (resolved links), plus unresolved link names.",
+    input_schema: { type: "object", properties: { path: PATH_PROP }, required: ["path"] }
+  },
+  get_tags: {
+    name: "get_tags",
+    description: "With a path: list the tags of that note. Without a path: list tags used across the vault with counts, most used first.",
     input_schema: {
       type: "object",
-      properties: {},
+      properties: {
+        path: { ...PATH_PROP, description: "Optional note path. Omit for vault-wide tag counts." },
+        offset: OFFSET_PROP,
+        limit: { type: "integer", description: "Max tags to return (1-500). Default 100.", minimum: 1, maximum: 500 }
+      },
       required: []
     }
   }
 };
+var WRITE_TOOL_NAMES = /* @__PURE__ */ new Set(["write_note", "append_note"]);
 var ALL_TOOL_NAMES = Object.keys(VAULT_TOOLS);
-var READ_NOTE_CHAR_CAP = 12e3;
-var SEARCH_VAULT_CHAR_CAP = 4e3;
-var GET_ACTIVE_NOTE_CHAR_CAP = 12e3;
-var SEARCH_VAULT_FILE_CAP = 2e3;
 function truncateWithMarker(content, cap, label = "note") {
   if (content.length <= cap)
     return content;
@@ -1427,158 +3420,465 @@ function truncateWithMarker(content, cap, label = "note") {
 }
 function resolveTools(allowed) {
   const names = !allowed || allowed.length === 0 ? ALL_TOOL_NAMES : allowed;
-  return names.map((n) => VAULT_TOOLS[n]).filter((t) => !!t);
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const n of names) {
+    const t = VAULT_TOOLS[n];
+    if (t && !seen.has(n)) {
+      seen.add(n);
+      out.push(t);
+    }
+  }
+  return out;
+}
+function validateToolInput(name, input) {
+  const def = VAULT_TOOLS[name];
+  if (!def)
+    return `unknown tool "${name}"`;
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    return "tool input must be a JSON object";
+  const obj = input;
+  for (const req of def.input_schema.required) {
+    if (obj[req] === void 0 || obj[req] === null)
+      return `missing required field "${req}"`;
+  }
+  for (const [key, prop] of Object.entries(def.input_schema.properties)) {
+    const v = obj[key];
+    if (v === void 0 || v === null)
+      continue;
+    if (prop.type === "string") {
+      if (typeof v !== "string")
+        return `field "${key}" must be a string`;
+      if (prop.minLength !== void 0 && v.length < prop.minLength)
+        return `field "${key}" must not be empty`;
+      if (prop.maxLength !== void 0 && v.length > prop.maxLength) {
+        return `field "${key}" is too long (max ${prop.maxLength} characters)`;
+      }
+    } else if (prop.type === "integer") {
+      if (typeof v !== "number" || !Number.isInteger(v))
+        return `field "${key}" must be an integer`;
+      if (prop.minimum !== void 0 && v < prop.minimum)
+        return `field "${key}" must be at least ${prop.minimum}`;
+      if (prop.maximum !== void 0 && v > prop.maximum)
+        return `field "${key}" must be at most ${prop.maximum}`;
+    }
+  }
+  return null;
 }
 var WRITE_DISABLED_MSG = 'ERROR: agent file writes are disabled. Enable Settings \u2192 ogstack \u2192 Agent safety \u2192 "Allow agent file writes" to grant write access.';
+function notAccessible(path) {
+  return `ERROR: note not found or not accessible: ${path}`;
+}
+function optInt(v, dflt) {
+  return typeof v === "number" && Number.isInteger(v) ? v : dflt;
+}
 async function executeVaultTool(app, name, input, options = {}) {
-  var _a, _b, _c, _d, _e, _f, _g, _h;
-  const allowWrites = (_a = options.allowWrites) != null ? _a : false;
+  var _a;
+  if (!Object.prototype.hasOwnProperty.call(VAULT_TOOLS, name))
+    return `ERROR: unknown tool "${name}"`;
+  if (options.allowedToolNames && !options.allowedToolNames.includes(name)) {
+    return `ERROR: tool "${name}" is not available to this skill`;
+  }
+  if (WRITE_TOOL_NAMES.has(name) && !((_a = options.allowWrites) != null ? _a : false))
+    return WRITE_DISABLED_MSG;
+  const invalid = validateToolInput(name, input);
+  if (invalid)
+    return `ERROR: invalid input for ${name}: ${invalid}`;
+  const privacy = {
+    excludeFolders: options.excludeFolders,
+    excludeFrontmatterKey: options.excludeFrontmatterKey
+  };
+  const gate = {
+    ...privacy,
+    allowedWriteFolders: options.allowedWriteFolders,
+    confirmWrite: options.confirmWrite,
+    snapshotFolder: options.snapshotFolder,
+    signal: options.signal
+  };
   switch (name) {
     case "read_note":
-      return await readNote(app, String((_b = input.path) != null ? _b : ""));
+      return await readNote(app, input.path, privacy);
     case "write_note":
-      if (!allowWrites)
-        return WRITE_DISABLED_MSG;
-      return await writeNote(app, String((_c = input.path) != null ? _c : ""), String((_d = input.content) != null ? _d : ""));
+      return await gatedWrite(app, "write", input.path, input.content, gate);
     case "append_note":
-      if (!allowWrites)
-        return WRITE_DISABLED_MSG;
-      return await appendNote(app, String((_e = input.path) != null ? _e : ""), String((_f = input.content) != null ? _f : ""));
+      return await gatedWrite(app, "append", input.path, input.content, gate);
     case "list_notes":
-      return await listNotes(app, String((_g = input.folder) != null ? _g : ""));
+      return listNotes(app, input, privacy);
     case "search_vault":
-      return await searchVault(app, String((_h = input.query) != null ? _h : ""));
+      return await searchVault(app, input, privacy);
     case "get_active_note":
-      return await getActiveNote(app);
+      return await getActiveNote(app, privacy);
+    case "get_backlinks":
+      return getBacklinks(app, input.path, privacy);
+    case "get_outgoing_links":
+      return getOutgoingLinks(app, input.path, privacy);
+    case "get_tags":
+      return getTags(app, input, privacy);
     default:
       return `ERROR: unknown tool "${name}"`;
   }
 }
-async function readNote(app, path) {
-  const file = app.vault.getAbstractFileByPath(path);
-  if (!(file instanceof import_obsidian2.TFile))
-    return `ERROR: note not found: ${path}`;
+function isVisible(app, file, privacy) {
+  if (file.extension !== "md")
+    return false;
+  if (hasHiddenSegment(file.path))
+    return false;
+  return !isExcluded(app, file, privacy);
+}
+function resolveVisibleNote(app, raw, privacy) {
+  const r = normaliseVaultPath(raw);
+  if (!r.ok)
+    return null;
+  const file = app.vault.getAbstractFileByPath(r.path);
+  if (!(file instanceof import_obsidian3.TFile))
+    return null;
+  return isVisible(app, file, privacy) ? file : null;
+}
+function visibleFiles(app, privacy, folder) {
+  return app.vault.getMarkdownFiles().filter((f) => isInsideFolder(f.path, folder) && isVisible(app, f, privacy)).sort((a, b) => {
+    var _a, _b, _c, _d;
+    return ((_b = (_a = b.stat) == null ? void 0 : _a.mtime) != null ? _b : 0) - ((_d = (_c = a.stat) == null ? void 0 : _c.mtime) != null ? _d : 0) || a.path.localeCompare(b.path);
+  });
+}
+function folderArg(raw) {
+  const r = normaliseVaultPath(raw != null ? raw : "", { allowEmpty: true });
+  return r.ok ? { ok: true, folder: r.path } : { ok: false, error: `ERROR: invalid folder: ${r.reason}` };
+}
+async function readNote(app, raw, privacy) {
+  const file = resolveVisibleNote(app, raw, privacy);
+  if (!file)
+    return notAccessible(String(raw));
   const content = await app.vault.read(file);
-  return truncateWithMarker(content, READ_NOTE_CHAR_CAP, path);
+  return truncateWithMarker(content, READ_NOTE_CHAR_CAP, file.path);
 }
-async function writeNote(app, path, content) {
-  if (!path)
-    return "ERROR: path is required";
-  await ensureParentFolder(app, path);
-  const existing = app.vault.getAbstractFileByPath(path);
-  if (existing instanceof import_obsidian2.TFile) {
-    await app.vault.modify(existing, content);
-    return `wrote ${path} (${content.length} chars, overwritten)`;
-  }
-  await app.vault.create(path, content);
-  return `created ${path} (${content.length} chars)`;
+function listNotes(app, input, privacy) {
+  const fa = folderArg(input.folder);
+  if (!fa.ok)
+    return fa.error;
+  const offset = optInt(input.offset, 0);
+  const limit = optInt(input.limit, 200);
+  const files = visibleFiles(app, privacy, fa.folder);
+  if (files.length === 0)
+    return fa.folder ? `no notes in ${fa.folder}` : "no notes in vault";
+  const page = files.slice(offset, offset + limit);
+  if (page.length === 0)
+    return `no more notes (total ${files.length})`;
+  const lines = page.map((f) => f.path).join("\n");
+  const remaining = files.length - (offset + page.length);
+  return remaining > 0 ? `${lines}
+(... ${remaining} more truncated; call list_notes again with offset=${offset + page.length})` : lines;
 }
-async function appendNote(app, path, content) {
-  if (!path)
-    return "ERROR: path is required";
-  await ensureParentFolder(app, path);
-  const existing = app.vault.getAbstractFileByPath(path);
-  if (existing instanceof import_obsidian2.TFile) {
-    const current = await app.vault.read(existing);
-    const sep = current.endsWith("\n") ? "" : "\n";
-    await app.vault.modify(existing, current + sep + content);
-    return `appended to ${path} (+${content.length} chars)`;
-  }
-  await app.vault.create(path, content);
-  return `created ${path} (${content.length} chars)`;
-}
-async function listNotes(app, folder) {
-  const files = app.vault.getMarkdownFiles();
-  const filtered = folder ? files.filter((f) => f.path.startsWith(folder.endsWith("/") ? folder : folder + "/") || f.path === folder) : files;
-  if (filtered.length === 0)
-    return folder ? `no notes in ${folder}` : "no notes in vault";
-  const capped = filtered.slice(0, 200);
-  const lines = capped.map((f) => f.path).join("\n");
-  return capped.length < filtered.length ? `${lines}
-(... ${filtered.length - capped.length} more truncated)` : lines;
-}
-async function searchVault(app, query) {
-  if (!query)
-    return "ERROR: query is required";
+async function searchVault(app, input, privacy) {
+  const query = input.query;
+  const fa = folderArg(input.folder);
+  if (!fa.ok)
+    return fa.error;
+  const offset = optInt(input.offset, 0);
+  const limit = optInt(input.limit, 20);
   const needle = query.toLowerCase();
-  const allFiles = app.vault.getMarkdownFiles();
-  const filesToScan = allFiles.slice(0, SEARCH_VAULT_FILE_CAP);
-  const fileScanTruncated = allFiles.length > SEARCH_VAULT_FILE_CAP;
+  const candidates = visibleFiles(app, privacy, fa.folder);
+  const scanLimit = Math.min(candidates.length, SEARCH_VAULT_FILE_CAP);
+  const want = offset + limit;
   const matches = [];
-  for (const f of filesToScan) {
-    if (matches.length >= 20)
-      break;
-    let content;
-    try {
-      content = await app.vault.cachedRead(f);
-    } catch (e) {
-      continue;
+  let scanned = 0;
+  for (let i = 0; i < scanLimit && matches.length <= want; i += SEARCH_READ_CHUNK) {
+    const chunk = candidates.slice(i, Math.min(i + SEARCH_READ_CHUNK, scanLimit));
+    const contents = await Promise.all(
+      chunk.map((f) => Promise.resolve(app.vault.cachedRead(f)).catch(() => null))
+    );
+    for (let j = 0; j < chunk.length; j++) {
+      scanned++;
+      const f = chunk[j];
+      const content = contents[j];
+      const idx = typeof content === "string" ? content.toLowerCase().indexOf(needle) : -1;
+      if (idx !== -1 && typeof content === "string") {
+        const start = Math.max(0, idx - 40);
+        const end = Math.min(content.length, idx + query.length + 80);
+        const snippet2 = content.slice(start, end).replace(/\s+/g, " ").trim();
+        matches.push(`${f.path}: \u2026${snippet2}\u2026`);
+      } else if (f.path.toLowerCase().includes(needle)) {
+        matches.push(`${f.path}: [matched in path]`);
+      }
+      if (matches.length > want)
+        break;
     }
-    const idx = content.toLowerCase().indexOf(needle);
-    if (idx === -1)
-      continue;
-    const start = Math.max(0, idx - 40);
-    const end = Math.min(content.length, idx + query.length + 80);
-    const snippet = content.slice(start, end).replace(/\s+/g, " ").trim();
-    matches.push(`${f.path}: \u2026${snippet}\u2026`);
   }
-  if (matches.length === 0) {
-    return fileScanTruncated ? `no matches for "${query}" (note: only first ${SEARCH_VAULT_FILE_CAP} of ${allFiles.length} notes scanned \u2014 narrow the query or read specific paths)` : `no matches for "${query}"`;
+  const scanTruncated = scanned < candidates.length && matches.length <= want;
+  const page = matches.slice(offset, want);
+  if (page.length === 0) {
+    const base = offset > 0 && matches.length > 0 ? `no more matches for "${query}"` : `no matches for "${query}"`;
+    return scanTruncated ? `${base} (note: only the ${scanned} most recent of ${candidates.length} notes were scanned \u2014 narrow the query or folder)` : base;
   }
-  let result = matches.join("\n");
-  if (fileScanTruncated) {
+  let result = page.join("\n");
+  if (matches.length > want) {
     result += `
-[scan truncated: only first ${SEARCH_VAULT_FILE_CAP} of ${allFiles.length} notes searched]`;
+[more matches: call search_vault again with offset=${want}]`;
+  } else if (scanTruncated) {
+    result += `
+[scan truncated: only the ${scanned} most recent of ${candidates.length} notes searched]`;
   }
   return truncateWithMarker(result, SEARCH_VAULT_CHAR_CAP, "results");
 }
-async function getActiveNote(app) {
+async function getActiveNote(app, privacy) {
   const file = app.workspace.getActiveFile();
   if (!file)
     return "no active note";
+  if (!isVisible(app, file, privacy))
+    return "no active note available to agent tools";
   const content = await app.vault.read(file);
   return truncateWithMarker(`path: ${file.path}
 ---
 ${content}`, GET_ACTIVE_NOTE_CHAR_CAP, file.path);
 }
-async function ensureParentFolder(app, path) {
-  const lastSlash = path.lastIndexOf("/");
-  if (lastSlash <= 0)
-    return;
-  const folder = path.slice(0, lastSlash);
-  const existing = app.vault.getAbstractFileByPath(folder);
-  if (existing instanceof import_obsidian2.TFolder)
-    return;
-  await app.vault.adapter.mkdir(folder);
+function getBacklinks(app, raw, privacy) {
+  var _a, _b;
+  const target = resolveVisibleNote(app, raw, privacy);
+  if (!target)
+    return notAccessible(String(raw));
+  const resolved = (_b = (_a = app.metadataCache) == null ? void 0 : _a.resolvedLinks) != null ? _b : {};
+  const hits = [];
+  for (const [src, targets] of Object.entries(resolved)) {
+    const count = targets == null ? void 0 : targets[target.path];
+    if (!count || src === target.path)
+      continue;
+    const f = app.vault.getAbstractFileByPath(src);
+    if (!(f instanceof import_obsidian3.TFile) || !isVisible(app, f, privacy))
+      continue;
+    hits.push({ path: src, count });
+  }
+  if (hits.length === 0)
+    return `no backlinks to ${target.path}`;
+  hits.sort((a, b) => b.count - a.count || a.path.localeCompare(b.path));
+  const lines = hits.map((h) => `${h.path} (${h.count})`).join("\n");
+  return truncateWithMarker(lines, LINKS_CHAR_CAP, "backlinks");
+}
+function getOutgoingLinks(app, raw, privacy) {
+  var _a, _b, _c, _d, _e;
+  const source = resolveVisibleNote(app, raw, privacy);
+  if (!source)
+    return notAccessible(String(raw));
+  const resolved = (_c = (_b = (_a = app.metadataCache) == null ? void 0 : _a.resolvedLinks) == null ? void 0 : _b[source.path]) != null ? _c : {};
+  const lines = [];
+  for (const [dest, count] of Object.entries(resolved)) {
+    const f = app.vault.getAbstractFileByPath(dest);
+    if (!(f instanceof import_obsidian3.TFile) || !isVisible(app, f, privacy))
+      continue;
+    lines.push(`${dest} (${count})`);
+  }
+  const unresolved = (_e = (_d = app.metadataCache.unresolvedLinks) == null ? void 0 : _d[source.path]) != null ? _e : {};
+  for (const name of Object.keys(unresolved))
+    lines.push(`${name} (unresolved)`);
+  if (lines.length === 0)
+    return `no outgoing links from ${source.path}`;
+  return truncateWithMarker(lines.join("\n"), LINKS_CHAR_CAP, "links");
+}
+function collectTags(app, file) {
+  var _a, _b, _c, _d;
+  const cache = (_b = (_a = app.metadataCache) == null ? void 0 : _a.getFileCache) == null ? void 0 : _b.call(_a, file);
+  if (!cache)
+    return [];
+  const out = /* @__PURE__ */ new Set();
+  for (const t of (_c = cache.tags) != null ? _c : [])
+    if (typeof (t == null ? void 0 : t.tag) === "string")
+      out.add(t.tag.startsWith("#") ? t.tag : `#${t.tag}`);
+  const fm = cache.frontmatter;
+  const raw = (_d = fm == null ? void 0 : fm.tags) != null ? _d : fm == null ? void 0 : fm.tag;
+  const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[,\s]+/) : [];
+  for (const t of list) {
+    if (typeof t !== "string")
+      continue;
+    const s = t.trim().replace(/^#/, "");
+    if (s)
+      out.add(`#${s}`);
+  }
+  return [...out];
+}
+function getTags(app, input, privacy) {
+  var _a;
+  if (input.path !== void 0 && input.path !== null && input.path !== "") {
+    const file = resolveVisibleNote(app, input.path, privacy);
+    if (!file)
+      return notAccessible(String(input.path));
+    const tags = collectTags(app, file);
+    return tags.length ? tags.join("\n") : `no tags in ${file.path}`;
+  }
+  const offset = optInt(input.offset, 0);
+  const limit = optInt(input.limit, 100);
+  const counts = /* @__PURE__ */ new Map();
+  for (const f of visibleFiles(app, privacy, "")) {
+    for (const t of collectTags(app, f))
+      counts.set(t, ((_a = counts.get(t)) != null ? _a : 0) + 1);
+  }
+  if (counts.size === 0)
+    return "no tags in vault";
+  const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const page = sorted.slice(offset, offset + limit);
+  if (page.length === 0)
+    return `no more tags (total ${sorted.length})`;
+  const remaining = sorted.length - (offset + page.length);
+  const lines = page.map(([t, c]) => `${t} (${c})`).join("\n");
+  return remaining > 0 ? `${lines}
+(... ${remaining} more; call get_tags again with offset=${offset + page.length})` : lines;
 }
 
 // src/agent-loop.ts
 var DEFAULT_MAX_TOOL_ROUNDS = 10;
 var HARD_MAX_TOOL_ROUNDS = 40;
+var DEFAULT_MAX_CUMULATIVE_TOOL_CHARS = 12e4;
+var MIN_CUMULATIVE_TOOL_CHARS = 1e3;
+var HARD_MAX_CUMULATIVE_TOOL_CHARS = 1e6;
+var MAX_SINGLE_TOOL_OUTPUT_CHARS = 16e3;
+var PRIOR_TOOL_OUTPUT_CAP = 2e3;
+var PRIOR_TOOL_TOTAL_CAP = 24e3;
+var TOOL_ID_RX = /^[A-Za-z0-9_-]{1,128}$/;
+var CLEAN_STOPS = /* @__PURE__ */ new Set(["end_turn", "stop_sequence"]);
+function isPlainObject(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function toBlocks(content) {
+  return typeof content === "string" ? [{ type: "text", text: content }] : content;
+}
+function pushMessage(messages, msg) {
+  const last = messages[messages.length - 1];
+  if (last && last.role === msg.role) {
+    last.content = [...toBlocks(last.content), ...toBlocks(msg.content)];
+  } else {
+    messages.push(msg);
+  }
+}
+function capText(s, cap) {
+  return s.length <= cap ? s : `${s.slice(0, cap)}
+[truncated: ${s.length - cap} more chars]`;
+}
+function toolsUsedLine(calls) {
+  const read = [];
+  const others = /* @__PURE__ */ new Set();
+  for (const c of calls) {
+    if (!c || typeof c !== "object")
+      continue;
+    const p = isPlainObject(c.input) ? c.input.path : void 0;
+    if ((c.name === "read_note" || c.name === "get_active_note") && typeof p === "string" && p)
+      read.push(p.slice(0, 256));
+    else if (typeof c.name === "string")
+      others.add(c.name.slice(0, 64));
+  }
+  const parts = [];
+  if (read.length)
+    parts.push(`Notes already read: ${[...new Set(read)].join(", ")}`);
+  if (others.size)
+    parts.push(`Other tools used: ${[...others].join(", ")}`);
+  return capText(`[${parts.join(". ") || "Tools were used"}]`, 2e3);
+}
+function buildPriorMessages(prior, opts = {}) {
+  var _a, _b, _c;
+  const names = new Set((_a = opts.toolNames) != null ? _a : Object.keys(VAULT_TOOLS));
+  const outputCap = (_b = opts.outputCap) != null ? _b : PRIOR_TOOL_OUTPUT_CAP;
+  let budget = (_c = opts.totalCap) != null ? _c : PRIOR_TOOL_TOTAL_CAP;
+  const usedIds = /* @__PURE__ */ new Set();
+  const messages = [];
+  for (const m of prior) {
+    if (!m || m.role !== "user" && m.role !== "assistant")
+      continue;
+    const text = typeof m.content === "string" ? m.content : "";
+    const calls = m.role === "assistant" && Array.isArray(m.toolCalls) ? m.toolCalls.filter(isPlainObject) : [];
+    if (calls.length === 0) {
+      if (text.trim())
+        pushMessage(messages, { role: m.role, content: text });
+      continue;
+    }
+    const ids = /* @__PURE__ */ new Set();
+    const rebuildable = calls.every((c) => {
+      const ok = typeof c.id === "string" && TOOL_ID_RX.test(c.id) && !usedIds.has(c.id) && !ids.has(c.id) && typeof c.name === "string" && names.has(c.name) && isPlainObject(c.input);
+      if (ok)
+        ids.add(c.id);
+      return ok;
+    });
+    const outputs = calls.map((c) => capText(typeof c.output === "string" && c.output ? c.output : "(no output recorded)", outputCap));
+    const cost = outputs.reduce((n, o) => n + o.length, 0) + calls.reduce((n, c) => {
+      var _a2;
+      return n + JSON.stringify((_a2 = c.input) != null ? _a2 : {}).length;
+    }, 0);
+    if (rebuildable && cost <= budget) {
+      budget -= cost;
+      for (const id of ids)
+        usedIds.add(id);
+      pushMessage(messages, {
+        role: "assistant",
+        content: calls.map((c) => ({ type: "tool_use", id: c.id, name: c.name, input: c.input }))
+      });
+      pushMessage(messages, {
+        role: "user",
+        content: calls.map((c, i) => ({
+          type: "tool_result",
+          tool_use_id: c.id,
+          content: outputs[i],
+          ...c.isError ? { is_error: true } : {}
+        }))
+      });
+      if (text.trim())
+        pushMessage(messages, { role: "assistant", content: text });
+    } else {
+      const line = toolsUsedLine(calls);
+      pushMessage(messages, { role: "assistant", content: text.trim() ? `${line}
+
+${text}` : line });
+    }
+  }
+  return messages;
+}
+function mergeMax(into, u) {
+  var _a;
+  if (!u)
+    return;
+  for (const k of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
+    const v = u[k];
+    if (typeof v === "number" && Number.isFinite(v))
+      into[k] = Math.max((_a = into[k]) != null ? _a : 0, v);
+  }
+}
+function addUsage(into, u) {
+  var _a;
+  for (const k of ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]) {
+    const v = u[k];
+    if (typeof v === "number")
+      into[k] = ((_a = into[k]) != null ? _a : 0) + v;
+  }
+}
 async function* runClaudeAgent(args) {
-  var _a, _b, _c, _d;
+  var _a, _b, _c, _d, _e;
   const { app, apiKey, model, systemPrompt, userMessage, priorMessages, allowedTools, signal } = args;
   const allowWrites = (_a = args.allowWrites) != null ? _a : false;
   const requested = (_b = args.maxRounds) != null ? _b : DEFAULT_MAX_TOOL_ROUNDS;
   const maxRounds = Math.max(1, Math.min(requested, HARD_MAX_TOOL_ROUNDS));
-  const tools = resolveTools(allowedTools).map((t) => ({
+  const rawCap = args.maxCumulativeToolChars;
+  const maxToolChars = typeof rawCap === "number" && Number.isFinite(rawCap) ? Math.max(MIN_CUMULATIVE_TOOL_CHARS, Math.min(Math.floor(rawCap), HARD_MAX_CUMULATIVE_TOOL_CHARS)) : DEFAULT_MAX_CUMULATIVE_TOOL_CHARS;
+  const resolved = resolveTools(allowedTools);
+  const toolNames = resolved.map((t) => t.name);
+  const toolNameSet = new Set(toolNames);
+  const tools = resolved.map((t) => ({
     name: t.name,
     description: t.description,
     input_schema: t.input_schema
   }));
-  const provider = new ClaudeProvider(apiKey, model);
-  const messages = [];
-  for (const m of priorMessages != null ? priorMessages : []) {
-    messages.push({ role: m.role, content: m.content });
-  }
-  messages.push({ role: "user", content: userMessage });
+  const provider = new ClaudeProvider(
+    apiKey,
+    model,
+    typeof args.maxOutputTokens === "number" && args.maxOutputTokens > 0 ? { maxOutputTokens: args.maxOutputTokens } : {}
+  );
+  const messages = buildPriorMessages(priorMessages != null ? priorMessages : [], { toolNames });
+  pushMessage(messages, { role: "user", content: userMessage });
+  const totalUsage = {};
+  let toolChars = 0;
+  let budgetExhausted = false;
+  let anyTextEmitted = false;
   for (let round = 0; round < maxRounds; round++) {
     if (signal == null ? void 0 : signal.aborted)
       return;
-    const turnAssistantContent = [];
     const pendingTextChunks = [];
     const pendingToolCalls = [];
-    let stopReason = "end_turn";
+    let stopReason = null;
+    let streamError = null;
+    const roundUsage = {};
     try {
       const stream = provider.streamWithTools(
         systemPrompt,
@@ -1590,83 +3890,318 @@ async function* runClaudeAgent(args) {
         if (signal == null ? void 0 : signal.aborted)
           return;
         if (evt.type === "text") {
+          if (!evt.text)
+            continue;
+          if (pendingTextChunks.length === 0 && anyTextEmitted)
+            yield { type: "text_delta", text: "\n\n" };
           pendingTextChunks.push(evt.text);
+          anyTextEmitted = true;
           yield { type: "text_delta", text: evt.text };
         } else if (evt.type === "tool_use") {
-          pendingToolCalls.push({ id: evt.id, name: evt.name, input: evt.input });
+          const flagged = evt.inputError;
+          const bad = typeof flagged === "string" && flagged ? flagged : !isPlainObject(evt.input) ? "input was not a JSON object" : void 0;
+          pendingToolCalls.push({
+            id: evt.id,
+            name: evt.name,
+            input: isPlainObject(evt.input) ? evt.input : {},
+            ...bad ? { bad } : {}
+          });
         } else if (evt.type === "stop") {
           stopReason = evt.stopReason;
+        } else if (evt.type === "usage") {
+          mergeMax(roundUsage, evt.usage);
+          yield { type: "usage", usage: evt.usage, round };
+        } else if (evt.type === "error") {
+          streamError = evt.message || "unknown stream error";
+          break;
         }
       }
-    } catch (err) {
-      const e = err;
-      yield { type: "error", message: (_d = (_c = e.body) != null ? _c : e.message) != null ? _d : "Claude API request failed" };
+    } catch (err2) {
+      if (signal == null ? void 0 : signal.aborted)
+        return;
+      const e = err2;
+      yield { type: "error", code: "api_error", message: (_d = (_c = e.body) != null ? _c : e.message) != null ? _d : "Claude API request failed" };
       return;
     }
-    if (pendingTextChunks.length > 0) {
-      turnAssistantContent.push({ type: "text", text: pendingTextChunks.join("") });
+    if (signal == null ? void 0 : signal.aborted)
+      return;
+    addUsage(totalUsage, roundUsage);
+    if (streamError !== null) {
+      yield {
+        type: "error",
+        code: "stream_error",
+        message: `Claude stopped with an error: ${streamError}. The reply above may be incomplete.`
+      };
+      return;
     }
+    if (stopReason === null) {
+      yield {
+        type: "error",
+        code: "stream_incomplete",
+        message: "The connection ended before Claude finished. The reply above may be incomplete."
+      };
+      return;
+    }
+    if (stopReason === "max_tokens") {
+      yield {
+        type: "warning",
+        code: "max_tokens",
+        message: "The reply hit the output-token limit and was cut off. Raise the output token limit in settings or ask for a shorter answer."
+      };
+      if (pendingToolCalls.length > 0) {
+        yield {
+          type: "error",
+          code: "truncated_tool_call",
+          message: "Claude ran out of output tokens while writing a tool call, so the call was not run."
+        };
+        return;
+      }
+      yield { type: "done", stopReason, rounds: round + 1, usage: totalUsage, toolChars };
+      return;
+    }
+    if (stopReason !== "tool_use") {
+      if (stopReason === "refusal") {
+        yield { type: "warning", code: "refusal", message: "Claude declined to continue this request." };
+      } else if (!CLEAN_STOPS.has(stopReason)) {
+        yield { type: "warning", code: "stop_reason", message: `Claude stopped early (reason: ${stopReason}).` };
+      }
+      yield { type: "done", stopReason, rounds: round + 1, usage: totalUsage, toolChars };
+      return;
+    }
+    if (pendingToolCalls.length === 0) {
+      yield {
+        type: "error",
+        code: "no_tool_call",
+        message: "Claude asked to use a tool but no complete tool call arrived."
+      };
+      return;
+    }
+    if (budgetExhausted) {
+      yield {
+        type: "error",
+        code: "tool_budget",
+        message: `Agent stopped: the tool output budget (${maxToolChars} characters) is used up. Try a narrower task.`
+      };
+      return;
+    }
+    const turnAssistantContent = [];
+    if (pendingTextChunks.length > 0)
+      turnAssistantContent.push({ type: "text", text: pendingTextChunks.join("") });
     for (const tu of pendingToolCalls) {
       turnAssistantContent.push({ type: "tool_use", id: tu.id, name: tu.name, input: tu.input });
     }
-    if (stopReason !== "tool_use" || pendingToolCalls.length === 0) {
-      return;
-    }
     messages.push({ role: "assistant", content: turnAssistantContent });
-    const toolResultBlocks = [];
+    const resultBlocks = [];
+    let budgetHitThisRound = false;
     for (const tu of pendingToolCalls) {
       if (signal == null ? void 0 : signal.aborted)
         return;
       yield { type: "tool_call", id: tu.id, name: tu.name, input: tu.input };
+      const started = Date.now();
       let output;
-      let isError = false;
-      try {
-        output = await executeVaultTool(app, tu.name, tu.input, { allowWrites });
-        if (output.startsWith("ERROR:"))
-          isError = true;
-      } catch (err) {
-        output = `ERROR: ${err.message}`;
-        isError = true;
+      let isError = true;
+      let counted = true;
+      if (tu.bad) {
+        output = `ERROR: the input for ${tu.name} was cut off or malformed (${tu.bad}); the call was not run.`;
+      } else if (!toolNameSet.has(tu.name)) {
+        output = `ERROR: tool "${tu.name}" is not available to this skill`;
+      } else if (budgetExhausted) {
+        output = "ERROR: tool output budget exhausted; the call was not run.";
+        counted = false;
+      } else {
+        try {
+          output = await executeVaultTool(app, tu.name, tu.input, {
+            allowWrites,
+            allowedToolNames: toolNames,
+            excludeFolders: args.excludeFolders,
+            excludeFrontmatterKey: args.excludeFrontmatterKey,
+            allowedWriteFolders: args.allowedWriteFolders,
+            confirmWrite: args.confirmWrite,
+            snapshotFolder: args.snapshotFolder,
+            signal
+          });
+          isError = output.startsWith("ERROR:");
+        } catch (err2) {
+          output = `ERROR: ${(_e = err2 == null ? void 0 : err2.message) != null ? _e : "tool failed"}`;
+        }
       }
-      yield { type: "tool_result", id: tu.id, name: tu.name, output, isError };
-      toolResultBlocks.push({
+      if (signal == null ? void 0 : signal.aborted)
+        return;
+      output = capText(output, MAX_SINGLE_TOOL_OUTPUT_CHARS);
+      if (counted) {
+        const remaining = maxToolChars - toolChars;
+        if (output.length > remaining) {
+          output = `${output.slice(0, Math.max(0, remaining))}
+
+[truncated: tool output budget exhausted]`;
+          budgetExhausted = true;
+          budgetHitThisRound = true;
+        }
+        toolChars += output.length;
+        if (toolChars >= maxToolChars && !budgetExhausted) {
+          budgetExhausted = true;
+          budgetHitThisRound = true;
+        }
+      }
+      yield {
+        type: "tool_result",
+        id: tu.id,
+        name: tu.name,
+        output,
+        isError,
+        input: tu.input,
+        durationMs: Date.now() - started,
+        round
+      };
+      resultBlocks.push({
         type: "tool_result",
         tool_use_id: tu.id,
         content: output,
-        is_error: isError || void 0
+        ...isError ? { is_error: true } : {}
       });
     }
-    messages.push({ role: "user", content: toolResultBlocks });
+    if (budgetHitThisRound) {
+      yield {
+        type: "warning",
+        code: "tool_budget",
+        message: `Tool output budget (${maxToolChars} characters) reached; Claude was asked to answer with what it has.`
+      };
+      resultBlocks.push({
+        type: "text",
+        text: "The tool output budget for this task is used up. Do not call any more tools; answer now with the information you already have."
+      });
+    }
+    messages.push({ role: "user", content: resultBlocks });
   }
   yield {
     type: "error",
+    code: "round_limit",
     message: `Agent gave up after ${maxRounds} tool rounds. Try a narrower task, raise max_rounds in the skill's frontmatter (current cap: ${HARD_MAX_TOOL_ROUNDS}), or use a more capable model.`
   };
 }
 
 // src/mention-resolver.ts
+var import_obsidian4 = require("obsidian");
 var WIKI_LINK_RX = /\[\[([^\]|]+?)(?:\|[^\]]+?)?\]\]/g;
-async function resolveMentions(text, app) {
-  const names = [...text.matchAll(WIKI_LINK_RX)].map((m) => m[1].trim());
-  if (names.length === 0)
-    return "";
-  const unique = [...new Set(names)];
-  const snippets = [];
-  for (const name of unique) {
-    const file = app.vault.getFiles().find(
-      (f) => f.extension === "md" && f.basename.toLowerCase() === name.toLowerCase()
-    );
-    if (!file)
-      continue;
-    try {
-      const content = await app.vault.cachedRead(file);
-      snippets.push(`<mentioned-note title="${file.basename}">
-${escapeForFraming(content)}
-</mentioned-note>`);
-    } catch (e) {
+var DEFAULT_MENTION_BUDGET = 4e3;
+var MIN_MENTION_TOKENS = 60;
+var MAX_MENTION_BYTES = 1e6;
+function parseTarget(inner) {
+  const raw = inner.trim();
+  const hash = raw.indexOf("#");
+  return {
+    raw,
+    linkpath: (hash >= 0 ? raw.slice(0, hash) : raw).trim(),
+    subpath: hash >= 0 ? raw.slice(hash + 1).trim() : ""
+  };
+}
+function makeFallbackResolver(app) {
+  let index = null;
+  return (linkpath) => {
+    var _a;
+    if (!index) {
+      index = /* @__PURE__ */ new Map();
+      for (const f of app.vault.getFiles()) {
+        const withoutExt = f.path.replace(/\.[^.]+$/, "").toLowerCase();
+        if (!index.has(withoutExt))
+          index.set(withoutExt, f);
+        const base = f.basename.toLowerCase();
+        if (!index.has(base))
+          index.set(base, f);
+      }
     }
+    const key = linkpath.replace(/\.md$/i, "").toLowerCase();
+    return (_a = index.get(key)) != null ? _a : null;
+  };
+}
+async function resolveMentionsDetailed(text, app, opts = {}) {
+  var _a, _b, _c, _d;
+  const result = { block: "", resolved: [], unresolved: [], excluded: [], skipped: [] };
+  const targets = [...text.matchAll(WIKI_LINK_RX)].map((m) => parseTarget(m[1])).filter((t) => t.raw);
+  if (targets.length === 0)
+    return result;
+  const sourcePath = (_a = opts.sourcePath) != null ? _a : "";
+  const cache = app.metadataCache;
+  const fallback = typeof cache.getFirstLinkpathDest === "function" ? null : makeFallbackResolver(app);
+  const resolveLink = (t) => {
+    if (!t.linkpath) {
+      const self = sourcePath ? app.vault.getAbstractFileByPath(sourcePath) : null;
+      return self instanceof import_obsidian4.TFile ? self : null;
+    }
+    return fallback ? fallback(t.linkpath) : cache.getFirstLinkpathDest(t.linkpath, sourcePath);
+  };
+  let budget = Math.max(0, Math.floor((_b = opts.tokenBudget) != null ? _b : DEFAULT_MENTION_BUDGET));
+  const seen = /* @__PURE__ */ new Set();
+  const unique = [];
+  for (const t of targets) {
+    let file = null;
+    try {
+      file = resolveLink(t);
+    } catch (e) {
+      file = null;
+    }
+    if (!file || !isContextFile(file)) {
+      if (!result.unresolved.includes(t.raw))
+        result.unresolved.push(t.raw);
+      continue;
+    }
+    if (isExcluded(app, file, opts)) {
+      if (!result.excluded.includes(t.raw))
+        result.excluded.push(t.raw);
+      continue;
+    }
+    const key = `${file.path}#${t.subpath.toLowerCase()}`;
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    unique.push({ t, file });
   }
-  return snippets.join("\n\n");
+  const snippets = [];
+  for (let i = 0; i < unique.length; i++) {
+    const { t, file } = unique[i];
+    if (budget < MIN_MENTION_TOKENS) {
+      result.skipped.push(t.raw);
+      continue;
+    }
+    if (((_d = (_c = file.stat) == null ? void 0 : _c.size) != null ? _d : 0) > MAX_MENTION_BYTES) {
+      result.skipped.push(t.raw);
+      continue;
+    }
+    let content;
+    try {
+      content = await readNoteText(app, file);
+    } catch (e) {
+      if (!result.unresolved.includes(t.raw))
+        result.unresolved.push(t.raw);
+      continue;
+    }
+    let section = "";
+    if (t.subpath) {
+      const part = extractSubpath(content, t.subpath);
+      if (part) {
+        content = part;
+        section = t.subpath;
+      }
+    }
+    const share = Math.max(MIN_MENTION_TOKENS, Math.floor(budget / (unique.length - i)));
+    const cut = truncateToTokens(content, Math.min(budget, share));
+    budget -= Math.min(budget, cut.tokens);
+    const attrs = `title="${escapeAttr(noteTitle(file.path))}" path="${escapeAttr(file.path)}"` + (section ? ` section="${escapeAttr(section)}"` : "") + (cut.truncated ? ` truncated="true"` : "");
+    snippets.push(`<mentioned-note ${attrs}>
+${escapeForFraming(cut.text)}
+</mentioned-note>`);
+    result.resolved.push({
+      path: file.path,
+      title: noteTitle(file.path),
+      tokens: cut.tokens || estimateTokens(cut.text),
+      truncated: cut.truncated
+    });
+  }
+  result.block = snippets.join("\n\n");
+  return result;
+}
+async function resolveMentions(text, app, opts) {
+  return (await resolveMentionsDetailed(text, app, opts)).block;
 }
 
 // src/bar-chat.ts
@@ -1710,7 +4245,7 @@ RIGHT (renders as buttons):
 - Set "allowOther": false only when "Other" makes no sense (e.g. yes/no). "Other" is on by default.
 - If you have enough context to proceed, don't ask anything \u2014 just answer.
 `;
-var BarChat = class extends import_obsidian3.Component {
+var BarChat = class extends import_obsidian5.Component {
   constructor(config) {
     var _a;
     super();
@@ -1992,8 +4527,8 @@ var BarChat = class extends import_obsidian3.Component {
       const vaultStr = formatVaultContext(finalCtx);
       systemPrompt = skill.systemPrompt.replace("{{VAULT_CONTEXT}}", vaultStr);
       systemPrompt += ASK_PROTOCOL_PROMPT;
-    } catch (err) {
-      prepEl.textContent = `\u2715 ${(_b = err.message) != null ? _b : "Failed to prepare"}`;
+    } catch (err2) {
+      prepEl.textContent = `\u2715 ${(_b = err2.message) != null ? _b : "Failed to prepare"}`;
       return;
     }
     prepEl.remove();
@@ -2024,12 +4559,12 @@ var BarChat = class extends import_obsidian3.Component {
   async ensureSession(activeFile) {
     var _a, _b;
     const notePath = (_a = activeFile == null ? void 0 : activeFile.path) != null ? _a : SCRATCH_NOTE_PATH;
-    const noteTitle = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Scratch";
+    const noteTitle2 = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Scratch";
     const existing = this.config.chatStore.getSessionsForNote(notePath)[0];
     if (existing) {
       this.currentSessionId = existing.id;
     } else {
-      const created = await this.config.chatStore.createSession(notePath, noteTitle);
+      const created = await this.config.chatStore.createSession(notePath, noteTitle2);
       this.currentSessionId = created.id;
     }
     this.updateTitle();
@@ -2087,8 +4622,8 @@ var BarChat = class extends import_obsidian3.Component {
         this.scrollToBottom();
       }
       await this.finalizeAssistantTurn();
-    } catch (err) {
-      const e = err;
+    } catch (err2) {
+      const e = err2;
       const errText = formatProviderError(e, this.config.settings.provider);
       if (this.streamingAssistantEl) {
         this.streamingAssistantEl.empty();
@@ -2200,8 +4735,8 @@ var BarChat = class extends import_obsidian3.Component {
       );
       this.setState("done");
       await this.renderConversation();
-    } catch (err) {
-      const msg = (_a = err.message) != null ? _a : "Agent failed";
+    } catch (err2) {
+      const msg = (_a = err2.message) != null ? _a : "Agent failed";
       textEl.createSpan({ text: `\u2715 ${msg}`, cls: "gstack-bar2-msg-error" });
       this.setState("error");
     } finally {
@@ -2267,7 +4802,7 @@ var BarChat = class extends import_obsidian3.Component {
     }
     const contentEl = el.createDiv({ cls: "gstack-bar2-msg-content" });
     if (visible) {
-      await import_obsidian3.MarkdownRenderer.render(this.config.app, visible, contentEl, "", this);
+      await import_obsidian5.MarkdownRenderer.render(this.config.app, visible, contentEl, "", this);
     }
     if (visible) {
       this.renderActionButtons(el, visible);
@@ -2319,7 +4854,7 @@ var BarChat = class extends import_obsidian3.Component {
       const spec = specs[i];
       const row = askContainer.createDiv({ cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
       const qEl = row.createDiv({ cls: "gstack-bar2-ask-question" });
-      void import_obsidian3.MarkdownRenderer.render(this.config.app, spec.question, qEl, "", this);
+      void import_obsidian5.MarkdownRenderer.render(this.config.app, spec.question, qEl, "", this);
       if (spec.type === "text") {
         const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" });
         ta.rows = 1;
@@ -2528,8 +5063,8 @@ ${mentionBlock}` : this.currentSystemPrompt;
       this.stopStream();
     const activeFile = this.config.app.workspace.getActiveFile();
     const notePath = (_a = activeFile == null ? void 0 : activeFile.path) != null ? _a : SCRATCH_NOTE_PATH;
-    const noteTitle = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Scratch";
-    const session = await this.config.chatStore.createSession(notePath, noteTitle);
+    const noteTitle2 = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Scratch";
+    const session = await this.config.chatStore.createSession(notePath, noteTitle2);
     this.currentSessionId = session.id;
     this.currentSkill = null;
     this.currentSystemPrompt = "";
@@ -2822,7 +5357,7 @@ ${mentionBlock}` : this.currentSystemPrompt;
     var _a;
     const session = this.currentSession();
     if (!session || session.messages.length === 0) {
-      new import_obsidian3.Notice("ogstack: nothing to save \u2014 this chat is empty");
+      new import_obsidian5.Notice("ogstack: nothing to save \u2014 this chat is empty");
       return;
     }
     const title = session.noteTitle || "Chat";
@@ -2859,8 +5394,8 @@ ${mentionBlock}` : this.currentSystemPrompt;
     let openedTargetNote = false;
     if (!isScratch && targetPath) {
       const targetFile = this.config.app.vault.getAbstractFileByPath(targetPath);
-      if (targetFile instanceof import_obsidian3.TFile) {
-        const activeView = this.config.app.workspace.getActiveViewOfType(import_obsidian3.MarkdownView);
+      if (targetFile instanceof import_obsidian5.TFile) {
+        const activeView = this.config.app.workspace.getActiveViewOfType(import_obsidian5.MarkdownView);
         if (activeView && ((_a = activeView.file) == null ? void 0 : _a.path) === targetPath) {
           editor = activeView.editor;
         } else {
@@ -2868,7 +5403,7 @@ ${mentionBlock}` : this.currentSystemPrompt;
           try {
             await leaf.openFile(targetFile);
             openedTargetNote = true;
-            const reopenedView = this.config.app.workspace.getActiveViewOfType(import_obsidian3.MarkdownView);
+            const reopenedView = this.config.app.workspace.getActiveViewOfType(import_obsidian5.MarkdownView);
             editor = (_b = reopenedView == null ? void 0 : reopenedView.editor) != null ? _b : null;
           } catch (e) {
             editor = null;
@@ -2877,11 +5412,11 @@ ${mentionBlock}` : this.currentSystemPrompt;
       }
     }
     if (!editor) {
-      editor = (_d = (_c = this.config.app.workspace.getActiveViewOfType(import_obsidian3.MarkdownView)) == null ? void 0 : _c.editor) != null ? _d : null;
+      editor = (_d = (_c = this.config.app.workspace.getActiveViewOfType(import_obsidian5.MarkdownView)) == null ? void 0 : _c.editor) != null ? _d : null;
     }
     if (!editor) {
       await navigator.clipboard.writeText(content);
-      new import_obsidian3.Notice("ogstack: no editor open \u2014 content copied to clipboard");
+      new import_obsidian5.Notice("ogstack: no editor open \u2014 content copied to clipboard");
       return;
     }
     if (mode === "cursor") {
@@ -2894,7 +5429,7 @@ ${mentionBlock}` : this.currentSystemPrompt;
     }
     if (openedTargetNote && !isScratch && targetPath) {
       const name = (_f = (_e = targetPath.split("/").pop()) == null ? void 0 : _e.replace(/\.md$/, "")) != null ? _f : targetPath;
-      new import_obsidian3.Notice(`ogstack: inserted into ${name}`);
+      new import_obsidian5.Notice(`ogstack: inserted into ${name}`);
     }
   }
   // ── Compaction ───────────────────────────────────────────────────
@@ -2960,8 +5495,8 @@ ${summary}`, timestamp: Date.now() },
       ]);
       this.setState("done");
       await this.renderConversation();
-    } catch (err) {
-      statusEl.textContent = `\u2715 Compaction failed: ${err.message}`;
+    } catch (err2) {
+      statusEl.textContent = `\u2715 Compaction failed: ${err2.message}`;
     }
   }
 };
@@ -3265,11 +5800,11 @@ var ChatStore = class {
   getSession(id) {
     return this.sessions.find((s) => s.id === id);
   }
-  async createSession(notePath, noteTitle) {
+  async createSession(notePath, noteTitle2) {
     const session = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       notePath,
-      noteTitle,
+      noteTitle: noteTitle2,
       createdAt: Date.now(),
       updatedAt: Date.now(),
       messages: []
@@ -3349,8 +5884,8 @@ var ChatStore = class {
         const adapter = this.plugin.app.vault.adapter;
         if (await adapter.exists(path))
           await adapter.remove(path);
-      } catch (err) {
-        console.warn(`ogstack: could not delete chat file ${path}`, err);
+      } catch (err2) {
+        console.warn(`ogstack: could not delete chat file ${path}`, err2);
       }
     }
     this.notify();
@@ -3393,8 +5928,8 @@ var ChatStore = class {
           continue;
         loaded.push(session);
         this.sessionPaths.set(session.id, filePath);
-      } catch (err) {
-        console.warn(`ogstack: could not parse chat file ${filePath}`, err);
+      } catch (err2) {
+        console.warn(`ogstack: could not parse chat file ${filePath}`, err2);
       }
     }
     this.sessions = loaded;
@@ -3428,8 +5963,8 @@ var ChatStore = class {
           continue;
         await adapter.write(path, serializeChat(session));
         migrated++;
-      } catch (err) {
-        console.warn(`ogstack: failed migrating session ${session.id}`, err);
+      } catch (err2) {
+        console.warn(`ogstack: failed migrating session ${session.id}`, err2);
       }
     }
     const rest = { ...data != null ? data : {} };
@@ -3596,7 +6131,7 @@ function basename(path) {
 }
 
 // src/settings.ts
-var import_obsidian4 = require("obsidian");
+var import_obsidian6 = require("obsidian");
 var DEFAULT_SETTINGS = {
   provider: "claude",
   apiKey: "",
@@ -3689,7 +6224,7 @@ function isCliProvider(p) {
 function isApiKeyProvider(p) {
   return p === "claude" || p === "openai" || p === "gemini" || p === "grok";
 }
-var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
+var GStackSettingTab = class extends import_obsidian6.PluginSettingTab {
   constructor(app, plugin) {
     super(app, plugin);
     this.plugin = plugin;
@@ -3697,8 +6232,8 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
   display() {
     const { containerEl } = this;
     containerEl.empty();
-    new import_obsidian4.Setting(containerEl).setName("Provider").setHeading();
-    const providerSetting = new import_obsidian4.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills.");
+    new import_obsidian6.Setting(containerEl).setName("Provider").setHeading();
+    const providerSetting = new import_obsidian6.Setting(containerEl).setName("AI provider").setDesc("Which AI service runs your skills.");
     let apiKeySetting;
     let apiKeyDisclaimerEl;
     let apiKeyTextField = null;
@@ -3726,7 +6261,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         modelTextField == null ? void 0 : modelTextField.setPlaceholder(`Default (${placeholder})`);
       });
     });
-    apiKeySetting = new import_obsidian4.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[this.plugin.settings.provider]);
+    apiKeySetting = new import_obsidian6.Setting(containerEl).setName("API key").setDesc(API_KEY_LINKS[this.plugin.settings.provider]);
     let modelTextField = null;
     apiKeySetting.addText((text) => {
       text.setPlaceholder("Paste your API key here").setValue(this.plugin.settings.apiKey);
@@ -3741,7 +6276,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
       cls: "gstack-api-disclaimer",
       text: "\u26A0 Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key \u2014 exclude this file if you share the vault."
     });
-    const modelSetting = new import_obsidian4.Setting(containerEl).setName("Model").setDesc(
+    const modelSetting = new import_obsidian6.Setting(containerEl).setName("Model").setDesc(
       `Leave blank for provider default (${MODEL_PLACEHOLDERS[this.plugin.settings.provider]}).`
     );
     modelSetting.addText((text) => {
@@ -3760,7 +6295,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    ollamaHostSetting = new import_obsidian4.Setting(containerEl).setName("Ollama host").setDesc(
+    ollamaHostSetting = new import_obsidian6.Setting(containerEl).setName("Ollama host").setDesc(
       "URL of your local Ollama server. Streams tokens as the model generates."
     );
     ollamaHostSetting.addText((text) => {
@@ -3782,7 +6317,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    const testSetting = new import_obsidian4.Setting(containerEl).setName("Test connection").setDesc("Send a short ping through the configured provider to verify credentials and reachability.");
+    const testSetting = new import_obsidian6.Setting(containerEl).setName("Test connection").setDesc("Send a short ping through the configured provider to verify credentials and reachability.");
     const testResult = containerEl.createEl("p", { cls: "gstack-test-connection-result" });
     testSetting.addButton((btn) => {
       btn.setButtonText("Test").onClick(async () => {
@@ -3807,8 +6342,8 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
             testResult.textContent = "\u26A0 Connected but no tokens streamed back. Check the model name.";
             testResult.className = "gstack-test-connection-result gstack-test-connection-warn";
           }
-        } catch (err) {
-          const e = err;
+        } catch (err2) {
+          const e = err2;
           const detail = e.status === 401 ? "invalid API key" : e.status === 0 || !e.status ? (_b = (_a = e.body) != null ? _a : e.message) != null ? _b : "could not reach provider" : `HTTP ${e.status} \u2014 ${(_d = (_c = e.body) != null ? _c : e.message) != null ? _d : ""}`;
           testResult.textContent = `\u2715 ${detail}`;
           testResult.className = "gstack-test-connection-result gstack-test-connection-err";
@@ -3817,7 +6352,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         }
       });
     });
-    cliPathSetting = new import_obsidian4.Setting(containerEl).setName("CLI binary path").setDesc("Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. Spaces and shell metacharacters are not allowed.");
+    cliPathSetting = new import_obsidian6.Setting(containerEl).setName("CLI binary path").setDesc("Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. Spaces and shell metacharacters are not allowed.");
     cliPathSetting.addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(this.plugin.settings.cliPath).onChange(async (value) => {
         const trimmed = value.trim();
@@ -3839,8 +6374,8 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
       ollamaHostSetting,
       cliPathSetting
     );
-    new import_obsidian4.Setting(containerEl).setName("Context").setHeading();
-    const maxTokensSetting = new import_obsidian4.Setting(containerEl).setName("Token budget").setDesc(
+    new import_obsidian6.Setting(containerEl).setName("Context").setHeading();
+    const maxTokensSetting = new import_obsidian6.Setting(containerEl).setName("Token budget").setDesc(
       "How many tokens of linked notes to include. Your active note is always included in full."
     );
     maxTokensSetting.addSlider((slider) => {
@@ -3854,7 +6389,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    new import_obsidian4.Setting(containerEl).setName("Context Scout").setDesc(
+    new import_obsidian6.Setting(containerEl).setName("Context Scout").setDesc(
       "Before the main model runs, a fast small model scores each candidate note's relevance \u2014 keeping stale or off-topic notes out of context. Recommended on."
     ).addToggle((toggle) => {
       toggle.setValue(this.plugin.settings.scoutEnabled).onChange(async (value) => {
@@ -3862,7 +6397,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    new import_obsidian4.Setting(containerEl).setName("Scout model").setDesc("The model used for relevance scoring. gemini-2.0-flash-lite is recommended (low cost, 8s timeout).").addText((text) => {
+    new import_obsidian6.Setting(containerEl).setName("Scout model").setDesc("The model used for relevance scoring. gemini-2.0-flash-lite is recommended (low cost, 8s timeout).").addText((text) => {
       text.setPlaceholder("gemini-2.0-flash-lite").setValue(this.plugin.settings.scoutModel).onChange(async (value) => {
         this.plugin.settings.scoutModel = value;
         await this.plugin.saveSettings();
@@ -3871,7 +6406,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
     let scoutApiKeySetting;
     let scoutCliPathSetting;
     let scoutOllamaSetting;
-    new import_obsidian4.Setting(containerEl).setName("Scout provider").setDesc(`Which provider runs the scout. Use "Inherit" to reuse your main provider's credentials, or pick a separate one (e.g. cheap Gemini key) when the main provider is a CLI.`).addDropdown((dd) => {
+    new import_obsidian6.Setting(containerEl).setName("Scout provider").setDesc(`Which provider runs the scout. Use "Inherit" to reuse your main provider's credentials, or pick a separate one (e.g. cheap Gemini key) when the main provider is a CLI.`).addDropdown((dd) => {
       dd.addOption("inherit", "Inherit from main provider");
       for (const [value, label] of Object.entries(PROVIDER_LABELS)) {
         dd.addOption(value, label);
@@ -3888,7 +6423,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         );
       });
     });
-    scoutApiKeySetting = new import_obsidian4.Setting(containerEl).setName("Scout API key").setDesc("API key for the scout provider (only when scout uses a different provider than main).").addText((text) => {
+    scoutApiKeySetting = new import_obsidian6.Setting(containerEl).setName("Scout API key").setDesc("API key for the scout provider (only when scout uses a different provider than main).").addText((text) => {
       text.setPlaceholder("Paste scout API key").setValue(this.plugin.settings.scoutApiKey);
       text.inputEl.type = "password";
       text.onChange(async (value) => {
@@ -3896,13 +6431,13 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    scoutCliPathSetting = new import_obsidian4.Setting(containerEl).setName("Scout CLI path").setDesc("Optional CLI binary path for scout. Leave blank to use PATH.").addText((text) => {
+    scoutCliPathSetting = new import_obsidian6.Setting(containerEl).setName("Scout CLI path").setDesc("Optional CLI binary path for scout. Leave blank to use PATH.").addText((text) => {
       text.setPlaceholder("auto-detect from PATH").setValue(this.plugin.settings.scoutCliPath).onChange(async (value) => {
         this.plugin.settings.scoutCliPath = value.trim();
         await this.plugin.saveSettings();
       });
     });
-    scoutOllamaSetting = new import_obsidian4.Setting(containerEl).setName("Scout Ollama host").setDesc("Ollama URL for scout, if scout uses Ollama.").addText((text) => {
+    scoutOllamaSetting = new import_obsidian6.Setting(containerEl).setName("Scout Ollama host").setDesc("Ollama URL for scout, if scout uses Ollama.").addText((text) => {
       text.setPlaceholder("http://localhost:11434").setValue(this.plugin.settings.scoutOllamaHost).onChange(async (value) => {
         this.plugin.settings.scoutOllamaHost = value.trim();
         await this.plugin.saveSettings();
@@ -3914,7 +6449,7 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
       scoutCliPathSetting,
       scoutOllamaSetting
     );
-    const decaySetting = new import_obsidian4.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are down-scored when assembling context.");
+    const decaySetting = new import_obsidian6.Setting(containerEl).setName("Context decay").setDesc("Notes older than this many days are down-scored when assembling context.");
     decaySetting.addSlider((slider) => {
       const valueEl = decaySetting.settingEl.createEl("span", {
         text: `${this.plugin.settings.contextDecayDays} days`
@@ -3926,8 +6461,8 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    new import_obsidian4.Setting(containerEl).setName("Output").setHeading();
-    new import_obsidian4.Setting(containerEl).setName("Default output mode").setDesc(
+    new import_obsidian6.Setting(containerEl).setName("Output").setHeading();
+    new import_obsidian6.Setting(containerEl).setName("Default output mode").setDesc(
       "Where skill output lands. Individual skills can override this via their SKILL.md output: field. Inline streams into the current note at cursor. New note creates a separate file in the same folder."
     ).addDropdown((dd) => {
       dd.addOption("inline", "Inline (at cursor)");
@@ -3938,8 +6473,8 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
         await this.plugin.saveSettings();
       });
     });
-    new import_obsidian4.Setting(containerEl).setName("Agent safety").setHeading();
-    new import_obsidian4.Setting(containerEl).setName("Allow agent file writes").setDesc(
+    new import_obsidian6.Setting(containerEl).setName("Agent safety").setHeading();
+    new import_obsidian6.Setting(containerEl).setName("Allow agent file writes").setDesc(
       "When ON, agent skills (mode: agent) can call write_note and append_note to create or overwrite notes. When OFF (default), those tools return an error and the agent reports back without writing. Recommended OFF \u2014 a prompt-injected agent should not silently modify your vault."
     ).addToggle((toggle) => {
       toggle.setValue(this.plugin.settings.allowAgentWrites).onChange(async (value) => {
@@ -3974,9 +6509,9 @@ var GStackSettingTab = class extends import_obsidian4.PluginSettingTab {
 };
 
 // src/sidebar-view.ts
-var import_obsidian5 = require("obsidian");
+var import_obsidian7 = require("obsidian");
 var SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
-var OgstackSidebarView = class extends import_obsidian5.ItemView {
+var OgstackSidebarView = class extends import_obsidian7.ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
@@ -4086,7 +6621,7 @@ var OgstackSidebarView = class extends import_obsidian5.ItemView {
     const meta = item.createDiv({ cls: "gstack-session-meta" });
     meta.createEl("span", { text: relativeTime(session.updatedAt), cls: "gstack-session-time" });
     const del = meta.createEl("button", { cls: "gstack-session-del" });
-    (0, import_obsidian5.setIcon)(del, "trash-2");
+    (0, import_obsidian7.setIcon)(del, "trash-2");
     del.title = "Delete chat";
     del.setAttribute("aria-label", `Delete chat: ${session.noteTitle || "Untitled"}`);
     del.addEventListener("click", async (e) => {
@@ -4142,10 +6677,10 @@ var OgstackSidebarView = class extends import_obsidian5.ItemView {
     this.screen = { name: "chat", sessionId: session.id };
     await this.render();
   }
-  async openForNote(notePath, noteTitle) {
+  async openForNote(notePath, noteTitle2) {
     let session = this.plugin.chatStore.getSessionsForNote(notePath)[0];
     if (!session) {
-      session = await this.plugin.chatStore.createSession(notePath, noteTitle);
+      session = await this.plugin.chatStore.createSession(notePath, noteTitle2);
     }
     this.screen = { name: "chat", sessionId: session.id };
     await this.render();
@@ -4178,7 +6713,7 @@ function relativeTime(ts) {
 }
 
 // src/skill-loader.ts
-var import_obsidian6 = require("obsidian");
+var import_obsidian8 = require("obsidian");
 
 // src/builtin-skills.ts
 var BUILTIN_SKILL_FILES = [
@@ -4341,7 +6876,7 @@ function createSkillLoader(app, pluginDir, registrar) {
   function registerSkill(skill, isBuiltin, sourcePath) {
     if (!isBuiltin && builtinNames.has(skill.name)) {
       const where = sourcePath ? ` (from ${sourcePath})` : "";
-      new import_obsidian6.Notice(
+      new import_obsidian8.Notice(
         `ogstack: custom skill "${skill.name}"${where} conflicts with a built-in skill \u2014 rename it in the SKILL.md frontmatter`
       );
       return;
@@ -4469,7 +7004,7 @@ async function discoverSkillFiles(app, folder, depth) {
 }
 
 // src/skill-runner.ts
-var import_obsidian8 = require("obsidian");
+var import_obsidian10 = require("obsidian");
 
 // src/floating-input.ts
 var FloatingInput = class {
@@ -4647,7 +7182,7 @@ var FloatingInput = class {
 };
 
 // src/output-router.ts
-var import_obsidian7 = require("obsidian");
+var import_obsidian9 = require("obsidian");
 async function routeOutput(tokens, ctx, app, getEditor) {
   if (ctx.outputMode === "inline") {
     await routeInline(tokens, getEditor);
@@ -4658,7 +7193,7 @@ async function routeOutput(tokens, ctx, app, getEditor) {
 async function routeInline(tokens, getEditor) {
   const editor = getEditor();
   if (!editor) {
-    new import_obsidian7.Notice("gstack: open a note first");
+    new import_obsidian9.Notice("gstack: open a note first");
     return;
   }
   let cursor = editor.getCursor();
@@ -4666,7 +7201,7 @@ async function routeInline(tokens, getEditor) {
     for await (const token of tokens) {
       const currentEditor = getEditor();
       if (!currentEditor) {
-        new import_obsidian7.Notice("gstack: output interrupted \u2014 note was closed");
+        new import_obsidian9.Notice("gstack: output interrupted \u2014 note was closed");
         return;
       }
       currentEditor.replaceRange(token, cursor);
@@ -4681,7 +7216,7 @@ async function routeInline(tokens, getEditor) {
       }
     }
   } catch (e) {
-    new import_obsidian7.Notice("gstack: output interrupted \u2014 note was closed");
+    new import_obsidian9.Notice("gstack: output interrupted \u2014 note was closed");
   }
 }
 async function routeNewNote(tokens, ctx, app) {
@@ -4695,17 +7230,17 @@ async function routeNewNote(tokens, ctx, app) {
   let file;
   try {
     file = await app.vault.create(finalPath, "");
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    new import_obsidian7.Notice(`gstack: could not create output note \u2014 ${msg}`);
+  } catch (err2) {
+    const msg = err2 instanceof Error ? err2.message : String(err2);
+    new import_obsidian9.Notice(`gstack: could not create output note \u2014 ${msg}`);
     return;
   }
   const leaf = app.workspace.getLeaf("split");
   const typedLeaf = leaf;
   await typedLeaf.openFile(file);
-  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian7.MarkdownView)) == null ? void 0 : _b.editor;
+  const editor = (_c = (_a = typedLeaf.view) == null ? void 0 : _a.editor) != null ? _c : (_b = app.workspace.getActiveViewOfType(import_obsidian9.MarkdownView)) == null ? void 0 : _b.editor;
   if (!editor) {
-    new import_obsidian7.Notice("gstack: could not open output note editor");
+    new import_obsidian9.Notice("gstack: could not open output note editor");
     return;
   }
   let cursor = editor.getCursor();
@@ -4723,7 +7258,7 @@ async function routeNewNote(tokens, ctx, app) {
       }
     }
   } catch (e) {
-    new import_obsidian7.Notice("gstack: output interrupted \u2014 note was closed");
+    new import_obsidian9.Notice("gstack: output interrupted \u2014 note was closed");
   }
 }
 function pad(n) {
@@ -4739,13 +7274,13 @@ async function runSkill(skill, app, settings, reporter) {
   var _a, _b;
   const activeFile = app.workspace.getActiveFile();
   if (!activeFile) {
-    new import_obsidian8.Notice("ogstack: open a note first");
+    new import_obsidian10.Notice("ogstack: open a note first");
     return;
   }
   const outputMode = (_a = skill.output) != null ? _a : settings.outputMode;
   if (outputMode === "inline") {
     if (inlineMutex.get(activeFile.path)) {
-      new import_obsidian8.Notice(`ogstack: ${skill.name} is already running on this note`);
+      new import_obsidian10.Notice(`ogstack: ${skill.name} is already running on this note`);
       return;
     }
     inlineMutex.set(activeFile.path, true);
@@ -4753,14 +7288,14 @@ async function runSkill(skill, app, settings, reporter) {
   if (!settings.apiKey && settings.provider !== "ollama") {
     if (outputMode === "inline")
       inlineMutex.delete(activeFile.path);
-    new import_obsidian8.Notice("ogstack: add your API key in Settings \u2192 ogstack");
+    new import_obsidian10.Notice("ogstack: add your API key in Settings \u2192 ogstack");
     return;
   }
   const bar = reporter != null ? reporter : new FloatingInput({ mode: "progress" });
   try {
     let getEditor = function() {
       var _a2;
-      const view = app.workspace.getActiveViewOfType(import_obsidian8.MarkdownView);
+      const view = app.workspace.getActiveViewOfType(import_obsidian10.MarkdownView);
       return (_a2 = view == null ? void 0 : view.editor) != null ? _a2 : null;
     };
     bar.setRunning("ogstack: building context\u2026");
@@ -4805,8 +7340,8 @@ async function runSkill(skill, app, settings, reporter) {
       getEditor
     );
     bar.setDone("ogstack: done \u2713");
-  } catch (err) {
-    const e = err;
+  } catch (err2) {
+    const e = err2;
     let msg;
     if (e.name === "AbortError" || e.message === "timeout") {
       msg = "timed out after 120s \u2014 try a smaller token budget";
@@ -4828,8 +7363,8 @@ async function runSkill(skill, app, settings, reporter) {
 }
 
 // src/welcome-modal.ts
-var import_obsidian9 = require("obsidian");
-var WelcomeModal = class extends import_obsidian9.Modal {
+var import_obsidian11 = require("obsidian");
+var WelcomeModal = class extends import_obsidian11.Modal {
   constructor(app, plugin) {
     super(app);
     this.plugin = plugin;
@@ -4902,8 +7437,8 @@ var WelcomeModal = class extends import_obsidian9.Modal {
 };
 
 // src/import-skill-modal.ts
-var import_obsidian10 = require("obsidian");
-var AGENT_FOLDER = "_agent";
+var import_obsidian12 = require("obsidian");
+var AGENT_FOLDER2 = "_agent";
 var SKILL_NAME_RX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
 function isSafeSkillName(name) {
   if (typeof name !== "string")
@@ -4961,7 +7496,7 @@ function isLikelySkillPath(path) {
     return true;
   return filename.endsWith(".md");
 }
-var ImportSkillModal = class extends import_obsidian10.Modal {
+var ImportSkillModal = class extends import_obsidian12.Modal {
   constructor(app, onImported) {
     super(app);
     this.onImported = onImported;
@@ -5012,7 +7547,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
           setStatus(`No skills imported. ${imported.errors[0]}`);
         } else {
           const tail = imported.errors.length > 0 ? ` \xB7 ${imported.errors.length} skipped` : "";
-          setStatus(`\u2713 Imported ${imported.ok} skill${imported.ok === 1 ? "" : "s"} \u2192 ${AGENT_FOLDER}/${tail}`);
+          setStatus(`\u2713 Imported ${imported.ok} skill${imported.ok === 1 ? "" : "s"} \u2192 ${AGENT_FOLDER2}/${tail}`);
           this.onImported();
           if (imported.errors.length === 0)
             setTimeout(() => this.close(), 1800);
@@ -5046,7 +7581,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
         setStatus("Fetching\u2026");
         try {
           const name = await this.importFile(url);
-          setStatus(`\u2713 Imported "${name}" \u2192 ${AGENT_FOLDER}/${name}.md`);
+          setStatus(`\u2713 Imported "${name}" \u2192 ${AGENT_FOLDER2}/${name}.md`);
           this.onImported();
           setTimeout(() => this.close(), 1800);
         } catch (e) {
@@ -5108,20 +7643,20 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
           continue;
         }
         try {
-          await this.app.vault.adapter.write(`${AGENT_FOLDER}/${sk.name}.md`, sk.rawContent);
+          await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${sk.name}.md`, sk.rawContent);
           count++;
         } catch (e) {
         }
       }
       const tail = rejected > 0 ? ` (${rejected} rejected \u2014 unsafe name)` : "";
-      setStatus(`\u2713 Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER}/${tail}`);
+      setStatus(`\u2713 Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER2}/${tail}`);
       this.onImported();
       setTimeout(() => this.close(), 1800);
     });
   }
   async ensureAgentFolder() {
-    if (!await this.app.vault.adapter.exists(AGENT_FOLDER)) {
-      await this.app.vault.adapter.mkdir(AGENT_FOLDER);
+    if (!await this.app.vault.adapter.exists(AGENT_FOLDER2)) {
+      await this.app.vault.adapter.mkdir(AGENT_FOLDER2);
     }
   }
   // Read SKILL.md files the user picked from disk, parse each, and copy into
@@ -5142,7 +7677,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
           errors.push(`${file.name} \u2014 unsafe skill name "${skill.name}"`);
           continue;
         }
-        await this.app.vault.adapter.write(`${AGENT_FOLDER}/${skill.name}.md`, text);
+        await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${skill.name}.md`, text);
         ok++;
       } catch (e) {
         errors.push(`${file.name} \u2014 ${e.message}`);
@@ -5154,7 +7689,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
     const rawUrl = githubUrlToRaw(url);
     if (!rawUrl)
       throw new Error("Not a recognized GitHub URL");
-    const res = await (0, import_obsidian10.requestUrl)({ url: rawUrl });
+    const res = await (0, import_obsidian12.requestUrl)({ url: rawUrl });
     if (res.status !== 200)
       throw new Error(`HTTP ${res.status}`);
     const content = res.text;
@@ -5167,7 +7702,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
       );
     }
     await this.ensureAgentFolder();
-    await this.app.vault.adapter.write(`${AGENT_FOLDER}/${skill.name}.md`, content);
+    await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${skill.name}.md`, content);
     return skill.name;
   }
   async scanRepo(repoUrl, setStatus) {
@@ -5177,7 +7712,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
       throw new Error("Not a GitHub repo URL");
     let repoRes;
     try {
-      repoRes = await (0, import_obsidian10.requestUrl)({ url: `https://api.github.com/repos/${ownerRepo}` });
+      repoRes = await (0, import_obsidian12.requestUrl)({ url: `https://api.github.com/repos/${ownerRepo}` });
     } catch (e) {
       throw new Error(`Network error reaching GitHub \u2014 check your connection. (${e.message})`);
     }
@@ -5195,7 +7730,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
       throw new Error(`GitHub API returned ${repoRes.status} for ${ownerRepo}. Try again, or use "Import local files\u2026".`);
     }
     const defaultBranch = (_b = repoRes.json.default_branch) != null ? _b : "main";
-    const treeRes = await (0, import_obsidian10.requestUrl)({
+    const treeRes = await (0, import_obsidian12.requestUrl)({
       url: `https://api.github.com/repos/${ownerRepo}/git/trees/${defaultBranch}?recursive=1`
     });
     if (treeRes.status !== 200) {
@@ -5209,7 +7744,7 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
       setStatus(`Scanning ${i + 1}/${candidates.length}: ${filePath}`);
       try {
         const rawUrl = `https://raw.githubusercontent.com/${ownerRepo}/${defaultBranch}/${filePath}`;
-        const res = await (0, import_obsidian10.requestUrl)({ url: rawUrl });
+        const res = await (0, import_obsidian12.requestUrl)({ url: rawUrl });
         if (res.status !== 200)
           continue;
         const skill = parseSKILL(res.text, filePath);
@@ -5234,9 +7769,9 @@ var ImportSkillModal = class extends import_obsidian10.Modal {
 };
 
 // src/manage-skills-modal.ts
-var import_obsidian11 = require("obsidian");
-var AGENT_FOLDER2 = "_agent";
-var ManageSkillsModal = class extends import_obsidian11.Modal {
+var import_obsidian13 = require("obsidian");
+var AGENT_FOLDER3 = "_agent";
+var ManageSkillsModal = class extends import_obsidian13.Modal {
   constructor(app, onChanged) {
     super(app);
     this.onChanged = onChanged;
@@ -5246,14 +7781,14 @@ var ManageSkillsModal = class extends import_obsidian11.Modal {
     contentEl.addClass("gstack-manage-skills-modal");
     contentEl.createEl("h2", { text: "Installed skills" });
     contentEl.createEl("p", {
-      text: `Custom skills under ${AGENT_FOLDER2}/. Built-in skills (research, plan, etc.) aren't listed \u2014 they're embedded in the plugin.`,
+      text: `Custom skills under ${AGENT_FOLDER3}/. Built-in skills (research, plan, etc.) aren't listed \u2014 they're embedded in the plugin.`,
       cls: "gstack-manage-skills-desc"
     });
     const status = contentEl.createEl("p", { cls: "gstack-manage-skills-status" });
     const listEl = contentEl.createDiv({ cls: "gstack-manage-skills-list" });
     const skills = await this.scan();
     if (skills.length === 0) {
-      status.textContent = `No custom skills installed. Drop a SKILL.md into ${AGENT_FOLDER2}/ or import one via "ogstack: Import skill from GitHub".`;
+      status.textContent = `No custom skills installed. Drop a SKILL.md into ${AGENT_FOLDER3}/ or import one via "ogstack: Import skill from GitHub".`;
       return;
     }
     for (const skill of skills) {
@@ -5309,10 +7844,10 @@ This removes ${(_a = skill.folderPath) != null ? _a : skill.filePath} from your 
   }
   async scan() {
     const adapter = this.app.vault.adapter;
-    if (!await adapter.exists(AGENT_FOLDER2))
+    if (!await adapter.exists(AGENT_FOLDER3))
       return [];
     const out = [];
-    const { files, folders } = await adapter.list(AGENT_FOLDER2);
+    const { files, folders } = await adapter.list(AGENT_FOLDER3);
     for (const filePath of files.filter((f) => f.endsWith(".md"))) {
       const parsed = await this.tryParse(filePath);
       if (parsed)
@@ -5348,10 +7883,10 @@ This removes ${(_a = skill.folderPath) != null ? _a : skill.filePath} from your 
       } else {
         await adapter.remove(skill.filePath);
       }
-      new import_obsidian11.Notice(`ogstack: deleted ${skill.name}`);
+      new import_obsidian13.Notice(`ogstack: deleted ${skill.name}`);
       this.onChanged();
-    } catch (err) {
-      new import_obsidian11.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err.message}`);
+    } catch (err2) {
+      new import_obsidian13.Notice(`ogstack: could not delete ${skill.name} \u2014 ${err2.message}`);
     }
   }
   onClose() {
@@ -5360,7 +7895,7 @@ This removes ${(_a = skill.folderPath) != null ? _a : skill.filePath} from your 
 };
 
 // src/main.ts
-var GStackPlugin = class extends import_obsidian12.Plugin {
+var GStackPlugin = class extends import_obsidian14.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -5488,7 +8023,7 @@ var GStackPlugin = class extends import_obsidian12.Plugin {
     const RESERVED = /* @__PURE__ */ new Set(["research", "plan", "campaign", "outline", "review"]);
     const base = `${CUSTOM_SKILLS_FOLDER}/gstack`;
     try {
-      const treeRes = await (0, import_obsidian12.requestUrl)({
+      const treeRes = await (0, import_obsidian14.requestUrl)({
         url: `https://api.github.com/repos/${OWNER}/${REPO}/git/trees/${BRANCH}?recursive=1`,
         headers: { "User-Agent": "ogstack-plugin", "Accept": "application/vnd.github.v3+json" }
       });
@@ -5507,7 +8042,7 @@ var GStackPlugin = class extends import_obsidian12.Plugin {
       let written = 0;
       for (const p of skillPaths) {
         try {
-          const res = await (0, import_obsidian12.requestUrl)({
+          const res = await (0, import_obsidian14.requestUrl)({
             url: `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${p}`
           });
           const content = res.text;
@@ -5537,7 +8072,7 @@ var GStackPlugin = class extends import_obsidian12.Plugin {
       await this.saveData({ ...existingData, gstackSkillsWritten: true });
       if (written > 0) {
         (_a = this.skillLoader) == null ? void 0 : _a.loadAll();
-        new import_obsidian12.Notice(`ogstack: ${written} gstack skills installed to _agent/gstack/`);
+        new import_obsidian14.Notice(`ogstack: ${written} gstack skills installed to _agent/gstack/`);
       }
     } catch (e) {
     }
@@ -5594,7 +8129,7 @@ var GStackPlugin = class extends import_obsidian12.Plugin {
     var _a, _b, _c;
     const activeFile = this.app.workspace.getActiveFile();
     const notePath = (_a = activeFile == null ? void 0 : activeFile.path) != null ? _a : "";
-    const noteTitle = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Chat";
+    const noteTitle2 = (_b = activeFile == null ? void 0 : activeFile.basename) != null ? _b : "Chat";
     let leaves = this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE);
     if (leaves.length === 0) {
       const leaf = this.app.workspace.getRightLeaf(false);
@@ -5606,7 +8141,7 @@ var GStackPlugin = class extends import_obsidian12.Plugin {
     }
     const view = (_c = leaves[0]) == null ? void 0 : _c.view;
     if (view) {
-      await view.openForNote(notePath, noteTitle);
+      await view.openForNote(notePath, noteTitle2);
     }
   }
   async loadSettings() {
