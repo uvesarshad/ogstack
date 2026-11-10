@@ -600,3 +600,40 @@ describe("buildPriorMessages (A10)", () => {
     ]);
   });
 });
+
+describe("runClaudeAgent — per-run token cap and totals", () => {
+  const toolRound = (usage: { inputTokens: number; outputTokens: number }): ClaudeStreamEvent[] => [
+    { type: "tool_use", id: "t", name: "get_active_note", input: {} },
+    { type: "usage", usage },
+    { type: "stop", stopReason: "tool_use" },
+  ];
+
+  it("stops with a run_cap error once input + output tokens pass maxRunTokens", async () => {
+    const app = new App();
+    const spy = vi.spyOn(ClaudeProvider.prototype, "streamWithTools");
+    spy.mockImplementation(() => scripted(toolRound({ inputTokens: 300, outputTokens: 50 })));
+    const events = await drain(runClaudeAgent({
+      app, apiKey: "k", model: "m", systemPrompt: "s", userMessage: "u", allowedTools: ["get_active_note"], maxRunTokens: 600,
+    }));
+    const err = events.find((e) => e.type === "error") as Extract<AgentEvent, { type: "error" }>;
+    expect(err.code).toBe("run_cap");
+    expect(err.usage).toEqual({ inputTokens: 600, outputTokens: 100 });
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+    spy.mockRestore();
+  });
+
+  it("is unlimited by default and reports totalTokens in the done event", async () => {
+    const spy = vi.spyOn(ClaudeProvider.prototype, "streamWithTools");
+    spy.mockImplementation(() =>
+      scripted([
+        { type: "text", text: "hi" },
+        { type: "usage", usage: { inputTokens: 5_000_000, outputTokens: 7 } },
+        { type: "stop", stopReason: "end_turn" },
+      ])
+    );
+    const events = await drain(runClaudeAgent({ app: new App(), apiKey: "k", model: "m", systemPrompt: "s", userMessage: "u", allowedTools: null }));
+    expect(events[events.length - 1]).toMatchObject({ type: "done", totalTokens: 5_000_007 });
+    spy.mockRestore();
+  });
+});

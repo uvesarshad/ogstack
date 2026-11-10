@@ -36,7 +36,8 @@ New keys in GStackSettings (src/settings.ts), all defaulted in DEFAULT_SETTINGS.
 - apiKeys / models: Per-provider API key and model, keyed by provider id. Replace the single apiKey / model, which stay as deprecated read-only migration sources: migrateSettings copies them only into the saved provider's entry, never to another provider. Read through getApiKey / getModel in src/credentials.ts, which apply the same rule.
 - excludeFolders (default empty) and excludeFrontmatterKey (default "private"): Notes in these folders, or carrying that frontmatter key, are never sent to a provider.
 - allowedWriteFolders (default empty): When non-empty, agent write tools may only write inside these folders.
-- maxOutputTokens (default 8192): Output cap passed to providers via LLMRequest.maxOutputTokens.
+- maxOutputTokens (default 8192): Output cap passed to providers via LLMRequest.maxOutputTokens. Shown as "Max output tokens" in settings. A skill can override it with `max_output_tokens` in its frontmatter (along with `provider` and `model`; see resolveSkillRuntime in src/agent/runtime.ts).
+- agentMaxRunTokens (default 0 = no limit): Agent runs stop with a `run_cap` error once input + output tokens across all steps pass this. Settings, Agent safety, "Agent token limit". Callers pass it as `maxRunTokens`; migrateSettings repairs non-numbers and negatives to 0.
 - hasSeenWelcome, gstackSkillsWritten, cloudDisclosureAccepted (default false): One-time flags for the welcome notice, bundled skill seeding, and the cloud-provider disclosure.
 - sendKey ("enter" or "mod-enter", default "enter"): Which key sends a message. Set in Settings -> ogstack -> Chat; consumers (bar-chat, sidebar-view) read it.
 - barGeometry (optional): Saved position and size of the floating bar. Settings -> Reset bar position deletes it; the bar must read the cleared value.
@@ -48,6 +49,9 @@ New keys in GStackSettings (src/settings.ts), all defaulted in DEFAULT_SETTINGS.
 
 AGENT NOTE: without secret storage, apiKeys values are plaintext in data.json; the same sync warning applies.
 AGENT NOTE: Never call saveData directly for settings. Use plugin.saveSettings() (immediate) or plugin.scheduleSaveSettings() (debounced).
+
+## Mobile
+CLI providers (claude-cli, codex-cli, gemini-cli) need a child process, so they are Desktop only. On mobile the settings dropdowns leave them out (a saved one stays visible, marked), the CLI path fields are hidden with an explanation, and getProvider throws a plain error. API providers are unaffected; whether they work from the mobile renderer is the unverified CORS question (audit A8).
 
 ## Optional gstack skill install
 - Nothing is downloaded on startup. The install runs only from the command "Install gstack skills (optional)", the welcome-modal button, or the settings button.
