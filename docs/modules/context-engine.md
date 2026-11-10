@@ -1,52 +1,74 @@
 # Context Engine
 
-> Scope: Vault note graph Breadth-First Search, modification time decay equations, semantic re-ranking, and XML security.
+> Scope: Vault note graph traversal, scoring, budget filling, Scout re-ranking, @mentions, privacy gate and XML framing.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-05-17
+> Last updated: 2026-11-11
 
 ## Overview
-The Context Engine is the core retrieval component of ogstack. It gathers knowledge from the user's vault relative to their active note, scores and ranks notes using topological distance and temporal relevance, semantically scores note previews via a cheap LLM, and formats the output into secure XML payloads.
+The Context Engine gathers knowledge from the user's vault relative to their open note, scores candidates, fills a token budget lazily (truncating, never silently dropping), optionally re-ranks with a cheap "scout" LLM, and renders everything as defanged XML for the system prompt.
 
-## Key Modules and Functions
-- buildVaultContext: The orchestrator function defined in context-builder.ts. It executes BFS traversals, calculates relative metadata decay scores, manages file reads, and enforces token budgets.
-- scoutContext: Defined in context-scout.ts. Coordinates semantic ranking, compiles scout prompts, and parses JSON output from the scout LLM.
-- formatVaultContext: Renders the final XML-formatted string, combining notes into active-note and context blocks.
-- escapeForFraming: Defangs framing tags inside note bodies to protect the system from prompt injection attacks.
+Files: `src/context-builder.ts` (graph, scoring, budget, format), `src/context-scout.ts` (Scout + re-fill), `src/mention-resolver.ts` (`[[mentions]]`), `src/privacy.ts` (exclusion gate, frozen contract owned elsewhere).
 
-## Note Graph BFS Traversal
-- Discovery: Starting at the active note's path, the engine reads resolved link connections from app.metadataCache.resolvedLinks.
-- Graph depth: Traverses forward links up to the skill's max_depth frontmatter override (hard ceiling: 5 hops).
-- Node capping: Keeps total queue traversal bounded at 200 notes (BFS_NODE_CAP) to protect memory on large vaults.
+## Public API
+- `buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride?, options?)` returns `VaultContext | null`. `options` (`BuildContextOptions`): `liveText` (editor text preferred over disk), `selection` (emits `<selection>`), `includeBacklinks`, `reservedTokens`, `signal`, `now` (tests). Aborting throws an `AbortError`.
+- `formatVaultContext(ctx)`: renders `<active-note>`, `<selection>`, `<context>` blocks and `<omitted-notes>`.
+- `contextStalenessKey(app, file)`: cheap key (open note path+mtime+size, hash of direct links with counts and their mtimes). No file reads. Also stored on `ctx.staleKey`.
+- `estimateTokens`, `truncateToTokens`, `extractSubpath`, `scoreCandidate`, `fillLinkedNotes`, `readNoteText`, `clearContextCache`, `escapeForFraming`, `escapeAttr`, `injectVaultContext`, `VAULT_CONTEXT_PLACEHOLDER`.
+- `scoutContext(candidates, ctx, app, settings, options?: ScoutOptions)`, `applyScoutResults(ctx, results, threshold)` (sync), `refillWithScoutResults(ctx, results, app, threshold, {signal})` (async, re-fills the budget).
+- `resolveMentionsDetailed(text, app, opts?)` returns `{block, resolved[], unresolved[], excluded[], skipped[]}`; `resolveMentions(text, app, opts?)` returns the block string.
 
-## Metadata Decay scoring
-For discovered candidates, the engine calculates a priority score using:
-- Link depth: Expressed as 1 / depth. Makes up 60 percent of the metadata weight.
-- Recency: calculated from file.stat.mtime (epoch timestamp). Compiles a decay factor: exp(-daysSince / decayDays), representing 40 percent of the metadata weight.
-- Sorting: Discovered files are sorted in descending order based on this score.
+`VaultContext` extra fields (all optional so old literals still compile): `included`, `dropped` (budget ran out), `truncated`, `omitted` (too large / unreadable), each `{path,title,tokens,reason}`; `budget {limit,used,remaining}`, `linkedBudget`, `excludedCount`, `capped`, `selection`, `staleKey`, `activeNote.truncated|excluded`, per-note `truncated`, `tokens`, `backlink`, `section`.
 
-## Context Scout Semantic Re-ranking
-If the scout model is enabled:
-- Candidate Limit: Takes the top 50 metadata-scored candidate notes.
-- Preview compile: Reads the note titles and the first 200 characters of each note body.
-- Scout model prompt: Packages previews and prompt rules, asking a cheap LLM (default: gemini-2.0-flash-lite) to return a JSON array containing relevance scores (0.0 to 1.0) and one-line annotations.
-- Time limit: Races the LLM stream collection against an 8-second timeout timer (SCOUT_TIMEOUT_MS). If the scout fails or times out, the system falls back seamlessly to BFS scores.
-- Applying Scores: candidates with relevance scores greater than or equal to 0.5 are included in full. Candidates scoring under 0.5 are kept as single-line annotations, omitting the file content.
+## Token budget (A3, A64)
+- The budget is what the caller passes (`maxTokensOverride`, else `settings.maxTokens`). No hidden clamp and no safety factor; callers subtract their own needs via `reservedTokens`.
+- Everything counts: open note + selection + each note body + a 30-token frame overhead per `<context>` + a small reserve (max 200) for `<omitted-notes>`.
+- Open note is capped to 60% of what is left when there are linked notes (100% when none); selection to 25%.
+- A linked note that does not fit is truncated (max 40% of the budget per note, minimum 60 tokens) with a visible marker `[… truncated: ~N of ~M tokens shown …]`; later smaller notes may still fit (skip-ahead). When under ~90 tokens remain the rest are listed as dropped without being read.
+- `estimateTokens`: ASCII 1/4 token per char (unchanged); CJK, kana, Hangul, full-width 1 token per char; other non-ASCII scripts 1/2; emoji/astral pairs 2. Truncation never splits a surrogate pair and prefers a line break.
+- `<omitted-notes>` lists dropped + omitted notes (path and reason, max 20, then "and N more"), a count (never paths) of notes withheld by privacy, and a line when the node cap stopped traversal. It tells the model to say it lacks them.
 
-## Token Budget Enforcement
-- Token estimation: Characters are converted to tokens using a fast character count heuristic: characters divided by 4, rounded up.
-- Active Note Priority: The active note is always loaded in full.
-- File Budgeting: Linked notes are loaded in score-descending order. The budget budget represents 80 percent of the user's configured token budget. If a file's tokens exceed the remaining budget, the file is dropped entirely to maintain note integrity.
+## Graph traversal (A23, A25, A60)
+- Breadth-first over `metadataCache.resolvedLinks`, forward links, up to the skill's `max_depth` (ceiling 5). Optional backlinks (inverted `resolvedLinks`, depth 1, `backlink="true"`) when `includeBacklinks`; cost is O(links in vault) per build, so opt in.
+- Only `.md` and `.txt` files are followed (images/PDFs never count against the cap or get read).
+- Node cap 200 in BFS order. The "capped at 200 notes" notice fires at most once per build and only if a real candidate was beyond the cap (`ctx.capped`).
+- Reads are lazy: candidates are sorted by score, read in order, and reading stops when the budget is spent. `stat.size` is checked first; files over 1 MB are listed as omitted and never read. A per-App cache of file text keyed by path+mtime+size avoids re-reading unchanged notes every turn.
+- Heading/block links: if the open note links `[[Note#Heading]]` or `[[Note#^id]]` (read from `getFileCache(active).links/embeds`, resolved with `getFirstLinkpathDest`) and never links the whole note, only that section/block is included (`section="..."`). Missing section falls back to the whole note. Parsing ignores headings inside code fences.
 
-## Security Defanging
-Before note content is written to the XML output, it is passed through escapeForFraming. A regular expression searches for framing tags (e.g. context, active-note, mentioned-note) and escapes their opening angle brackets. This blocks nested tag injection without mangling legitimate markdown.
+## Scoring (A62)
+`score = 0.55 * (1/depth) + 0.20 * min(1, ln(1+links)/ln 6) + 0.25 * exp(-ageDays/decayDays)`, clamped to [0,1]. `links` = how many times the traversed set links to the note (each source capped at 3). Recency is deliberately the weakest signal: sync tools and git reset mtime, so a missing mtime scores a neutral 0.3, future mtimes count as fresh, and a depth-1 note edited long ago still beats a depth-2 note edited today. Ties break by path, so output is deterministic.
+
+## Scout (A20, A21)
+- Candidates: top 50 by metadata score. Previews are the first 200 chars of the body (YAML frontmatter skipped, whitespace flattened, framing tags defanged). Candidates not in context are read through the same cache. An excluded open note is never sent (Scout returns null).
+- Provider: `getScoutProvider(settings, cwd)`. A null/undefined provider means "no usable scout model" and skips silently (no call, no failure). A throw while creating it is reported via `onFailure`.
+- Cancellation: one `AbortController` covers the 8 s timeout and the caller's `signal`; its signal is passed to `provider.stream({signal, onStop})`. The race also resolves on abort, so a provider that ignores the signal cannot hang the build, and the stream promise has a no-op catch so a late rejection is never unhandled.
+- `onFailure(reason)` is called at most once (timeout, provider error, empty or unparseable output). A caller abort is silent. Returns null on any failure (caller falls back to metadata scores).
+- Parsing: scores are coerced from numeric strings, non-finite dropped, clamped to [0,1]; paths are matched on a normalised key (NFC, `\` to `/`, leading `./` and `/` stripped, lowercase).
+- Applying: `applyScoutResults` keeps content for contexts built by `buildVaultContext` (nothing to free) and only re-scores/annotates/sorts. `refillWithScoutResults` re-runs the budget fill by final score: Scout score where present, else metadata score; notes scoring below the threshold (0.5) are low priority and keep full content if it fits, otherwise collapse to their one-line annotation (`summary-only`), otherwise are dropped. Legacy contexts without a budget keep the old threshold behaviour.
+
+## Mentions (A5, A24, A32)
+- `[[Note]]`, `[[folder/Note]]`, `[[Note|alias]]`, `[[Note#Heading]]`, `[[Note#^id]]`, `[[#Heading]]` (needs `opts.sourcePath`). Resolution uses `metadataCache.getFirstLinkpathDest(link, sourcePath)` so duplicate basenames and folder paths behave like the editor; no vault scan (a one-off index is built per call only if that API is missing, e.g. old mocks).
+- A subpath returns just that section/block (falls back to the whole note). Same note+section is included once.
+- Shared token budget (default 4000) split fairly with leftover flowing to later mentions; over-budget notes are truncated with the marker. Mentions that got no budget are in `skipped`.
+- `<mentioned-note title path [section] [truncated]>`; title/path are attribute-escaped; content is defanged. Unresolved, non-md and unreadable targets are in `unresolved`; privacy-excluded ones in `excluded` (content never read).
+
+## Privacy (A32)
+`isExcluded(app, file, settings)` from `src/privacy.ts` (folders in `settings.excludeFolders`, or frontmatter key `settings.excludeFrontmatterKey`) is applied to linked notes (not read and not traversed through; counted in `excludedCount`), mentions, and the open note. An excluded open note yields `activeNote.excluded` with a placeholder, no links, no selection/liveText and is never sent to Scout.
+
+## Framing defence (A63)
+`escapeForFraming` rewrites the `<` of `context`, `active-note`, `mentioned-note`, `selection`, `omitted-notes` and `ask` tags, open or close, any case, with optional whitespace or zero-width characters (`< /context>`, `</ context>`, `<ASK>`). Lookalikes (`<contextual>`, `<asker>`), `<br>`, `<details>` and `<user@x.com>` are untouched. Attributes go through `escapeAttr` (`& " < >` and newlines). Every `<context>`, `<active-note>` and `<mentioned-note>` carries the vault-relative `path`.
+
+## Caller adoption (wired outside this module)
+Callers (bar-chat, skill-runner) should pass `liveText`/`selection`, `reservedTokens`, rebuild when `contextStalenessKey` changes, use `refillWithScoutResults` with `onFailure`, and `resolveMentionsDetailed` for chips and exclusions.
 
 ## Update Triggers
-- When the BFS note graph parser or maximum depth constants are changed.
-- When the time decay equation or weighting ratios are refactored.
-- When the Context Scout preview character caps or LLM prompts are altered.
+- BFS limits, scoring weights, token estimate or truncation constants change.
+- Scout prompt, preview size, timeout or fill policy change.
+- Privacy gate, framing tag list or XML attribute set change.
 
-AGENT UPDATE: update docs/modules/context-engine.md when BFS, scoring, Context Scout, or security escaping modules change.
+AGENT NOTE: the budget is the caller's number; do not re-introduce clamps or fractions inside `buildVaultContext`.
+AGENT AVOID: reading all candidates before budgeting, or listing excluded note paths anywhere the model can see.
+AGENT UPDATE: update docs/modules/context-engine.md when BFS, scoring, Scout, mentions, privacy or escaping change.
 
 ## Related Docs
 - docs/overview.md — Central index.

@@ -1,192 +1,864 @@
 import { App, Notice, TFile } from "obsidian";
 import { GStackSettings } from "./settings";
+import { isExcluded } from "./privacy";
 
 export interface ScoredFile {
   file: TFile;
   score: number;
   depth: number;
+  // Optional discovery metadata (set by buildVaultContext, used when the budget
+  // is re-filled after Scout scoring).
+  backlink?: boolean;
+  /** Heading / block subpaths the open note links to, e.g. ["Risks", "^abc"]. */
+  sections?: string[];
+  linkCount?: number;
+}
+
+/** A note that was included, truncated, dropped or omitted, with the reason. */
+export interface NoteRef {
+  path: string;
+  title: string;
+  tokens: number;
+  reason: string;
+}
+
+export interface LinkedNote {
+  path: string;
+  content: string;
+  score: number;
+  depth: number;
+  annotation?: string;
+  summaryOnly?: boolean;
+  truncated?: boolean;
+  tokens?: number;
+  backlink?: boolean;
+  /** Set when only the linked heading/block of the note is included. */
+  section?: string;
 }
 
 export interface VaultContext {
-  activeNote: { path: string; content: string };
-  linkedNotes: Array<{
-    path: string;
-    content: string;
-    score: number;
-    depth: number;
-    annotation?: string;
-    summaryOnly?: boolean;
-  }>;
+  activeNote: { path: string; content: string; truncated?: boolean; excluded?: boolean };
+  linkedNotes: LinkedNote[];
   tokenCount: number;
   candidates: ScoredFile[];
+  /** Selected editor text, emitted as a <selection> block. */
+  selection?: string;
+  included?: NoteRef[];
+  /** Left out because the token budget ran out. */
+  dropped?: NoteRef[];
+  /** Included, but cut short with a visible marker. */
+  truncated?: NoteRef[];
+  /** Left out for another reason (too large, unreadable). */
+  omitted?: NoteRef[];
+  budget?: { limit: number; used: number; remaining: number };
+  /** Tokens that were available to linked notes at build time (for re-filling). */
+  linkedBudget?: number;
+  /** Number of linked notes withheld by privacy settings (never listed by path). */
+  excludedCount?: number;
+  /** True when link traversal hit the node cap and real candidates were dropped. */
+  capped?: boolean;
+  staleKey?: string;
 }
 
-function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 4);
+export interface BuildContextOptions {
+  /** Current editor text of the open note; preferred over the saved file. */
+  liveText?: string;
+  /** Selected text in the editor; emitted as a <selection> block. */
+  selection?: string;
+  /** Also consider notes that link TO the open note (depth 1). */
+  includeBacklinks?: boolean;
+  /** Tokens the caller needs elsewhere (system prompt, history); subtracted from the budget. */
+  reservedTokens?: number;
+  signal?: AbortSignal;
+  /** Clock override for deterministic scoring (tests). */
+  now?: number;
 }
 
-function scoreFile(depth: number, mtime: number, decayDays: number): number {
-  const daysSince = (Date.now() - mtime) / 86_400_000;
-  return (1 / depth) * 0.6 + Math.exp(-daysSince / decayDays) * 0.4;
+// ---------------------------------------------------------------------------
+// Token estimate (A64)
+// ---------------------------------------------------------------------------
+
+// Cost per UTF-16 unit in quarter-tokens. ASCII stays at 1/4 token per char (the
+// old behaviour); other scripts and CJK cost more; emoji/astral pairs cost ~2.
+function unitCost(c: number): number {
+  if (c < 0x80) return 1;
+  if (c >= 0xd800 && c <= 0xdbff) return 8; // high surrogate: whole pair ≈ 2 tokens
+  if (c >= 0xdc00 && c <= 0xdfff) return 0; // low surrogate counted with its pair
+  if (
+    (c >= 0x2e80 && c <= 0x9fff) || // CJK radicals, kana, ideographs
+    (c >= 0xac00 && c <= 0xd7af) || // Hangul
+    (c >= 0xf900 && c <= 0xfaff) || // CJK compatibility
+    (c >= 0xff00 && c <= 0xffef) // full-width forms
+  ) {
+    return 4;
+  }
+  return 2; // Latin-ext, Cyrillic, Arabic, symbols, ...
 }
+
+export function estimateTokens(text: string): number {
+  if (!text) return 0;
+  let q = 0;
+  for (let i = 0; i < text.length; i++) q += unitCost(text.charCodeAt(i));
+  return Math.ceil(q / 4);
+}
+
+// Longest prefix costing <= maxTokens, preferring to end on a line break when
+// one sits in the last 15% of the prefix.
+function sliceToTokens(text: string, maxTokens: number): string {
+  if (maxTokens <= 0) return "";
+  const maxQ = maxTokens * 4;
+  let q = 0;
+  let i = 0;
+  for (; i < text.length; i++) {
+    q += unitCost(text.charCodeAt(i));
+    if (q > maxQ) break;
+  }
+  if (i >= text.length) return text;
+  // never split a surrogate pair
+  const prev = text.charCodeAt(i - 1);
+  if (prev >= 0xd800 && prev <= 0xdbff) i -= 1;
+  let cut = i;
+  const nl = text.lastIndexOf("\n", i - 1);
+  if (nl > i * 0.85) cut = nl;
+  return text.slice(0, cut);
+}
+
+export interface TruncResult {
+  text: string;
+  truncated: boolean;
+  tokens: number;
+}
+
+// Cut `text` to fit maxTokens, appending a visible marker (A3).
+export function truncateToTokens(text: string, maxTokens: number): TruncResult {
+  const total = estimateTokens(text);
+  if (total <= maxTokens) return { text, truncated: false, tokens: total };
+  const probe = `\n\n[… truncated: ~${total} of ~${total} tokens shown …]`;
+  const markerTokens = estimateTokens(probe);
+  const body = sliceToTokens(text, Math.max(0, maxTokens - markerTokens));
+  const shown = estimateTokens(body);
+  const out = `${body}\n\n[… truncated: ~${shown} of ~${total} tokens shown …]`;
+  return { text: out, truncated: true, tokens: estimateTokens(out) };
+}
+
+// ---------------------------------------------------------------------------
+// Scoring (A62)
+// ---------------------------------------------------------------------------
+
+export const SCORE_WEIGHTS = { depth: 0.55, links: 0.2, recency: 0.25 } as const;
+
+export interface ScoreInput {
+  depth: number;
+  /** Times the note is linked from the traversed set (>=1). */
+  linkCount: number;
+  mtime: number;
+  decayDays: number;
+  now: number;
+}
+
+// Deterministic score in [0,1]:
+//   0.55 * (1/depth)                       closer notes matter most
+// + 0.20 * min(1, ln(1+links)/ln(6))       more links into the note = more central
+// + 0.25 * exp(-ageDays/decayDays)         recent edits (weakly weighted)
+// Recency is the weakest signal on purpose: sync tools and git reset mtime, so a
+// missing/invalid mtime scores a neutral 0.3 and future mtimes count as fresh.
+// With these weights a depth-1 note edited long ago still outranks a depth-2 note
+// edited today.
+export function scoreCandidate(i: ScoreInput): number {
+  const depth = Math.max(1, i.depth);
+  const links = Math.max(1, i.linkCount);
+  const decay = i.decayDays > 0 ? i.decayDays : 14;
+  const recency =
+    Number.isFinite(i.mtime) && i.mtime > 0
+      ? Math.exp(-Math.max(0, i.now - i.mtime) / 86_400_000 / decay)
+      : 0.3;
+  const linkScore = Math.min(1, Math.log(1 + links) / Math.log(6));
+  const s = SCORE_WEIGHTS.depth / depth + SCORE_WEIGHTS.links * linkScore + SCORE_WEIGHTS.recency * recency;
+  return Math.min(1, Math.max(0, s));
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
 
 const BFS_NODE_CAP = 200;
 const MAX_DEPTH_CEILING = 5;
+const MAX_NOTE_BYTES = 1_000_000; // never read bigger files into context
+export const FRAME_OVERHEAD_TOKENS = 30; // <context ...> wrapper cost per note
+const MIN_NOTE_TOKENS = 60; // below this a truncated note isn't worth including
+const ACTIVE_SHARE = 0.6; // open note's share of the budget when links exist
+const PER_NOTE_SHARE = 0.4; // one linked note's max share when truncating
+const SELECTION_SHARE = 0.25;
+const OMITTED_LIST_MAX = 20;
+const ALLOWED_EXTENSIONS = new Set(["md", "txt"]);
+const CACHE_MAX_ENTRIES = 400;
+
+export const EXCLUDED_ACTIVE_PLACEHOLDER =
+  "[This note is excluded from AI context by the user's privacy settings (excluded folder or private frontmatter). Its content was not shared.]";
+
+export function noteTitle(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.(md|txt)$/i, "");
+}
+
+export function isContextFile(file: TFile): boolean {
+  return ALLOWED_EXTENSIONS.has((file.extension ?? "").toLowerCase());
+}
+
+function abortError(): Error {
+  const e = new Error("Context build aborted");
+  e.name = "AbortError";
+  return e;
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError();
+}
+
+// ---------------------------------------------------------------------------
+// Cheap file reads (A4/A25): per-App cache keyed by mtime + size
+// ---------------------------------------------------------------------------
+
+const readCaches = new WeakMap<App, Map<string, { mtime: number; size: number; text: string }>>();
+
+export async function readNoteText(app: App, file: TFile): Promise<string> {
+  let cache = readCaches.get(app);
+  if (!cache) {
+    cache = new Map();
+    readCaches.set(app, cache);
+  }
+  const mtime = file.stat?.mtime ?? 0;
+  const size = file.stat?.size ?? 0;
+  const hit = cache.get(file.path);
+  // mtime 0 means "unknown stat": never trust the cache then.
+  if (hit && mtime > 0 && hit.mtime === mtime && hit.size === size) {
+    cache.delete(file.path);
+    cache.set(file.path, hit); // refresh LRU position
+    return hit.text;
+  }
+  const text = await app.vault.cachedRead(file);
+  if (mtime > 0) {
+    cache.delete(file.path);
+    cache.set(file.path, { mtime, size, text });
+    if (cache.size > CACHE_MAX_ENTRIES) {
+      const oldest = cache.keys().next().value as string | undefined;
+      if (oldest !== undefined) cache.delete(oldest);
+    }
+  }
+  return text;
+}
+
+export function clearContextCache(app: App): void {
+  readCaches.delete(app);
+}
+
+// ---------------------------------------------------------------------------
+// Staleness key (A4)
+// ---------------------------------------------------------------------------
+
+function fnv1a(s: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(36);
+}
+
+// Cheap key: changes when the open note is edited, its links change, or a
+// directly linked note is edited. Does not read any file. Callers that pass
+// `liveText` should additionally compare the editor text themselves.
+export function contextStalenessKey(app: App, file: TFile): string {
+  const links = app.metadataCache.resolvedLinks?.[file.path] ?? {};
+  const parts = Object.keys(links)
+    .sort()
+    .map((p) => {
+      const f = app.vault.getAbstractFileByPath(p);
+      const m = f instanceof TFile ? f.stat?.mtime ?? 0 : 0;
+      return `${p}:${links[p]}:${m}`;
+    });
+  return `${file.path}|${file.stat?.mtime ?? 0}|${file.stat?.size ?? 0}|${fnv1a(parts.join(","))}`;
+}
+
+// ---------------------------------------------------------------------------
+// Heading / block extraction (A24/A60)
+// ---------------------------------------------------------------------------
+
+function normHeading(s: string): string {
+  return s
+    .replace(/\[\[|\]\]|[*_`~]/g, "")
+    .replace(/[:#|^\[\]%]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+interface Heading {
+  line: number;
+  level: number;
+  text: string;
+}
+
+function parseHeadings(lines: string[]): Heading[] {
+  const out: Heading[] = [];
+  let fence: string | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    const f = /^\s*(```|~~~)/.exec(l);
+    if (f) {
+      if (fence === null) fence = f[1];
+      else if (fence === f[1]) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(l);
+    if (m) out.push({ line: i, level: m[1].length, text: normHeading(m[2]) });
+  }
+  return out;
+}
+
+function extractHeading(lines: string[], parts: string[]): string | null {
+  const headings = parseHeadings(lines);
+  let start = 0;
+  let end = lines.length;
+  let found: Heading | null = null;
+  for (const raw of parts) {
+    const want = normHeading(raw);
+    const idx = headings.findIndex((h) => h.line >= start && h.line < end && h.text === want);
+    if (idx < 0) return null;
+    found = headings[idx];
+    start = found.line;
+    end = lines.length;
+    for (let j = idx + 1; j < headings.length; j++) {
+      if (headings[j].level <= found.level) {
+        end = headings[j].line;
+        break;
+      }
+    }
+  }
+  if (!found) return null;
+  return lines.slice(start, end).join("\n").trim();
+}
+
+function extractBlock(lines: string[], id: string): string | null {
+  const rx = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "i");
+  const at = lines.findIndex((l) => rx.test(l));
+  if (at < 0) return null;
+  const listItem = /^(\s*)([-*+]|\d+[.)])\s/.exec(lines[at]);
+  if (listItem) {
+    const indent = listItem[1].length;
+    let end = at + 1;
+    while (end < lines.length && lines[end].trim() !== "" && /^(\s*)/.exec(lines[end])![1].length > indent) end++;
+    return lines.slice(at, end).join("\n").trim();
+  }
+  let s = at;
+  let e = at + 1;
+  while (s > 0 && lines[s - 1].trim() !== "") s--;
+  while (e < lines.length && lines[e].trim() !== "") e++;
+  return lines.slice(s, e).join("\n").trim();
+}
+
+// Return only the linked section (`Heading`, `Heading#Sub`) or block (`^id`) of a
+// note, or null when it can't be found (callers then fall back to the whole note).
+export function extractSubpath(text: string, subpath: string): string | null {
+  const sp = subpath.trim().replace(/^#+/, "").trim();
+  if (!sp) return null;
+  const lines = text.split(/\r?\n/);
+  if (sp.startsWith("^")) return extractBlock(lines, sp.slice(1));
+  return extractHeading(
+    lines,
+    sp.split("#").map((s) => s.trim()).filter(Boolean)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Discovery
+// ---------------------------------------------------------------------------
+
+interface Discovery {
+  candidates: ScoredFile[];
+  excludedCount: number;
+  capped: boolean;
+}
+
+type LinkRecord = Record<string, Record<string, number>>;
+
+// Subpaths ("Heading", "^block") the open note links to, per resolved path. A plain
+// whole-note link anywhere cancels scoping for that note.
+function collectSectionScopes(app: App, active: TFile): Map<string, string[] | "whole"> {
+  const out = new Map<string, string[] | "whole">();
+  const cache = app.metadataCache.getFileCache?.(active) as
+    | { links?: Array<{ link: string }>; embeds?: Array<{ link: string }> }
+    | null
+    | undefined;
+  const resolve = app.metadataCache.getFirstLinkpathDest;
+  if (!cache || typeof resolve !== "function") return out;
+  for (const l of [...(cache.links ?? []), ...(cache.embeds ?? [])]) {
+    if (!l?.link) continue;
+    const hash = l.link.indexOf("#");
+    const linkpath = (hash >= 0 ? l.link.slice(0, hash) : l.link).trim();
+    if (!linkpath) continue; // [[#Heading]] points at the open note itself
+    const dest = resolve.call(app.metadataCache, linkpath, active.path);
+    if (!dest) continue;
+    const sub = hash >= 0 ? l.link.slice(hash + 1).trim() : "";
+    const prev = out.get(dest.path);
+    if (!sub || prev === "whole") out.set(dest.path, "whole");
+    else out.set(dest.path, [...(prev ?? []), sub]);
+  }
+  return out;
+}
+
+function discover(
+  app: App,
+  active: TFile,
+  settings: GStackSettings,
+  maxDepth: number,
+  includeBacklinks: boolean,
+  now: number
+): Discovery {
+  const resolved: LinkRecord = app.metadataCache.resolvedLinks ?? {};
+  const visited = new Set<string>([active.path]);
+  const found = new Map<string, { file: TFile; depth: number; backlink: boolean }>();
+  let excludedCount = 0;
+  let capped = false;
+
+  // Returns the file when it may be a candidate; counts exclusions; null otherwise.
+  const accept = (path: string): TFile | null => {
+    if (visited.has(path)) return null;
+    visited.add(path);
+    const f = app.vault.getAbstractFileByPath(path);
+    if (!f || !(f instanceof TFile)) return null;
+    if (!isContextFile(f)) return null; // images, PDFs, ... (A23)
+    if (isExcluded(app, f, settings)) {
+      excludedCount++;
+      return null;
+    }
+    return f;
+  };
+
+  let frontier: Array<{ path: string; depth: number }> = [];
+  for (const p of Object.keys(resolved[active.path] ?? {})) frontier.push({ path: p, depth: 1 });
+
+  if (includeBacklinks) {
+    for (const [src, targets] of Object.entries(resolved)) {
+      if (src !== active.path && targets && targets[active.path]) {
+        frontier.push({ path: src, depth: -1 }); // -1 marks a backlink (depth 1)
+      }
+    }
+  }
+
+  while (frontier.length > 0 && !capped) {
+    const next: Array<{ path: string; depth: number }> = [];
+    for (const item of frontier) {
+      const backlink = item.depth === -1;
+      const depth = backlink ? 1 : item.depth;
+      const file = accept(item.path);
+      if (!file) continue;
+      if (found.size >= BFS_NODE_CAP) {
+        capped = true; // a real candidate exists beyond the cap
+        break;
+      }
+      found.set(file.path, { file, depth, backlink });
+      if (depth < maxDepth) {
+        for (const p of Object.keys(resolved[file.path] ?? {})) {
+          if (!visited.has(p)) next.push({ path: p, depth: depth + 1 });
+        }
+      }
+    }
+    frontier = next;
+  }
+
+  // Link counts: how many times the traversed set links to each candidate.
+  const sources = new Set<string>([active.path, ...found.keys()]);
+  const inbound = new Map<string, number>();
+  for (const src of sources) {
+    const targets = resolved[src] ?? {};
+    for (const [t, n] of Object.entries(targets)) {
+      if (found.has(t)) inbound.set(t, (inbound.get(t) ?? 0) + Math.min(3, Math.max(1, n || 1)));
+    }
+  }
+  for (const [path, info] of found) {
+    if (info.backlink && !inbound.has(path)) inbound.set(path, 1);
+  }
+
+  const scopes = collectSectionScopes(app, active);
+  const candidates: ScoredFile[] = [];
+  for (const [path, info] of found) {
+    const linkCount = inbound.get(path) ?? 1;
+    const scope = scopes.get(path);
+    candidates.push({
+      file: info.file,
+      depth: info.depth,
+      backlink: info.backlink || undefined,
+      linkCount,
+      sections: info.depth === 1 && Array.isArray(scope) ? scope : undefined,
+      score: scoreCandidate({
+        depth: info.depth,
+        linkCount,
+        mtime: info.file.stat?.mtime ?? 0,
+        decayDays: settings.contextDecayDays,
+        now,
+      }),
+    });
+  }
+  sortCandidates(candidates);
+  return { candidates, excludedCount, capped };
+}
+
+export function sortCandidates(c: ScoredFile[]): void {
+  c.sort((a, b) => b.score - a.score || (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
+}
+
+// ---------------------------------------------------------------------------
+// Budget fill (A3/A21/A25)
+// ---------------------------------------------------------------------------
+
+export interface FillItem {
+  file: TFile;
+  score: number;
+  depth: number;
+  annotation?: string;
+  backlink?: boolean;
+  sections?: string[];
+  /** Low-priority: only gets content if it fits whole; else a one-line summary. */
+  lowPriority?: boolean;
+}
+
+export interface FillResult {
+  linked: LinkedNote[];
+  included: NoteRef[];
+  dropped: NoteRef[];
+  truncated: NoteRef[];
+  omitted: NoteRef[];
+  used: number;
+}
+
+// Fill `available` tokens from `items` (already in final priority order). Reads
+// lazily, stops once the budget is spent, truncates (never silently drops) a
+// note that doesn't fit, and records everything that was left out.
+export async function fillLinkedNotes(
+  app: App,
+  items: FillItem[],
+  available: number,
+  signal?: AbortSignal
+): Promise<FillResult> {
+  const res: FillResult = { linked: [], included: [], dropped: [], truncated: [], omitted: [], used: 0 };
+  let remaining = Math.max(0, available);
+
+  const pushSummary = (item: FillItem): boolean => {
+    if (!item.annotation) return false;
+    const tokens = estimateTokens(item.annotation);
+    if (tokens + FRAME_OVERHEAD_TOKENS > remaining) return false;
+    const path = item.file.path;
+    res.linked.push({
+      path,
+      content: item.annotation,
+      score: item.score,
+      depth: item.depth,
+      annotation: item.annotation,
+      summaryOnly: true,
+      tokens,
+      backlink: item.backlink || undefined,
+    });
+    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)" });
+    remaining -= tokens + FRAME_OVERHEAD_TOKENS;
+    return true;
+  };
+
+  for (const item of items) {
+    throwIfAborted(signal);
+    const path = item.file.path;
+    const title = noteTitle(path);
+    const size = item.file.stat?.size ?? 0;
+    const lowerBound = Math.ceil(size / 4); // bytes/4 never exceeds the real estimate
+    const budgetDrop = (tokens: number) =>
+      res.dropped.push({ path, title, tokens, reason: "token budget exhausted" });
+
+    if (size > MAX_NOTE_BYTES) {
+      res.omitted.push({ path, title, tokens: lowerBound, reason: `file too large (${Math.round(size / 1024)} KB)` });
+      continue;
+    }
+    if (remaining < FRAME_OVERHEAD_TOKENS + MIN_NOTE_TOKENS) {
+      // Too little left for content, but a one-line summary may still fit.
+      if (!(item.lowPriority && pushSummary(item))) budgetDrop(lowerBound);
+      continue;
+    }
+    if (item.lowPriority && lowerBound + FRAME_OVERHEAD_TOKENS > remaining) {
+      if (!pushSummary(item)) budgetDrop(lowerBound);
+      continue;
+    }
+
+    let text: string;
+    try {
+      text = await readNoteText(app, item.file);
+    } catch {
+      res.omitted.push({ path, title, tokens: lowerBound, reason: "could not be read" });
+      continue;
+    }
+    throwIfAborted(signal);
+
+    let section: string | undefined;
+    if (item.sections && item.sections.length > 0) {
+      const parts: string[] = [];
+      const names: string[] = [];
+      for (const sp of item.sections) {
+        const part = extractSubpath(text, sp);
+        if (part) {
+          parts.push(part);
+          names.push(sp);
+        }
+      }
+      if (parts.length > 0) {
+        text = parts.join("\n\n[…]\n\n");
+        section = names.join(", ");
+      }
+    }
+
+    const tokens = estimateTokens(text);
+    const base = {
+      path,
+      score: item.score,
+      depth: item.depth,
+      annotation: item.annotation,
+      backlink: item.backlink || undefined,
+      section,
+    };
+
+    if (tokens + FRAME_OVERHEAD_TOKENS <= remaining) {
+      res.linked.push({ ...base, content: text, tokens });
+      res.included.push({ path, title, tokens, reason: "included" });
+      remaining -= tokens + FRAME_OVERHEAD_TOKENS;
+      continue;
+    }
+
+    if (item.lowPriority) {
+      if (!pushSummary(item)) budgetDrop(tokens);
+      continue;
+    }
+
+    const allowance = Math.min(
+      remaining - FRAME_OVERHEAD_TOKENS,
+      Math.max(MIN_NOTE_TOKENS * 2, Math.floor(available * PER_NOTE_SHARE))
+    );
+    if (allowance < MIN_NOTE_TOKENS) {
+      budgetDrop(tokens);
+      continue;
+    }
+    const cut = truncateToTokens(text, allowance);
+    res.linked.push({ ...base, content: cut.text, tokens: cut.tokens, truncated: true });
+    res.included.push({ path, title, tokens: cut.tokens, reason: "truncated to fit budget" });
+    res.truncated.push({ path, title, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens` });
+    remaining -= cut.tokens + FRAME_OVERHEAD_TOKENS;
+  }
+
+  res.used = Math.max(0, available) - remaining;
+  return res;
+}
+
+// ---------------------------------------------------------------------------
+// buildVaultContext
+// ---------------------------------------------------------------------------
 
 export async function buildVaultContext(
   app: App,
   activeFile: TFile,
   settings: GStackSettings,
   maxDepthOverride = 3,
-  maxTokensOverride?: number
+  maxTokensOverride?: number,
+  options?: BuildContextOptions
 ): Promise<VaultContext | null> {
   if (!activeFile) {
     new Notice("gstack: open a note first");
     return null;
   }
+  const opts = options ?? {};
+  throwIfAborted(opts.signal);
 
-  const maxDepth = Math.min(maxDepthOverride, MAX_DEPTH_CEILING);
-  const effectiveMaxTokens = maxTokensOverride ?? settings.maxTokens;
-  const tokenBudget = Math.floor(effectiveMaxTokens * 0.8);
+  const now = opts.now ?? Date.now();
+  const maxDepth = Math.max(0, Math.min(Math.floor(maxDepthOverride), MAX_DEPTH_CEILING));
+  // The budget is whatever the caller passes (or the setting): no hidden clamp or
+  // safety factor. Callers subtract what they need elsewhere via reservedTokens.
+  const limit = Math.max(0, Math.floor(maxTokensOverride ?? settings.maxTokens));
+  const available = Math.max(0, limit - Math.max(0, Math.floor(opts.reservedTokens ?? 0)));
+  const staleKey = contextStalenessKey(app, activeFile);
 
-  const activeContent = await app.vault.cachedRead(activeFile);
-  const activeTokens = estimateTokens(activeContent);
-
-  if (activeTokens >= tokenBudget) {
+  // Privacy: an excluded open note is never read.
+  if (isExcluded(app, activeFile, settings)) {
+    const used = estimateTokens(EXCLUDED_ACTIVE_PLACEHOLDER);
     return {
-      activeNote: { path: activeFile.path, content: activeContent },
+      activeNote: { path: activeFile.path, content: EXCLUDED_ACTIVE_PLACEHOLDER, excluded: true },
       linkedNotes: [],
-      tokenCount: activeTokens,
+      tokenCount: used,
       candidates: [],
+      included: [],
+      dropped: [],
+      truncated: [],
+      omitted: [],
+      excludedCount: 0,
+      budget: { limit, used, remaining: Math.max(0, limit - used) },
+      linkedBudget: 0,
+      staleKey,
     };
   }
 
-  // BFS to discover linked notes
-  const visited = new Set<string>([activeFile.path]);
-  const queue: Array<{ path: string; depth: number }> = [];
-  const candidates: ScoredFile[] = [];
+  const activeText = opts.liveText ?? (await app.vault.cachedRead(activeFile));
+  throwIfAborted(opts.signal);
 
-  const initialLinks = app.metadataCache.resolvedLinks[activeFile.path] ?? {};
-  for (const linkedPath of Object.keys(initialLinks)) {
-    if (!visited.has(linkedPath)) {
-      queue.push({ path: linkedPath, depth: 1 });
-    }
+  const discovery: Discovery =
+    maxDepth >= 1
+      ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now)
+      : { candidates: [], excludedCount: 0, capped: false };
+  const { candidates } = discovery;
+
+  if (discovery.capped) {
+    new Notice(`gstack: large vault — context capped at ${BFS_NODE_CAP} notes`);
   }
 
-  let capReached = false;
-
-  while (queue.length > 0) {
-    const batch = queue.splice(0, queue.length);
-
-    for (const { path, depth } of batch) {
-      if (visited.has(path)) continue;
-      visited.add(path);
-
-      const file = app.vault.getAbstractFileByPath(path) as TFile | null;
-      if (!file || !(file instanceof TFile)) continue;
-
-      const score = scoreFile(depth, file.stat.mtime, settings.contextDecayDays);
-      candidates.push({ file, score, depth });
-
-      if (candidates.length >= BFS_NODE_CAP) {
-        capReached = true;
-        break;
-      }
-
-      if (depth < maxDepth) {
-        const links = app.metadataCache.resolvedLinks[path] ?? {};
-        for (const nextPath of Object.keys(links)) {
-          if (!visited.has(nextPath)) {
-            queue.push({ path: nextPath, depth: depth + 1 });
-          }
-        }
-      }
-    }
-
-    if (capReached) break;
+  // Selection block
+  let selection: string | undefined;
+  let selectionTokens = 0;
+  const rawSel = opts.selection?.trim();
+  if (rawSel) {
+    const cut = truncateToTokens(rawSel, Math.max(MIN_NOTE_TOKENS, Math.floor(available * SELECTION_SHARE)));
+    selection = cut.text;
+    selectionTokens = cut.tokens + FRAME_OVERHEAD_TOKENS;
   }
 
-  if (capReached) {
-    new Notice("gstack: large vault — context capped at 200 notes");
-  }
+  const omittedReserve = candidates.length > 0 ? Math.min(200, Math.floor(available * 0.05)) : 0;
+  const afterSelection = Math.max(0, available - selectionTokens - omittedReserve);
 
-  // Sort by score descending
-  candidates.sort((a, b) => b.score - a.score);
+  // Open note: capped to a share of the budget when there are links to fit.
+  const activeCap = Math.max(
+    MIN_NOTE_TOKENS,
+    (candidates.length > 0 ? Math.floor(afterSelection * ACTIVE_SHARE) : afterSelection) - FRAME_OVERHEAD_TOKENS
+  );
+  const activeCut = truncateToTokens(activeText, activeCap);
+  const activeUsed = activeCut.tokens + FRAME_OVERHEAD_TOKENS;
+  const linkedBudget = Math.max(0, afterSelection - activeUsed);
 
-  // Read files and accumulate within token budget
-  let remaining = tokenBudget - activeTokens;
-  const linkedNotes: VaultContext["linkedNotes"] = [];
-
-  // Read in parallel per score group (all at once here for simplicity)
-  const readResults = await Promise.allSettled(
-    candidates.map((c) => app.vault.cachedRead(c.file))
+  const fill = await fillLinkedNotes(
+    app,
+    candidates.map((c) => ({
+      file: c.file,
+      score: c.score,
+      depth: c.depth,
+      backlink: c.backlink,
+      sections: c.sections,
+    })),
+    linkedBudget,
+    opts.signal
   );
 
-  for (let i = 0; i < candidates.length; i++) {
-    const result = readResults[i];
-    if (result.status === "rejected") continue; // file deleted between discovery and read
-
-    const content = result.value;
-    const tokens = estimateTokens(content);
-
-    if (tokens > remaining) continue; // skip — drop whole file, never truncate
-
-    remaining -= tokens;
-    linkedNotes.push({
-      path: candidates[i].file.path,
-      content,
-      score: candidates[i].score,
-      depth: candidates[i].depth,
+  const used = activeUsed + selectionTokens + fill.used;
+  const truncated = [...fill.truncated];
+  if (activeCut.truncated) {
+    truncated.unshift({
+      path: activeFile.path,
+      title: noteTitle(activeFile.path),
+      tokens: activeCut.tokens,
+      reason: "open note truncated to its share of the budget",
     });
   }
 
-  const totalTokens = activeTokens + linkedNotes.reduce((sum, n) => sum + estimateTokens(n.content), 0);
-
   return {
-    activeNote: { path: activeFile.path, content: activeContent },
-    linkedNotes,
-    tokenCount: totalTokens,
+    activeNote: { path: activeFile.path, content: activeCut.text, truncated: activeCut.truncated || undefined },
+    linkedNotes: fill.linked,
+    tokenCount: used,
     candidates,
+    selection,
+    included: fill.included,
+    dropped: fill.dropped,
+    truncated,
+    omitted: fill.omitted,
+    budget: { limit, used, remaining: Math.max(0, limit - used) },
+    linkedBudget,
+    excludedCount: discovery.excludedCount,
+    capped: discovery.capped || undefined,
+    staleKey,
   };
 }
 
+// ---------------------------------------------------------------------------
+// Formatting
+// ---------------------------------------------------------------------------
+
 export function formatVaultContext(ctx: VaultContext): string {
-  const activeTitle = ctx.activeNote.path.split("/").pop()?.replace(/\.md$/, "") ?? ctx.activeNote.path;
-  const parts: string[] = [
-    `<active-note title="${escapeAttr(activeTitle)}">\n${escapeForFraming(ctx.activeNote.content)}\n</active-note>`,
-  ];
+  const a = ctx.activeNote;
+  const activeAttrs =
+    `title="${escapeAttr(noteTitle(a.path))}" path="${escapeAttr(a.path)}"` +
+    (a.truncated ? ` truncated="true"` : "") +
+    (a.excluded ? ` excluded="true"` : "");
+  const parts: string[] = [`<active-note ${activeAttrs}>\n${escapeForFraming(a.content)}\n</active-note>`];
+
+  if (ctx.selection && ctx.selection.trim()) {
+    parts.push(`<selection>\n${escapeForFraming(ctx.selection)}\n</selection>`);
+  }
 
   for (const note of ctx.linkedNotes) {
-    const title = note.path.split("/").pop()?.replace(/\.md$/, "") ?? note.path;
+    const title = noteTitle(note.path);
     const score = note.score.toFixed(2);
     const annotation = note.annotation ?? "";
+    const common =
+      `title="${escapeAttr(title)}" path="${escapeAttr(note.path)}" score="${score}" depth="${note.depth}"` +
+      (note.backlink ? ` backlink="true"` : "") +
+      (note.section ? ` section="${escapeAttr(note.section)}"` : "") +
+      (note.truncated ? ` truncated="true"` : "");
 
     if (note.summaryOnly && annotation) {
       parts.push(
-        `<context title="${escapeAttr(title)}" score="${score}" depth="${note.depth}" annotation="${escapeAttr(annotation)}" summary-only="true">${escapeForFraming(annotation)}</context>`
+        `<context ${common} annotation="${escapeAttr(annotation)}" summary-only="true">${escapeForFraming(annotation)}</context>`
       );
     } else {
       const annotationAttr = annotation ? ` annotation="${escapeAttr(annotation)}"` : "";
-      parts.push(
-        `<context title="${escapeAttr(title)}" score="${score}" depth="${note.depth}"${annotationAttr}>\n${escapeForFraming(note.content)}\n</context>`
-      );
+      parts.push(`<context ${common}${annotationAttr}>\n${escapeForFraming(note.content)}\n</context>`);
     }
   }
+
+  const omitted = formatOmittedNotes(ctx);
+  if (omitted) parts.push(omitted);
 
   return parts.join("\n\n");
 }
 
-function escapeAttr(s: string): string {
-  return s.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+function oneLine(s: string): string {
+  return s.replace(/[\r\n]+/g, " ");
+}
+
+function formatOmittedNotes(ctx: VaultContext): string {
+  const entries = [...(ctx.dropped ?? []), ...(ctx.omitted ?? [])];
+  const excluded = ctx.excludedCount ?? 0;
+  if (entries.length === 0 && excluded === 0 && !ctx.capped) return "";
+  const lines: string[] = [
+    "These notes are linked to the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing.",
+  ];
+  for (const e of entries.slice(0, OMITTED_LIST_MAX)) {
+    lines.push(`- ${escapeForFraming(oneLine(e.path))} — ${escapeForFraming(oneLine(e.reason))}`);
+  }
+  if (entries.length > OMITTED_LIST_MAX) lines.push(`- … and ${entries.length - OMITTED_LIST_MAX} more`);
+  if (excluded > 0) lines.push(`- ${excluded} linked note(s) withheld by the user's privacy settings`);
+  if (ctx.capped) lines.push(`- link traversal stopped at ${BFS_NODE_CAP} notes; further linked notes were not considered`);
+  return `<omitted-notes>\n${lines.join("\n")}\n</omitted-notes>`;
+}
+
+export function escapeAttr(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\r\n]+/g, " ");
 }
 
 // Defang only the framing tags so a malicious note can't break out of its
 // <context>/<active-note> block. We deliberately don't escape all `<`/`>`
 // (that would mangle legitimate markdown with HTML embeds like <details> or
 // <br>). The model still sees the original characters in everything else.
-const FRAMING_RX = /<\/?(?:context|active-note|mentioned-note)\b/gi;
+// Tolerates whitespace / zero-width characters between `<`, `/` and the name
+// (`< /context>`, `</ context>`) and is case-insensitive (`<ASK>`).
+const FRAMING_TAGS = "context|active-note|mentioned-note|selection|omitted-notes|ask";
+const GAP = "[\\s\\u200b-\\u200d\\u2060\\ufeff]*";
+const FRAMING_RX = new RegExp(`<${GAP}\\/?${GAP}(?:${FRAMING_TAGS})(?![\\w])`, "gi");
 export function escapeForFraming(content: string): string {
-  return content.replace(FRAMING_RX, (m) => m.replace("<", "&lt;"));
+  return content.replace(FRAMING_RX, (m) => "&lt;" + m.slice(1));
 }
 
 export const VAULT_CONTEXT_PLACEHOLDER = "{{VAULT_CONTEXT}}";
