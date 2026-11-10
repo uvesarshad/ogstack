@@ -11,14 +11,14 @@ The Context Engine gathers knowledge from the user's vault relative to their ope
 Files: `src/context-builder.ts` (graph, scoring, budget, format), `src/context-scout.ts` (Scout + re-fill), `src/mention-resolver.ts` (`[[mentions]]`), `src/privacy.ts` (exclusion gate, frozen contract owned elsewhere).
 
 ## Public API
-- `buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride?, options?)` returns `VaultContext | null`. `options` (`BuildContextOptions`): `liveText` (editor text preferred over disk), `selection` (emits `<selection>`), `includeBacklinks`, `reservedTokens`, `signal`, `now` (tests). Aborting throws an `AbortError`.
+- `buildVaultContext(app, activeFile, settings, maxDepthOverride = 3, maxTokensOverride?, options?)` returns `VaultContext | null`. `options` (`BuildContextOptions`): `liveText` (editor text preferred over disk), `selection` (emits `<selection>`), `includeBacklinks`, `includeTags`, `includeFolderSiblings`, `reservedTokens`, `signal`, `now` (tests). Aborting throws an `AbortError`.
 - `formatVaultContext(ctx)`: renders `<active-note>`, `<selection>`, `<context>` blocks and `<omitted-notes>`.
 - `contextStalenessKey(app, file)`: cheap key (open note path+mtime+size, hash of direct links with counts and their mtimes). No file reads. Also stored on `ctx.staleKey`.
 - `estimateTokens`, `truncateToTokens`, `extractSubpath`, `scoreCandidate`, `fillLinkedNotes`, `readNoteText`, `clearContextCache`, `escapeForFraming`, `escapeAttr`, `injectVaultContext`, `VAULT_CONTEXT_PLACEHOLDER`.
 - `scoutContext(candidates, ctx, app, settings, options?: ScoutOptions)`, `applyScoutResults(ctx, results, threshold)` (sync), `refillWithScoutResults(ctx, results, app, threshold, {signal})` (async, re-fills the budget).
 - `resolveMentionsDetailed(text, app, opts?)` returns `{block, resolved[], unresolved[], excluded[], skipped[]}`; `resolveMentions(text, app, opts?)` returns the block string.
 
-`VaultContext` extra fields (all optional so old literals still compile): `included`, `dropped` (budget ran out), `truncated`, `omitted` (too large / unreadable), each `{path,title,tokens,reason}`; `budget {limit,used,remaining}`, `linkedBudget`, `excludedCount`, `capped`, `selection`, `staleKey`, `activeNote.truncated|excluded`, per-note `truncated`, `tokens`, `backlink`, `section`.
+`VaultContext` extra fields (all optional so old literals still compile): `included`, `dropped` (budget ran out), `truncated`, `omitted` (too large / unreadable), each `{path,title,tokens,reason}`; `budget {limit,used,remaining}`, `linkedBudget`, `excludedCount`, `capped`, `selection`, `staleKey`, `activeNote.truncated|excluded`, per-note `truncated`, `tokens`, `backlink`, `via`, `section`. `via` (`'link'|'backlink'|'tag'|'folder'`, additive) says why a note was a candidate; it is on `LinkedNote`, `ScoredFile`, `NoteRef` (included/dropped/omitted) and `FillItem`. `ScoredFile.sharedTags` is set for tag candidates.
 
 ## Token budget (A3, A64)
 - The budget is what the caller passes (`maxTokensOverride`, else `settings.maxTokens`). No hidden clamp and no safety factor; callers subtract their own needs via `reservedTokens`.
@@ -30,6 +30,11 @@ Files: `src/context-builder.ts` (graph, scoring, budget, format), `src/context-s
 
 ## Graph traversal (A23, A25, A60)
 - Breadth-first over `metadataCache.resolvedLinks`, forward links, up to the skill's `max_depth` (ceiling 5). Optional backlinks (inverted `resolvedLinks`, depth 1, `backlink="true"`) when `includeBacklinks`; cost is O(links in vault) per build, so opt in.
+- Optional tag and folder-sibling candidates (opt-in, both depth-1 pseudo-candidates like backlinks, skipped when `max_depth` is 0):
+  - `includeTags`: every markdown note sharing at least one tag with the open note. Tags come from `metadataCache.getFileCache` (inline `cache.tags` plus frontmatter `tags`/`tag` as a list or a comma/space separated string), lowercased, `#` stripped, exact match only (no parent-tag expansion). Score uses the number of shared tags (capped at 5) in place of the link count. Cost is O(markdown files in vault) per build, so opt in. The open note's tags are read from the cache, not from `liveText`.
+  - `includeFolderSiblings`: markdown notes in the same folder (not subfolders; vault root counts as a folder). Scored as if at depth 2 (`SIBLING_DEPTH_EQUIVALENT`), so a real link or tag match always outranks a neighbour.
+  - Order of discovery: links/backlinks first, then tags (most shared first), then siblings (newest first). A note is only ever added once (`visited`), so link > backlink > tag > folder. All of them share the privacy gate (excluded notes counted in `excludedCount`, never read, never listed), the 200-node cap (`capped` only when a real candidate was left out), the 1 MB rule and lazy budgeted reading.
+  - `dropped`/`omitted` reasons for these carry the origin, e.g. `token budget exhausted; via tag`. `<context>` blocks get `via="tag"` / `via="folder"` (link/backlink output unchanged).
 - Only `.md` and `.txt` files are followed (images/PDFs never count against the cap or get read).
 - Node cap 200 in BFS order. The "capped at 200 notes" notice fires at most once per build and only if a real candidate was beyond the cap (`ctx.capped`).
 - Reads are lazy: candidates are sorted by score, read in order, and reading stops when the budget is spent. `stat.size` is checked first; files over 1 MB are listed as omitted and never read. A per-App cache of file text keyed by path+mtime+size avoids re-reading unchanged notes every turn.
@@ -66,6 +71,7 @@ Callers (bar-chat, skill-runner) should pass `liveText`/`selection`, `reservedTo
 - Scout prompt, preview size, timeout or fill policy change.
 - Privacy gate, framing tag list or XML attribute set change.
 
+AGENT NOTE: `via` is lost if `refillWithScoutResults` (src/context-scout.ts) does not copy `c.via` into its `FillItem`s; keep it passing `via: c.via`.
 AGENT NOTE: the budget is the caller's number; do not re-introduce clamps or fractions inside `buildVaultContext`.
 AGENT AVOID: reading all candidates before budgeting, or listing excluded note paths anywhere the model can see.
 AGENT UPDATE: update docs/modules/context-engine.md when BFS, scoring, Scout, mentions, privacy or escaping change.

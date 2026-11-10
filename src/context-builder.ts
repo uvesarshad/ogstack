@@ -2,6 +2,9 @@ import { App, Notice, TFile } from "obsidian";
 import { GStackSettings } from "./settings";
 import { isExcluded } from "./privacy";
 
+/** Why a note became a context candidate. */
+export type NoteVia = "link" | "backlink" | "tag" | "folder";
+
 export interface ScoredFile {
   file: TFile;
   score: number;
@@ -9,6 +12,10 @@ export interface ScoredFile {
   // Optional discovery metadata (set by buildVaultContext, used when the budget
   // is re-filled after Scout scoring).
   backlink?: boolean;
+  /** Why this note is a candidate (additive; `backlink` is kept for old callers). */
+  via?: NoteVia;
+  /** Number of tags shared with the open note (via "tag" only). */
+  sharedTags?: number;
   /** Heading / block subpaths the open note links to, e.g. ["Risks", "^abc"]. */
   sections?: string[];
   linkCount?: number;
@@ -20,6 +27,8 @@ export interface NoteRef {
   title: string;
   tokens: number;
   reason: string;
+  /** Why the note was a candidate (additive). */
+  via?: NoteVia;
 }
 
 export interface LinkedNote {
@@ -32,6 +41,8 @@ export interface LinkedNote {
   truncated?: boolean;
   tokens?: number;
   backlink?: boolean;
+  /** Why the note was a candidate: link, backlink, tag or folder (additive). */
+  via?: NoteVia;
   /** Set when only the linked heading/block of the note is included. */
   section?: string;
 }
@@ -67,9 +78,9 @@ export interface BuildContextOptions {
   selection?: string;
   /** Also consider notes that link TO the open note (depth 1). */
   includeBacklinks?: boolean;
-  /** Also consider notes sharing a tag with the open note (wave-4 contract; builder implements). */
+  /** Also consider notes sharing at least one tag (frontmatter or inline) with the open note (depth 1, `via: "tag"`). */
   includeTags?: boolean;
-  /** Also consider notes in the same folder as the open note (wave-4 contract; builder implements). */
+  /** Also consider markdown notes in the same folder as the open note (depth 1, lower weight, `via: "folder"`). */
   includeFolderSiblings?: boolean;
   /** Tokens the caller needs elsewhere (system prompt, history); subtracted from the budget. */
   reservedTokens?: number;
@@ -196,6 +207,10 @@ const SELECTION_SHARE = 0.25;
 const OMITTED_LIST_MAX = 20;
 const ALLOWED_EXTENSIONS = new Set(["md", "txt"]);
 const CACHE_MAX_ENTRIES = 400;
+// Folder siblings are only weakly related: score them as if one hop further away
+// than a linked note so a real link always outranks a mere neighbour.
+const SIBLING_DEPTH_EQUIVALENT = 2;
+const MAX_SHARED_TAG_WEIGHT = 5; // shared tags beyond this add nothing (score saturates anyway)
 
 export const EXCLUDED_ACTIVE_PLACEHOLDER =
   "[This note is excluded from AI context by the user's privacy settings (excluded folder or private frontmatter). Its content was not shared.]";
@@ -411,32 +426,111 @@ function collectSectionScopes(app: App, active: TFile): Map<string, string[] | "
   return out;
 }
 
+// Tags of a note, lowercased and without the leading "#": frontmatter `tags`
+// (list, or one string split on commas/whitespace) plus inline `#tags` from the
+// metadata cache. Exact matches only (no parent-tag expansion).
+function noteTags(app: App, file: TFile): Set<string> {
+  const out = new Set<string>();
+  const cache = app.metadataCache.getFileCache?.(file) as
+    | { tags?: Array<{ tag?: string }>; frontmatter?: Record<string, unknown> }
+    | null
+    | undefined;
+  if (!cache) return out;
+  const add = (raw: unknown) => {
+    if (typeof raw !== "string") return;
+    const t = raw.trim().replace(/^#+/, "").toLowerCase();
+    if (t) out.add(t);
+  };
+  for (const t of cache.tags ?? []) add(t?.tag);
+  const fm = cache.frontmatter;
+  if (fm) {
+    for (const key of ["tags", "tag"]) {
+      const v = fm[key];
+      if (Array.isArray(v)) v.forEach(add);
+      else if (typeof v === "string") v.split(/[\s,]+/).forEach(add);
+    }
+  }
+  return out;
+}
+
+function listMarkdownFiles(app: App): TFile[] {
+  const files = app.vault.getMarkdownFiles?.();
+  return Array.isArray(files) ? files : [];
+}
+
+// Notes sharing at least one tag with the open note, most shared tags first.
+function findTagRelated(app: App, active: TFile): Array<{ file: TFile; sharedTags: number }> {
+  const mine = noteTags(app, active);
+  if (mine.size === 0) return [];
+  const out: Array<{ file: TFile; sharedTags: number }> = [];
+  for (const f of listMarkdownFiles(app)) {
+    if (f.path === active.path) continue;
+    let shared = 0;
+    for (const t of noteTags(app, f)) if (mine.has(t)) shared++;
+    if (shared > 0) out.push({ file: f, sharedTags: shared });
+  }
+  out.sort(
+    (a, b) =>
+      b.sharedTags - a.sharedTags ||
+      (b.file.stat?.mtime ?? 0) - (a.file.stat?.mtime ?? 0) ||
+      (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0)
+  );
+  return out;
+}
+
+function dirOf(path: string): string {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? "" : path.slice(0, i);
+}
+
+// Markdown notes in the same folder as the open note (not subfolders), newest first.
+function findFolderSiblings(app: App, active: TFile): Array<{ file: TFile }> {
+  const dir = dirOf(active.path);
+  return listMarkdownFiles(app)
+    .filter((f) => f.path !== active.path && dirOf(f.path) === dir && (f.extension ?? "").toLowerCase() === "md")
+    .sort(
+      (a, b) =>
+        (b.stat?.mtime ?? 0) - (a.stat?.mtime ?? 0) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+    )
+    .map((file) => ({ file }));
+}
+
 function discover(
   app: App,
   active: TFile,
   settings: GStackSettings,
   maxDepth: number,
   includeBacklinks: boolean,
-  now: number
+  now: number,
+  extras: { tags?: boolean; folder?: boolean } = {}
 ): Discovery {
   const resolved: LinkRecord = app.metadataCache.resolvedLinks ?? {};
   const visited = new Set<string>([active.path]);
-  const found = new Map<string, { file: TFile; depth: number; backlink: boolean }>();
+  const found = new Map<
+    string,
+    { file: TFile; depth: number; backlink: boolean; via: NoteVia; sharedTags?: number; scoreDepth?: number }
+  >();
   let excludedCount = 0;
   let capped = false;
 
   // Returns the file when it may be a candidate; counts exclusions; null otherwise.
-  const accept = (path: string): TFile | null => {
-    if (visited.has(path)) return null;
-    visited.add(path);
-    const f = app.vault.getAbstractFileByPath(path);
-    if (!f || !(f instanceof TFile)) return null;
+  const acceptFile = (f: TFile): TFile | null => {
+    visited.add(f.path);
     if (!isContextFile(f)) return null; // images, PDFs, ... (A23)
     if (isExcluded(app, f, settings)) {
       excludedCount++;
       return null;
     }
     return f;
+  };
+  const accept = (path: string): TFile | null => {
+    if (visited.has(path)) return null;
+    const f = app.vault.getAbstractFileByPath(path);
+    if (!f || !(f instanceof TFile)) {
+      visited.add(path);
+      return null;
+    }
+    return acceptFile(f);
   };
 
   let frontier: Array<{ path: string; depth: number }> = [];
@@ -461,7 +555,7 @@ function discover(
         capped = true; // a real candidate exists beyond the cap
         break;
       }
-      found.set(file.path, { file, depth, backlink });
+      found.set(file.path, { file, depth, backlink, via: backlink ? "backlink" : "link" });
       if (depth < maxDepth) {
         for (const p of Object.keys(resolved[file.path] ?? {})) {
           if (!visited.has(p)) next.push({ path: p, depth: depth + 1 });
@@ -469,6 +563,34 @@ function discover(
       }
     }
     frontier = next;
+  }
+
+  // Tag and folder-sibling candidates (opt-in). They join the same pipeline as
+  // backlinks: depth-1 pseudo-candidates, privacy-gated, counted against the node
+  // cap, and never duplicating a note the link walk already found.
+  if (extras.tags || extras.folder) {
+    const addExtras = (list: Array<{ file: TFile; sharedTags?: number }>, via: "tag" | "folder") => {
+      for (const item of list) {
+        if (capped) return;
+        if (visited.has(item.file.path)) continue; // already found (or already excluded/counted)
+        const file = acceptFile(item.file);
+        if (!file) continue;
+        if (found.size >= BFS_NODE_CAP) {
+          capped = true;
+          return;
+        }
+        found.set(file.path, {
+          file,
+          depth: 1,
+          backlink: false,
+          via,
+          sharedTags: item.sharedTags,
+          scoreDepth: via === "folder" ? SIBLING_DEPTH_EQUIVALENT : undefined,
+        });
+      }
+    };
+    if (extras.tags) addExtras(findTagRelated(app, active), "tag");
+    if (extras.folder) addExtras(findFolderSiblings(app, active), "folder");
   }
 
   // Link counts: how many times the traversed set links to each candidate.
@@ -483,6 +605,10 @@ function discover(
   for (const [path, info] of found) {
     if (info.backlink && !inbound.has(path)) inbound.set(path, 1);
   }
+  // Tag candidates: weight by how many tags they share instead of link counts.
+  for (const [path, info] of found) {
+    if (info.via === "tag") inbound.set(path, Math.min(MAX_SHARED_TAG_WEIGHT, Math.max(1, info.sharedTags ?? 1)));
+  }
 
   const scopes = collectSectionScopes(app, active);
   const candidates: ScoredFile[] = [];
@@ -493,10 +619,12 @@ function discover(
       file: info.file,
       depth: info.depth,
       backlink: info.backlink || undefined,
+      via: info.via,
+      sharedTags: info.via === "tag" ? info.sharedTags : undefined,
       linkCount,
-      sections: info.depth === 1 && Array.isArray(scope) ? scope : undefined,
+      sections: info.depth === 1 && info.via !== "tag" && info.via !== "folder" && Array.isArray(scope) ? scope : undefined,
       score: scoreCandidate({
-        depth: info.depth,
+        depth: info.scoreDepth ?? info.depth,
         linkCount,
         mtime: info.file.stat?.mtime ?? 0,
         decayDays: settings.contextDecayDays,
@@ -522,6 +650,7 @@ export interface FillItem {
   depth: number;
   annotation?: string;
   backlink?: boolean;
+  via?: NoteVia;
   sections?: string[];
   /** Low-priority: only gets content if it fits whole; else a one-line summary. */
   lowPriority?: boolean;
@@ -534,6 +663,12 @@ export interface FillResult {
   truncated: NoteRef[];
   omitted: NoteRef[];
   used: number;
+}
+
+// Tag and folder candidates carry their origin in dropped/omitted reasons so the
+// model (and the context report) can tell why a note was a candidate.
+function withVia(reason: string, via?: NoteVia): string {
+  return via === "tag" || via === "folder" ? `${reason}; via ${via}` : reason;
 }
 
 // Fill `available` tokens from `items` (already in final priority order). Reads
@@ -562,8 +697,9 @@ export async function fillLinkedNotes(
       summaryOnly: true,
       tokens,
       backlink: item.backlink || undefined,
+      via: item.via,
     });
-    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)" });
+    res.included.push({ path, title: noteTitle(path), tokens, reason: "summary only (budget)", via: item.via });
     remaining -= tokens + FRAME_OVERHEAD_TOKENS;
     return true;
   };
@@ -575,10 +711,16 @@ export async function fillLinkedNotes(
     const size = item.file.stat?.size ?? 0;
     const lowerBound = Math.ceil(size / 4); // bytes/4 never exceeds the real estimate
     const budgetDrop = (tokens: number) =>
-      res.dropped.push({ path, title, tokens, reason: "token budget exhausted" });
+      res.dropped.push({ path, title, tokens, reason: withVia("token budget exhausted", item.via), via: item.via });
 
     if (size > MAX_NOTE_BYTES) {
-      res.omitted.push({ path, title, tokens: lowerBound, reason: `file too large (${Math.round(size / 1024)} KB)` });
+      res.omitted.push({
+        path,
+        title,
+        tokens: lowerBound,
+        reason: withVia(`file too large (${Math.round(size / 1024)} KB)`, item.via),
+        via: item.via,
+      });
       continue;
     }
     if (remaining < FRAME_OVERHEAD_TOKENS + MIN_NOTE_TOKENS) {
@@ -595,7 +737,13 @@ export async function fillLinkedNotes(
     try {
       text = await readNoteText(app, item.file);
     } catch {
-      res.omitted.push({ path, title, tokens: lowerBound, reason: "could not be read" });
+      res.omitted.push({
+        path,
+        title,
+        tokens: lowerBound,
+        reason: withVia("could not be read", item.via),
+        via: item.via,
+      });
       continue;
     }
     throwIfAborted(signal);
@@ -624,12 +772,13 @@ export async function fillLinkedNotes(
       depth: item.depth,
       annotation: item.annotation,
       backlink: item.backlink || undefined,
+      via: item.via,
       section,
     };
 
     if (tokens + FRAME_OVERHEAD_TOKENS <= remaining) {
       res.linked.push({ ...base, content: text, tokens });
-      res.included.push({ path, title, tokens, reason: "included" });
+      res.included.push({ path, title, tokens, reason: "included", via: item.via });
       remaining -= tokens + FRAME_OVERHEAD_TOKENS;
       continue;
     }
@@ -649,8 +798,8 @@ export async function fillLinkedNotes(
     }
     const cut = truncateToTokens(text, allowance);
     res.linked.push({ ...base, content: cut.text, tokens: cut.tokens, truncated: true });
-    res.included.push({ path, title, tokens: cut.tokens, reason: "truncated to fit budget" });
-    res.truncated.push({ path, title, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens` });
+    res.included.push({ path, title, tokens: cut.tokens, reason: "truncated to fit budget", via: item.via });
+    res.truncated.push({ path, title, tokens: cut.tokens, reason: `truncated from ~${tokens} tokens`, via: item.via });
     remaining -= cut.tokens + FRAME_OVERHEAD_TOKENS;
   }
 
@@ -711,7 +860,10 @@ export async function buildVaultContext(
 
   const discovery: Discovery =
     maxDepth >= 1
-      ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now)
+      ? discover(app, activeFile, settings, maxDepth, !!opts.includeBacklinks, now, {
+          tags: !!opts.includeTags,
+          folder: !!opts.includeFolderSiblings,
+        })
       : { candidates: [], excludedCount: 0, capped: false };
   const { candidates } = discovery;
 
@@ -750,6 +902,7 @@ export async function buildVaultContext(
       score: c.score,
       depth: c.depth,
       backlink: c.backlink,
+      via: c.via,
       sections: c.sections,
     })),
     linkedBudget,
@@ -808,6 +961,7 @@ export function formatVaultContext(ctx: VaultContext): string {
     const common =
       `title="${escapeAttr(title)}" path="${escapeAttr(note.path)}" score="${score}" depth="${note.depth}"` +
       (note.backlink ? ` backlink="true"` : "") +
+      (note.via === "tag" || note.via === "folder" ? ` via="${note.via}"` : "") +
       (note.section ? ` section="${escapeAttr(note.section)}"` : "") +
       (note.truncated ? ` truncated="true"` : "");
 
@@ -836,7 +990,7 @@ function formatOmittedNotes(ctx: VaultContext): string {
   const excluded = ctx.excludedCount ?? 0;
   if (entries.length === 0 && excluded === 0 && !ctx.capped) return "";
   const lines: string[] = [
-    "These notes are linked to the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing.",
+    "These notes are linked to, or related to (shared tag or same folder), the open note but are NOT in your context. If the user asks about them, say you don't have them instead of guessing.",
   ];
   for (const e of entries.slice(0, OMITTED_LIST_MAX)) {
     lines.push(`- ${escapeForFraming(oneLine(e.path))} — ${escapeForFraming(oneLine(e.reason))}`);
