@@ -3,9 +3,12 @@
  *
  * Section index (search the header text to jump):
  *   - Shared animations           — spin / pulse keyframes used by spinners
- *   - Floating input overlay      — Cmd+K-style centered input (.gstack-fi-*)
+ *   - Shared focus ring           — :focus-visible for every ogstack control (A41)
+ *   - Floating progress overlay   — legacy skill-runner progress (.gstack-fi-*)
  *   - Status bar streaming        — Obsidian status-bar indicator (.gstack-statusbar-*)
  *   - New conversation bar        — floating chat surface (.gstack-bar2-*)
+ *   - Context chips / panels      — context, model, skill, run chips (.gstack-bar2-chip*)
+ *   - Write approval modal        — agent write diff preview (.gstack-write-approval-*)
  *   - Chat sidebar                — right-side panel (.gstack-chat-*)
  *   - Welcome modal               — first-run modal (.gstack-welcome-*)
  *   - Import skills modal         — GitHub import (.gstack-import-*)
@@ -27,18 +30,18 @@
   40% { opacity: 1; }
 }
 
-/* ── Floating input overlay (Cmd+K style) ─────────────────────── */
+/* ── Shared focus ring (A41) ──────────────────────────────────── */
 
-.gstack-fi-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.35);
-  z-index: 1000;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding-top: 18vh;
+/* Many ogstack buttons use `all: unset`, which also removes the browser focus
+   outline. One shared ring for keyboard focus on every ogstack control. */
+:is(.gstack-bar2-container, .gstack-chat, .gstack-write-approval, .gstack-welcome, .gstack-import-modal, .gstack-manage-skills-modal)
+  :is(button, a, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-s, 4px);
 }
+
+/* ── Floating progress overlay (legacy skill runner) ──────────── */
 
 .gstack-fi-progress-wrap {
   position: fixed;
@@ -56,56 +59,6 @@
   width: min(620px, 90vw);
   overflow: hidden;
 }
-
-.gstack-fi-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 16px 20px;
-}
-
-.gstack-fi-icon {
-  color: var(--color-accent);
-  font-size: 20px;
-  line-height: 1;
-  flex-shrink: 0;
-}
-
-.gstack-fi-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  font-size: 16px;
-  color: var(--text-normal);
-  caret-color: var(--color-accent);
-  font-family: inherit;
-}
-
-.gstack-fi-esc {
-  font-size: 11px;
-  color: var(--text-faint);
-  background: var(--background-modifier-border);
-  border-radius: 4px;
-  padding: 2px 6px;
-  flex-shrink: 0;
-}
-
-.gstack-fi-suggestions { display: none; border-top: 1px solid var(--background-modifier-border); padding: 6px; }
-.gstack-fi-suggestions.visible { display: block; }
-
-.gstack-fi-suggest-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.1s;
-}
-.gstack-fi-suggest-item:hover, .gstack-fi-suggest-item.selected { background: var(--background-modifier-hover); }
-.gstack-fi-suggest-name { font-size: 14px; font-weight: 500; color: var(--color-accent); min-width: 110px; flex-shrink: 0; }
-.gstack-fi-suggest-desc { font-size: 13px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .gstack-fi-status {
   display: none;
@@ -275,187 +228,6 @@
   line-height: 1.4;
 }
 
-/* ── Chat screen ──────────────────────────────────────────────── */
-
-.gstack-chat-messages {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 12px;
-}
-
-/* Chat intro (empty state for a new session) */
-.gstack-chat-intro {
-  margin: 12px 0;
-  padding: 14px 16px;
-  background: var(--background-secondary);
-  border-radius: 12px;
-}
-.gstack-chat-intro-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-normal);
-  margin-bottom: 10px;
-}
-.gstack-chat-intro-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.gstack-chat-intro-row {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-.gstack-chat-intro-key {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--color-accent);
-  background: color-mix(in srgb, var(--interactive-accent) 12%, transparent);
-  border-radius: 4px;
-  padding: 2px 6px;
-  min-width: 72px;
-  flex-shrink: 0;
-  text-align: center;
-  font-family: var(--font-monospace);
-}
-.gstack-chat-intro-val {
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-  line-height: 1.4;
-}
-
-.gstack-chat-hint { text-align: center; color: var(--text-faint); font-size: var(--font-ui-smaller); padding: 12px 0; }
-
-/* Message bubbles */
-.gstack-msg {
-  max-width: 88%;
-  border-radius: 14px;
-  padding: 9px 14px;
-  line-height: 1.6;
-  word-break: break-word;
-  font-size: var(--font-ui-small);
-}
-.gstack-msg p:first-child { margin-top: 0; }
-.gstack-msg p:last-child  { margin-bottom: 0; }
-.gstack-msg code { font-size: 0.9em; }
-
-.gstack-msg-user {
-  align-self: flex-end;
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-  border-bottom-right-radius: 4px;
-}
-.gstack-msg-assistant {
-  align-self: flex-start;
-  background: var(--background-secondary);
-  color: var(--text-normal);
-  border-bottom-left-radius: 4px;
-}
-
-/* @ mention chip inside user message */
-.gstack-msg-mention {
-  display: inline-block;
-  background: color-mix(in srgb, var(--text-on-accent) 20%, transparent);
-  border-radius: 4px;
-  padding: 0 4px;
-  font-size: 0.9em;
-  font-weight: 500;
-}
-
-.gstack-msg-cursor {
-  display: inline-block;
-  color: var(--color-accent);
-  animation: gstack-pulse 1.2s ease-in-out infinite;
-}
-.gstack-msg-error { color: var(--text-error); font-style: italic; }
-
-/* Input area */
-.gstack-chat-input-area {
-  flex-shrink: 0;
-  border-top: 1px solid var(--background-modifier-border);
-  padding: 8px 10px 22px;
-  position: relative;
-}
-
-/* Slash / @ suggest popup */
-.gstack-chat-suggest {
-  display: none;
-  position: absolute;
-  bottom: calc(100% - 8px);
-  left: 10px;
-  right: 10px;
-  background: var(--background-primary);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
-  overflow: hidden;
-  z-index: 100;
-  max-height: 200px;
-  overflow-y: auto;
-}
-.gstack-chat-suggest.visible { display: block; }
-
-.gstack-chat-suggest-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  cursor: pointer;
-  transition: background 0.1s;
-}
-.gstack-chat-suggest-item:hover, .gstack-chat-suggest-item.selected { background: var(--background-modifier-hover); }
-
-.gstack-chat-suggest-name {
-  font-weight: 500;
-  color: var(--color-accent);
-  min-width: 80px;
-  flex-shrink: 0;
-  font-size: var(--font-ui-small);
-}
-.gstack-chat-suggest-note { color: var(--text-accent); }
-.gstack-chat-suggest-desc { font-size: var(--font-ui-smaller); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-.gstack-chat-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--background-modifier-form-field);
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
-  padding: 9px 12px;
-  font-size: var(--font-ui-small);
-  font-family: inherit;
-  color: var(--text-normal);
-  resize: none;
-  outline: none;
-  line-height: 1.5;
-  transition: border-color 0.15s;
-  display: block;
-}
-.gstack-chat-textarea:focus { border-color: var(--interactive-accent); }
-
-.gstack-chat-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 6px;
-}
-.gstack-chat-hint-text { font-size: 10px; color: var(--text-faint); }
-
-.gstack-chat-send-btn {
-  all: unset;
-  cursor: pointer;
-  background: var(--interactive-accent);
-  color: var(--text-on-accent);
-  border-radius: 7px;
-  padding: 5px 16px;
-  font-size: var(--font-ui-smaller);
-  font-weight: 500;
-  transition: opacity 0.15s;
-}
-.gstack-chat-send-btn:hover:not(:disabled) { opacity: 0.85; }
-.gstack-chat-send-btn:disabled { opacity: 0.4; cursor: default; }
-
 /* ── Welcome modal ────────────────────────────────────────────── */
 
 .gstack-welcome {
@@ -494,17 +266,24 @@
   bottom: 48px;
   left: 50%;
   transform: translateX(-50%) translateY(12px);
-  width: min(640px, 88vw);
-  z-index: 200;
+  width: min(640px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  /* A79: below Obsidian's modals (50), notices (60) and menus (65). */
+  z-index: calc(var(--layer-modal, 50) - 1);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.2s ease;
+  /* A41: visibility flips after the fade-out, so a hidden bar is out of the
+     tab order and the accessibility tree (BarChat also sets `inert`). */
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0.2s;
 }
 
 .gstack-bar2-container.visible {
   opacity: 1;
+  visibility: visible;
   transform: translateX(-50%) translateY(0);
   pointer-events: auto;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s;
 }
 
 /* Embedded variant — BarChat hosted inside another container (e.g. the
@@ -517,8 +296,10 @@
   transform: none;
   width: 100%;
   height: 100%;
+  max-width: none;
   z-index: auto;
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
   transition: none;
   display: flex;
@@ -529,13 +310,19 @@
   border-radius: 0;
   box-shadow: none;
   max-height: none;
+  max-width: none;
   flex: 1 1 auto;
   width: 100%;
   background: var(--background-primary);
+  /* A42: the sidebar can be ~300px wide; no floating minimums, no grip. */
+  min-width: 0;
+  min-height: 0;
+  resize: none;
 }
 
 /* Embedded conversation pane: drop the floating-mode `max-height: 50vh` cap so
    the chat fills the entire sidebar instead of stopping halfway. */
+.gstack-bar2-card.embedded .gstack-bar2-conversation-wrap,
 .gstack-bar2-card.embedded .gstack-bar2-conversation {
   max-height: none;
   flex: 1 1 auto;
@@ -562,12 +349,24 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  max-height: 90vh;
+  max-height: min(90vh, calc(100vh - 16px));
+  max-width: calc(100vw - 16px);
   /* User-resizable from the bottom-right corner. The container is wrapping us
-     so we resize the card directly; ResizeObserver in BarChat persists it. */
+     so we resize the card directly; ResizeObserver in BarChat persists it and
+     sizes the container to match, so the card never overflows it (A79). */
   resize: both;
-  min-width: 360px;
+  min-width: min(320px, calc(100vw - 16px));
   min-height: 220px;
+  position: relative;
+  /* A42: toolbar labels collapse when the card is narrow. */
+  container-type: inline-size;
+  container-name: gstack-bar;
+}
+
+/* A79: keep the resize grip (bottom-right corner) clear of Send/Stop. */
+.gstack-bar2-card:not(.embedded) > .gstack-bar2-input-row {
+  padding-right: 1.5rem;
+  padding-bottom: 0.875rem;
 }
 
 /* When the user is actively dragging the bar, suppress the entry transition
@@ -647,49 +446,43 @@
 .gstack-bar2-card:not(.embedded) > .gstack-bar2-toolbar { cursor: grab; }
 
 .gstack-bar2-toolbar-title {
-  font-size: 12px;
+  font-size: var(--font-ui-smaller, 0.8125rem);
   font-weight: 600;
   color: var(--text-muted);
   margin-right: 6px;
   max-width: 320px;
+  min-width: 0;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.gstack-bar2-toolbar-agent-tag {
-  font-weight: 500;
-  color: var(--color-accent);
-  margin-left: 4px;
-}
-
-.gstack-bar2-agent-limit {
-  display: block;
-  padding: 6px 8px;
-  border-left: 2px solid var(--color-orange, var(--color-yellow));
-  margin-top: 6px;
-  background: var(--background-modifier-error-hover);
-  border-radius: 4px;
-}
-.gstack-bar2-agent-limit-title {
-  font-weight: 600;
-  font-size: 12px;
-  margin-bottom: 2px;
-}
-.gstack-bar2-agent-limit-detail {
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
 .gstack-bar2-toolbar-btn {
   all: unset;
+  box-sizing: border-box;
   cursor: pointer;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  /* A85: >= 32px hit targets, sized in rem so they follow the UI font size. */
+  min-height: 2rem;
+  min-width: 2rem;
+  padding: 0 0.6rem;
+  border-radius: var(--radius-s, 6px);
+  font-size: var(--font-ui-smaller, 0.8125rem);
   font-weight: 500;
   color: var(--text-muted);
   transition: background 0.08s, color 0.08s;
+}
+.gstack-bar2-toolbar-icon { font-size: 1em; line-height: 1; }
+
+/* A42: narrow card (sidebar, small window): icon-only toolbar buttons. */
+@container gstack-bar (max-width: 460px) {
+  .gstack-bar2-toolbar-btn .gstack-bar2-toolbar-label { display: none; }
+  .gstack-bar2-toolbar-btn { padding: 0 0.4rem; }
+  .gstack-bar2-toolbar-title { max-width: 40cqw; }
 }
 .gstack-bar2-toolbar-btn:hover {
   background: var(--background-modifier-hover);
@@ -703,7 +496,7 @@
 
 .gstack-bar2-toolbar-close {
   margin-left: auto;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 400;
 }
 
@@ -719,7 +512,35 @@
   color: var(--text-muted);
 }
 
-/* Conversation pane */
+/* Conversation pane. The wrap anchors the "Jump to latest" pill (A38). */
+.gstack-bar2-conversation-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.gstack-bar2-jump-latest {
+  all: unset;
+  box-sizing: border-box;
+  position: absolute;
+  bottom: 0.5rem;
+  left: 50%;
+  transform: translateX(-50%);
+  min-height: 2rem;
+  padding: 0 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: var(--font-ui-smaller, 0.8125rem);
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+}
+
 .gstack-bar2-conversation {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -824,13 +645,6 @@
 }
 .gstack-bar2-msg-error { color: var(--text-error); font-style: normal; }
 
-.gstack-bar2-cursor {
-  display: inline-block;
-  color: var(--color-accent);
-  animation: gstack-blink 0.9s steps(1) infinite;
-  margin-left: 2px;
-}
-
 @keyframes gstack-blink {
   50% { opacity: 0; }
 }
@@ -845,15 +659,20 @@
 
 .gstack-bar2-action-btn {
   all: unset;
+  box-sizing: border-box;
   cursor: pointer;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  font-size: var(--font-ui-smaller, 0.8125rem);
   font-weight: 500;
-  padding: 4px 10px;
+  padding: 0 0.7rem;
   border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border-radius: var(--radius-s, 6px);
   color: var(--text-muted);
-  transition: all 0.1s;
+  transition: background 0.1s, color 0.1s, border-color 0.1s;
 }
+.gstack-bar2-action-btn:disabled { opacity: 0.5; cursor: default; }
 .gstack-bar2-action-btn:hover {
   background: var(--background-modifier-hover);
   color: var(--text-normal);
@@ -880,7 +699,33 @@
   color: var(--text-error);
   border-left-color: var(--text-error);
 }
-.gstack-bar2-agent-text { white-space: pre-wrap; }
+.gstack-bar2-agent-tool-summary {
+  cursor: pointer;
+  min-height: 1.5rem;
+  display: list-item;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gstack-bar2-agent-tool-call.is-running .gstack-bar2-agent-tool-summary { font-style: italic; }
+.gstack-bar2-agent-tool-body { padding: 4px 0 2px 12px; white-space: normal; }
+.gstack-bar2-agent-tool-facts,
+.gstack-bar2-agent-tool-label { color: var(--text-faint); font-size: 0.6875rem; margin-top: 4px; }
+.gstack-bar2-agent-tool-label { text-transform: uppercase; letter-spacing: 0.04em; }
+.gstack-bar2-agent-tool-pre {
+  margin: 2px 0 0;
+  padding: 4px 6px;
+  max-height: 16rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--background-primary);
+  border-radius: 3px;
+  font-size: 0.6875rem;
+}
+.gstack-bar2-agent-tool-snapshot { margin-top: 4px; color: var(--text-muted); }
+.gstack-bar2-agent-text,
+.gstack-bar2-live-text { white-space: pre-wrap; }
 
 /* ASK question UI */
 .gstack-bar2-ask {
@@ -903,6 +748,9 @@
 .gstack-bar2-ask-row {
   margin-bottom: 10px;
 }
+fieldset.gstack-bar2-ask-row { border: none; padding: 0; margin-left: 0; margin-right: 0; min-width: 0; }
+legend.gstack-bar2-ask-question { padding: 0; }
+.gstack-bar2-ask-error { color: var(--text-error); font-size: var(--font-ui-smaller, 0.8125rem); margin-bottom: 6px; }
 .gstack-bar2-ask-row:last-of-type { margin-bottom: 12px; }
 
 .gstack-bar2-ask-question {
@@ -941,10 +789,14 @@
 
 .gstack-bar2-ask-submit {
   all: unset;
+  box-sizing: border-box;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
   background: var(--interactive-accent);
   color: var(--text-on-accent);
-  padding: 6px 14px;
+  padding: 0 14px;
   border-radius: 6px;
   font-size: 12px;
   font-weight: 500;
@@ -963,7 +815,9 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
+  min-height: 2rem;
+  box-sizing: border-box;
+  padding: 4px 8px;
   border: 1px solid var(--background-modifier-border);
   border-radius: 6px;
   background: var(--background-primary);
@@ -1011,11 +865,16 @@
 .gstack-bar2-card.has-conversation .gstack-bar2-input-row {
   border-top: 1px solid var(--background-modifier-border);
 }
+.gstack-bar2-input-row:has(.gstack-bar2-input:focus-visible) {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--interactive-accent) 55%, transparent);
+}
 
 .gstack-bar2-input {
   flex: 1;
+  min-width: 0;
   background: transparent;
   border: none;
+  /* The visible focus cue is the input row's ring (:has focus-visible), below. */
   outline: none;
   resize: none;
   color: var(--text-normal);
@@ -1034,13 +893,13 @@
   cursor: pointer;
   background: var(--interactive-accent);
   color: var(--text-on-accent);
-  width: 28px;
-  height: 28px;
+  width: 2rem;
+  height: 2rem;
   border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 700;
   transition: opacity 0.1s;
   flex-shrink: 0;
@@ -1049,6 +908,249 @@
 .gstack-bar2-stop {
   background: var(--text-error);
 }
+
+/* ── Message states, tails and rendered-reply extras ────────── */
+
+/* Failed turn (status "error"): kept in the chat, never replayed. */
+.gstack-bar2-msg-failed {
+  padding: 8px 10px;
+  border-left: 3px solid var(--text-error);
+  background: color-mix(in srgb, var(--text-error) 7%, transparent);
+  border-radius: var(--radius-s, 4px);
+}
+/* Partial / stopped / history-trimmed notes. */
+.gstack-bar2-msg-warning {
+  color: var(--text-warning, var(--color-orange));
+  font-style: normal;
+}
+.gstack-bar2-msg-assistant > .gstack-bar2-msg-warning { display: block; margin-top: 4px; }
+.gstack-bar2-retry-btn { border-color: var(--interactive-accent); color: var(--text-normal); }
+
+/* Controls of the newest turn only (A78); rebuilt on every render. */
+.gstack-bar2-msg-user .gstack-bar2-msg-tail { white-space: normal; }
+.gstack-bar2-msg-user .gstack-bar2-msg-actions { justify-content: flex-end; }
+
+.gstack-bar2-edit-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: var(--font-ui-smaller, 0.8125rem);
+  color: var(--text-muted);
+  background: color-mix(in srgb, var(--interactive-accent) 8%, var(--background-primary));
+  border-top: 1px solid var(--background-modifier-border);
+}
+.gstack-bar2-edit-banner > span { flex: 1; min-width: 0; }
+
+.gstack-bar2-undo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-style: normal; }
+
+/* A49: remote media / links in replies are inert until clicked. */
+.gstack-bar2-blocked-media {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px dashed var(--background-modifier-border);
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller, 0.8125rem);
+}
+.gstack-bar2-blocked-media-text { word-break: break-all; }
+.gstack-bar2-ext-link { color: var(--text-accent); text-decoration: underline dotted; cursor: default; }
+.gstack-bar2-ext-url { color: var(--text-faint); font-size: 0.85em; word-break: break-all; }
+.gstack-bar2-ext-open {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  margin-left: 2px;
+  padding: 0 0.35rem;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.gstack-bar2-ext-open:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+
+/* Code-block copy button in replies. */
+.gstack-bar2-msg-content pre { position: relative; }
+.gstack-bar2-code-copy {
+  all: unset;
+  box-sizing: border-box;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius-s, 4px);
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-family: var(--font-interface);
+  cursor: pointer;
+  opacity: 0.75;
+}
+.gstack-bar2-code-copy:hover,
+.gstack-bar2-code-copy:focus-visible { opacity: 1; color: var(--text-normal); }
+
+/* ── Context chips / panels (A31, A32, A24) ───────────────────── */
+
+.gstack-bar2-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: 0.75rem;
+  min-width: 0;
+}
+.gstack-bar2-chip {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 1.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  background: var(--background-secondary);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.gstack-bar2-chip {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 1.75rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 999px;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.gstack-bar2-chip:hover { background: var(--background-modifier-hover); }
+.gstack-bar2-context-chip[aria-expanded="true"] { border-color: var(--interactive-accent); }
+.gstack-bar2-chip-btn { min-width: 1.75rem; justify-content: center; }
+.gstack-bar2-model-chip { font-family: var(--font-monospace); font-size: 0.6875rem; }
+.gstack-bar2-skill-chip { color: var(--color-accent); }
+.gstack-bar2-run-chip { border-style: dashed; }
+.gstack-bar2-chip-warning {
+  color: var(--text-warning, var(--color-orange));
+  border-color: color-mix(in srgb, var(--color-orange) 45%, var(--background-modifier-border));
+  white-space: normal;
+}
+
+.gstack-bar2-context-panel {
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 6px 12px 8px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-smaller, 0.8125rem);
+  background: var(--background-primary-alt, var(--background-secondary));
+}
+.gstack-bar2-context-options { margin-bottom: 4px; }
+.gstack-bar2-backlinks-toggle { display: inline-flex; align-items: center; gap: 4px; min-height: 2rem; cursor: pointer; }
+.gstack-bar2-context-when,
+.gstack-bar2-context-empty,
+.gstack-bar2-context-budget { color: var(--text-faint); margin: 2px 0; }
+.gstack-bar2-context-list { list-style: none; margin: 2px 0; padding: 0; }
+.gstack-bar2-context-item { padding: 1px 0; color: var(--text-normal); }
+.gstack-bar2-context-note {
+  all: unset;
+  cursor: pointer;
+  color: var(--text-accent);
+}
+span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
+.gstack-bar2-context-meta { color: var(--text-faint); }
+.gstack-bar2-context-item.is-dropped,
+.gstack-bar2-context-item.is-excluded { color: var(--text-muted); }
+.gstack-bar2-context-item.is-dropped .gstack-bar2-context-note { text-decoration: line-through; }
+.gstack-bar2-context-item.is-truncated .gstack-bar2-context-meta,
+.gstack-bar2-context-item.is-warning { color: var(--text-warning, var(--color-orange)); }
+
+/* ── Session picker (floating bar) ────────────────────────────── */
+
+.gstack-bar2-session-menu {
+  position: absolute;
+  top: 2.75rem;
+  left: 8px;
+  right: 8px;
+  max-height: min(60%, 20rem);
+  overflow-y: auto;
+  z-index: 2;
+  padding: 4px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+}
+.gstack-bar2-session-heading {
+  padding: 6px 8px 2px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-faint);
+}
+.gstack-bar2-session-item {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 2rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.gstack-bar2-session-item:hover,
+.gstack-bar2-session-item:focus-visible { background: var(--background-modifier-hover); }
+.gstack-bar2-session-item.is-current { box-shadow: inset 3px 0 0 var(--interactive-accent); }
+.gstack-bar2-session-title { color: var(--text-normal); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gstack-bar2-session-meta { color: var(--text-faint); font-size: 0.6875rem; }
+.gstack-bar2-session-new .gstack-bar2-session-title,
+.gstack-bar2-session-promote .gstack-bar2-session-title { color: var(--text-accent); }
+.gstack-bar2-session-empty { padding: 4px 8px; color: var(--text-faint); font-size: var(--font-ui-smaller, 0.8125rem); }
+
+/* ── Write approval modal (A50) ───────────────────────────────── */
+
+.gstack-write-approval h2 { margin: 0 0 6px; font-size: 1.125rem; }
+.gstack-write-approval-meta { margin-bottom: 8px; }
+.gstack-write-approval-action { font-weight: 600; word-break: break-all; }
+.gstack-write-approval-stats { color: var(--text-muted); font-size: var(--font-ui-smaller, 0.8125rem); }
+.gstack-write-approval-diff {
+  max-height: 50vh;
+  overflow: auto;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 6px;
+  font-family: var(--font-monospace);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  background: var(--background-secondary);
+}
+.gstack-write-approval-line { padding: 0 8px; white-space: pre-wrap; word-break: break-word; }
+.gstack-write-approval-add { background: color-mix(in srgb, var(--color-green) 16%, transparent); }
+.gstack-write-approval-del { background: color-mix(in srgb, var(--color-red) 16%, transparent); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--color-red) 60%, transparent); }
+.gstack-write-approval-gap { padding: 2px 8px; color: var(--text-faint); font-style: italic; }
+.gstack-write-approval-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.gstack-write-approval-buttons button { min-height: 2rem; }
 
 /* Status bar streaming indicator */
 .gstack-statusbar-streaming {
@@ -1067,6 +1169,11 @@
 }
 .gstack-statusbar-streaming .dot:nth-child(2) { animation-delay: 0.2s; }
 .gstack-statusbar-streaming .dot:nth-child(3) { animation-delay: 0.4s; }
+/* Brief done / error flash after a background reply (main.ts showFlash). */
+.gstack-statusbar-done { color: var(--color-green); font-size: 11px; }
+.gstack-statusbar-error { color: var(--text-error); font-size: 11px; }
+.gstack-statusbar-clickable { cursor: pointer; }
+.gstack-statusbar-clickable:hover { color: var(--text-normal); }
 
 /* ── Import skill modal ───────────────────────────────────────── */
 
@@ -1164,6 +1271,19 @@
   margin-top: 12px;
 }
 
+/* Inline "replace existing skill?" confirmation (no native confirm(), A87). */
+.gstack-import-confirm {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  font-size: var(--font-ui-small);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 /* ── Manage installed skills modal ────────────────────────────── */
 
 .gstack-manage-skills-modal h2 { margin: 0 0 6px; font-size: 18px; }
@@ -1204,6 +1324,15 @@
 .gstack-manage-skills-btn:hover { background: var(--background-modifier-hover); }
 .gstack-manage-skills-btn.mod-warning { color: var(--text-error); }
 .gstack-manage-skills-btn:disabled { opacity: 0.4; cursor: default; }
+/* Group heading in the skill manager (e.g. "Built-in", "From GitHub"). */
+.gstack-manage-skills-group {
+  margin: 12px 0 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+}
 
 /* ── Settings ─────────────────────────────────────────────────── */
 
@@ -1249,11 +1378,15 @@
 @media (prefers-reduced-motion: reduce) {
   html .gstack-bar2-container,
   html .gstack-bar2-msg-streaming,
+  html .gstack-bar2-msg-streaming::after,
   html .gstack-statusbar-streaming .dot,
   html .gstack-fi-spinner,
-  html .gstack-chat-suggest,
   html .gstack-bar2-popup,
-  html .gstack-bar2-popup-item {
+  html .gstack-bar2-popup-item,
+  html .gstack-bar2-action-btn,
+  html .gstack-bar2-toolbar-btn,
+  html .gstack-session-del,
+  html .gstack-session-item {
     animation: none;
     transition: none;
   }

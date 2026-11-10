@@ -3,7 +3,7 @@
 > Scope: Floating command overlays, sidebar panel views, chat window binding, turn lifecycle, and editor integrations.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-11 (wave 3 UI)
 
 ## Overview
 The UI System governs how users interact with ogstack inside Obsidian: text input, live reply rendering, the ASK answer form, autocomplete popups, and inserting replies back into notes. The same `BarChat` class runs in the floating bar and inside the sidebar.
@@ -20,6 +20,13 @@ The UI System governs how users interact with ogstack inside Obsidian: text inpu
   - turn-registry.ts: per-session in-flight turns and locks.
   - turn-runner.ts: one turn end to end.
   - compaction.ts: safe compaction.
+  - render-safety.ts: defang + neutralize model output before/after markdown rendering (A49).
+  - context-report.ts: what a turn sent (Context chip), per-session last report and run usage (A31).
+  - tool-details.ts: expandable tool-call inspector.
+  - write-approval.ts: diff-preview dialog for agent writes (A50).
+  - note-writer.ts: Insert/Append without navigating, with undo (A78).
+  - session-menu.ts: the floating bar's chat picker.
+  - geometry.ts: floating bar clamping (A79).
 
 ## Window binding (A1, A57)
 - A window is bound to an explicit session id, or to a draft (`{notePath, noteTitle}`, no file yet). A draft becomes a session on its first message (`onSessionBound` tells the host).
@@ -34,7 +41,7 @@ AGENT NOTE: never call `getSessionsForNote(...)[0]` on send. Binding happens on 
 2. The session lock is taken synchronously with `TurnRegistry.begin(sessionId)` before any await. A draft has no lock until its session exists; the window's own `sending` flag covers that gap.
 3. Credentials (`hasCredentials`) and the cloud disclosure (`ensureCloudDisclosure`) are checked; declining aborts the send.
 4. Skill runs store `skillName`, `agentSkillName` and (for scratch chats) `boundNotePath` on the session before the user message is saved.
-5. `[[mentions]]` are resolved and their paths added to `session.mentionedPaths`; unresolved/excluded ones raise a Notice.
+5. `[[mentions]]` are resolved and their paths added to `session.mentionedPaths`; unresolved/excluded/too-large ones show as warning chips (A24).
 6. The user message is saved, then `executeTurn` runs (see docs/architecture/data-flow.md).
 7. The lock is released in `finally`. Busy, Stop/Send swap and "waiting-ask"/"error" are derived from the registry and the last stored message, not a stored state field.
 
@@ -46,20 +53,38 @@ AGENT NOTE: never call `getSessionsForNote(...)[0]` on send. Binding happens on 
 AGENT AVOID: storing streaming buffers or AbortControllers on the window; they belong to the TurnJob.
 
 ## Rendering
+- Reconciled, not rebuilt (A38): unchanged leading messages keep their DOM; changed/removed ones are dropped; new ones are appended. A reply that was just saved is rendered into its streaming bubble in place.
+- Each message gets its own child `Component` (added to the loaded BarChat, removed with the message) and the chat's note as `sourcePath` (A77).
+- Assistant markdown goes through `renderSafeMarkdown`: `defangMarkdown` (remote image syntax → link, raw HTML escaped except bare formatting tags, code untouched), render, then `neutralizeRendered` (remote media → placeholder with the URL and an Open button; external links lose href and show the URL; url() styles, on* handlers, scripts removed) plus code-block Copy buttons. A MutationObserver re-applies it to late embeds (A49). ASK questions use the same passes.
+- Scrolling sticks to the bottom only when the user is within 48 px of it; otherwise a "Jump to latest" pill shows.
 - Stored messages render from the session. Assistant status:
   - `error`: a failed bubble (`gstack-bar2-msg-failed`) with the error text.
   - `partial` / `stopped`: content plus a warning line (`gstack-bar2-msg-warning`).
-- The last turn gets Retry (failed, or a user turn with no reply) or Regenerate (last reply). Both drop the trailing assistant message and re-run from the stored user turn (`gstack-bar2-retry-btn`).
-- The live reply is a `gstack-bar2-msg-streaming` bubble rebuilt from the TurnJob snapshot. It shows warnings, tool calls and text with half-written `<ASK` tags hidden (`stripAsksForStreaming`).
+- Turn controls live in a per-message "tail" rebuilt each render, so only the newest turn has them (A78):
+  - last user message: Edit (and Retry when no reply follows);
+  - failed last reply: Retry; empty last reply: Regenerate;
+  - latest reply with text: Insert at cursor / Append / Copy (+ Regenerate when it is the last message).
+- Retry/Regenerate drop the trailing assistant message and re-run from the stored user turn (`gstack-bar2-retry-btn`).
+- Edit puts the last user message in the input with a banner; sending removes that message and everything after it (earlier turns, partial/failed included, stay) right before the new text is saved. Only typed sends apply an edit, never ASK answers. Escape or Cancel drops it.
+- The live reply is a `gstack-bar2-msg-streaming` bubble updated in place from the TurnJob snapshot: text is appended as plain text (markdown renders once, when saved), tools/warnings redraw only when they change, half-written `<ASK` tags are hidden (`stripAsksForStreaming`). `aria-busy` is true on the log meanwhile.
+- Tool calls render as `<details>` with full input, stored output, round, duration (kept in memory per tool id) and the snapshot path of a write.
 - The ASK form shows when the last stored assistant message has ASK tags and nothing is running. This works after reloads and in agent chats. Answers go through the normal dispatcher.
 - Re-renders are coalesced (one in flight) and skipped when the session's signature (id, message count, updatedAt, busy) is unchanged, so an open ASK form isn't wiped by unrelated store writes.
 - After a turn, warnings that weren't saved with the message are shown as status lines under the chat. Examples: history trimmed, agent fallback, skill missing, Scout failure.
 
+## Context chip (A31, A32, A24, A60, A61)
+- A chip row under the toolbar: "Context: A + N linked, M dropped, K truncated, J mentions, selection", Refresh (↻), provider · model, the session's skill, mention warnings, and "Last run: tokens in/out · rounds · seconds" from provider usage events.
+- The chip shows the newer of the last sent report (built by turn-runner from the prompt builder's result) and a dry-run preview (`previewTurnContext`, no model call, no Scout). A preview runs 250 ms after a bind/show/note change and on Refresh.
+- Clicking it opens a panel: the notes sent (truncated/summary/backlink markers), dropped and omitted notes, failed mentions, privacy-withheld count, selection size and remaining budget, plus a backlinks toggle (window state, passed to the turn as `includeBacklinks`).
+- When the chat's note is the active editor, the turn sends its unsaved text and the current selection (a `<selection>` block), so "rewrite this" works on the selected text.
+- No cost estimate: there is no price table in the codebase.
+
 ## Input and keyboard
 - `settings.sendKey`: "enter" means Enter sends and Shift+Enter is a newline. "mod-enter" means Ctrl/Cmd+Enter sends.
 - Enter during IME composition never sends (A40).
-- Escape stops a running reply, otherwise hides the floating bar. The input stays enabled while a reply streams.
-- Suggestions: `/` lists skills, `@` lists notes, with a 70 ms debounce. Arrows move, Enter applies the highlighted entry, Escape closes.
+- Escape anywhere in the window (container handler, A39): close picker → stop reply → cancel edit → close context panel → hide floating bar. The input stays enabled while a reply streams; focus returns to it after a reply unless the user moved elsewhere.
+- Suggestions (A27): `/` opens only at the start of a line, `@` after whitespace, 70 ms debounce. Nothing is highlighted at first: plain Enter sends. Arrows highlight (aria-activedescendant), then Enter applies; Tab applies the highlighted or first entry; Escape closes.
+- A85: the input is a combobox wired to the listbox; the conversation is `role=log`; ASK option groups are fieldsets with a legend; Enter on an ASK checkbox toggles it; an all-empty ASK form is not sent.
 
 ## Compaction (A7)
 - The Compact button or the threshold prompt calls `compactConversation`, which takes the session lock.
@@ -71,8 +96,15 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
   - the chat changed while summarising.
 - On success the history is `[user: "**[Earlier conversation, compacted]**" + summary, ...recent]`.
 
-## Editor Integrations
-- Insert at cursor / Append write to the session's bound note (`boundNotePath ?? notePath`). That note is opened if needed, falling back to the active editor, then to the clipboard.
+## Agent writes (A50)
+- Every agent write passes `confirmWrite` (default: `WriteApprovalModal`: path, create/overwrite/append, +/− line diff). Only "Allow write" approves; Deny, Escape or closing refuses; a stopped turn closes the dialog and refuses. Folder allow-list, path checks and snapshots stay in src/tools/write-gate.ts.
+
+## Editor Integrations (A78)
+- Insert at cursor / Append target the session's note (`boundNotePath ?? notePath`) and never change the active leaf:
+  - note open in any leaf: that leaf's editor is edited in place (undo with Ctrl/Cmd+Z);
+  - not open: written through the vault API (cursor mode appends at the end), with an inline Undo that restores the old text only if the note is unchanged since;
+  - scratch chat: the active editor, else the clipboard.
+- The outcome shows as an inline status line in the chat.
 - Save to note appends a transcript. Failed placeholders are skipped; partial/stopped replies are marked.
 
 ## Update Triggers

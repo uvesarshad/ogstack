@@ -1,10 +1,13 @@
 import { App, Component, MarkdownRenderer } from "obsidian";
 import { AskSpec, isOtherLikeOption, parseAskBody } from "./asks";
+import { defangMarkdown, neutralizeRendered } from "./render-safety";
 
 // Answer form for the <ASK> questions of the last assistant message. The
 // answers are handed to `onSubmit` (the window's normal send path, so agent
 // chats keep their tools and mentions are resolved, A16). When onSubmit
 // reports the message was not sent, the form is re-enabled.
+// A85: option groups are <fieldset>s with the question as <legend>; Enter on
+// a checkbox toggles it (never submits); an all-empty form is not sent.
 
 export interface AskFormOptions {
   app: App;
@@ -17,8 +20,13 @@ export function formatAnswers(specs: AskSpec[], answers: string[]): string {
   return specs.map((s, i) => `**Q: ${s.question}**\nA: ${answers[i] || "(no answer)"}`).join("\n\n");
 }
 
+let formSeq = 0;
+
 export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskFormOptions): void {
+  const formId = `gstack-ask-${++formSeq}`;
   const askContainer = parent.createDiv({ cls: "gstack-bar2-ask" });
+  askContainer.setAttribute("role", "form");
+  askContainer.setAttribute("aria-label", asks.length > 1 ? "Questions from the assistant" : "Question from the assistant");
   askContainer.createDiv({
     cls: "gstack-bar2-ask-header",
     text: asks.length > 1 ? `${asks.length} questions` : "1 question",
@@ -31,12 +39,18 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
 
   for (let i = 0; i < specs.length; i++) {
     const spec = specs[i];
-    const row = askContainer.createDiv({ cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
-    const qEl = row.createDiv({ cls: "gstack-bar2-ask-question" });
-    void MarkdownRenderer.render(opts.app, spec.question, qEl, opts.sourcePath, opts.component);
+    const isText = spec.type === "text";
+    const row = askContainer.createEl(isText ? "div" : "fieldset", { cls: `gstack-bar2-ask-row gstack-bar2-ask-${spec.type}` });
+    const qEl = row.createEl(isText ? "div" : "legend", { cls: "gstack-bar2-ask-question" });
+    qEl.id = `${formId}-q${i}`;
+    // The question is model output: same safety passes as replies (A49).
+    void Promise.resolve(MarkdownRenderer.render(opts.app, defangMarkdown(spec.question), qEl, opts.sourcePath, opts.component))
+      .then(() => neutralizeRendered(qEl))
+      .catch(() => undefined);
 
-    if (spec.type === "text") {
+    if (isText) {
       const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" }) as HTMLTextAreaElement;
+      ta.setAttribute("aria-labelledby", qEl.id);
       ta.rows = 1;
       ta.placeholder = "Your answer… (Enter to send, Shift+Enter for newline)";
       ta.addEventListener("input", () => {
@@ -54,7 +68,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
       continue;
     }
 
-    const groupName = `gstack-ask-${Date.now()}-${i}`;
+    const groupName = `${formId}-${i}`;
     const optionsList = row.createDiv({ cls: "gstack-bar2-ask-options" });
     const aiOtherIdx = spec.options.findIndex((o) => isOtherLikeOption(o));
     const aiHasOther = aiOtherIdx !== -1;
@@ -122,12 +136,17 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
       });
     }
 
-    for (const inp of inputs) {
+    for (const inp of [...inputs, ...(otherInput && !inputs.includes(otherInput) ? [otherInput] : [])]) {
       inp.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          void submit();
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        if (inp.type === "checkbox") {
+          // Enter on a checkbox toggles it, like Space; it never sends (A85).
+          inp.checked = !inp.checked;
+          inp.dispatchEvent(new Event("change", { bubbles: true }));
+          return;
         }
+        void submit();
       });
     }
 
@@ -152,6 +171,9 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
     });
   }
 
+  const errorEl = askContainer.createDiv({ cls: "gstack-bar2-ask-error" });
+  errorEl.setAttribute("role", "alert");
+  errorEl.style.display = "none";
   const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" }) as HTMLButtonElement;
   const setDisabled = (d: boolean) => {
     submitBtn.disabled = d;
@@ -161,7 +183,15 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
   };
   const doSubmit = async (): Promise<void> => {
     if (submitBtn.disabled) return;
-    const answerText = formatAnswers(specs, readers.map((r) => r()));
+    const answers = readers.map((r) => r());
+    if (answers.every((a) => !a)) {
+      errorEl.textContent = specs.length > 1 ? "Answer at least one question before sending." : "Type or pick an answer before sending.";
+      errorEl.style.display = "";
+      firstFocusable?.focus();
+      return;
+    }
+    errorEl.style.display = "none";
+    const answerText = formatAnswers(specs, answers);
     setDisabled(true);
     let sent = false;
     try {

@@ -73,6 +73,10 @@ export interface PromptInput {
   skill: Skill | null;
   contextFile: TFile | null;
   liveText?: string;
+  /** Editor selection in the open note; sent as a <selection> block (A61). */
+  selection?: string;
+  /** Also consider notes that link to the open note (A60). */
+  includeBacklinks?: boolean;
   mentionedPaths: string[];
   /** Tokens the notes may use at most once the window, output and history minimum are accounted for. */
   windowRoom: number;
@@ -144,7 +148,13 @@ export async function buildTurnPrompt(input: PromptInput): Promise<PromptResult>
         settings,
         skill ? skill.maxDepth : FREE_CHAT_DEPTH,
         noteBudget,
-        { reservedTokens: mentionTokens, liveText: input.liveText, signal }
+        {
+          reservedTokens: mentionTokens,
+          liveText: input.liveText,
+          selection: input.selection,
+          includeBacklinks: input.includeBacklinks,
+          signal,
+        }
       );
       if (context && skill && (input.useScout ?? settings.scoutEnabled) && context.candidates.length > 0) {
         context = await applyScout(input, context, warnings);

@@ -1,9 +1,9 @@
 # Layout System
 
-> Scope: Workspace leaves, body-level absolute overlays, and workspace event systems.
+> Scope: Workspace leaves, the floating bar overlay (geometry, layering, visibility), and workspace event systems.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-05-17
+> Last updated: 2026-11-11
 
 ## Overview
 ogstack registers multiple view spaces inside Obsidian's workspace framework. It divides user interactions between a long-lived sidebar leaf panel, a globally accessible floating command bar, modal dialogs, and a settings tab.
@@ -13,28 +13,43 @@ ogstack registers multiple view spaces inside Obsidian's workspace framework. It
 ### Sidebar Leaf View
 - View Type: SIDEBAR_VIEW_TYPE, resolved as ogstack-sidebar.
 - Class: OgstackSidebarView in sidebar-view.ts.
-- Location: Placed inside the workspace right sidebar leaf. It offers a persistent dashboard listing active note history, chat message bubbles, and action buttons. It detaches and attaches dynamically via active-leaf queries.
+- Location: the right sidebar. A sessions list plus an embedded BarChat (`host` set) bound to one chat or draft.
+- The embedded card has no minimum width, no resize grip and icon-only toolbar buttons when narrow (A42), so a ~300 px sidebar shows Send/Stop and the whole toolbar.
 
 ### Floating Command Bar
-- Class: BarChat in bar-chat.ts.
-- Location: Appended directly to document.body. Renders as an absolutely positioned, centered card overlay. It remains hidden until summoned, serving as a rapid keyboard-driven interface.
+- Class: BarChat in bar-chat.ts, appended to document.body.
+- Hidden until summoned. While hidden the container is `inert`, `aria-hidden` and `visibility: hidden` (after the fade), so it is out of the tab order and the accessibility tree (A41).
+- Layer: `z-index: calc(var(--layer-modal) - 1)`, i.e. below Obsidian's modals, notices and menus (A79).
+- Geometry (A79, src/chat/geometry.ts):
+  - Drag from the toolbar; the position is clamped to the viewport while dragging, on restore, on every `show()` and on window resize (`registerDomEvent(window, "resize")`).
+  - The card is resizable (CSS grip). Only a user resize (inline width/height) is persisted; the container is sized to the card so the card never overflows it. The card is capped at the viewport minus 8 px per side.
+  - The input row has extra right/bottom padding so the grip never covers Send.
+  - "Reset bar position" in settings deletes `settings.barGeometry`; the bar drops its inline geometry on the next `show()` or `updateSettings()`. `BarChat.resetGeometry()` does it directly.
+- Session picker ("Chats" toolbar button, floating only): this note's chats, recent chats elsewhere, New chat, Continue in sidebar. A pick re-binds the window; the floating bar still re-binds to the active note on note change or the next `show()` if the picked chat belongs to another note.
+- "Open in sidebar" (A44): calls `config.openSidebar(sessionId)` when given (main.ts wires it to `OgstackSidebarView.openSession`). Without it the bar reuses the existing `ogstack-sidebar` leaf (creating one only if none exists), calls the view's `openSession(id)` when present, and hides itself. It never opens duplicate leaves.
 
 ### Settings Panel Tab
 - Class: GStackSettingTab in settings.ts.
 - Location: Placed inside Obsidian's Settings dashboard, providing text fields, dropdown selectors, toggles, and verification triggers.
 
 ## Event Listeners and Bindings
-- Keyboard Hotkey listener: Registers Mod+Shift+Space command in main.ts. Since Windows IME often consumes this event, main.ts registers a secondary window-level DOM keydown listener to capture Ctrl+Shift+Space or Cmd+Shift+Space globally and toggle focus on the floating input textarea.
-- Workspace Note Switch tracker: Listens to Obsidian's active-leaf-change workspace event. When an editor is switched, the bar-chat and sidebar-view capture the active note, auto-attach to the most recent conversation session for that note, and trigger re-renders.
+- Hotkey: the "Show AI bar" command (Mod+Shift+Space default) registered in main.ts. There is no window-level key handler.
+- Workspace note switch: the floating bar listens to `active-leaf-change` and re-binds to the active note's latest chat (never while busy). The sidebar is bound only by its host.
+- Escape inside the bar window (any element, not just the textarea): closes the chat picker, else stops a running reply, else cancels an edit, else closes the context panel, else hides the floating bar (A39).
+- Window/document listeners use the Component `register*` helpers so plugin unload removes them (A77).
+
+AGENT NOTE: BarChat is a loaded Component from its constructor; `destroy()` unloads it. Element listeners on the bar's own DOM are plain `addEventListener` (they go with the DOM); anything on window/document must be registered.
 
 ## Update Triggers
 - When a new view leaf or overlay container is introduced.
 - When keydown hotkeys or keyboard listeners are changed.
 - When workspace event bindings are added or refactored.
+- When bar geometry, layering or visibility rules change.
 
 AGENT UPDATE: update docs/ui/layout-system.md when workspace leaves, layout classes, or window keyboard bindings change.
 
 ## Related Docs
 - docs/overview.md — General tech stack.
-- docs/ui/component-library.md — Modals and inputs.
+- docs/modules/ui-system.md — BarChat behaviour, rendering and context chip.
+- docs/ui/theming.md — CSS selectors and motion policy.
 - docs/state/app-state.md — Workspace note state tracking.
