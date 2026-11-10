@@ -41,3 +41,13 @@ Main follow-ups applied: scout providers fail fast; CLI providers get `allowAgen
 Owner decisions logged by agents: skills now get the full token budget (hidden 0.8 factor removed); gstack skills pinned to SHA f0cd9f8c (opt-in install); default command hotkey kept; secret storage API assumed (`app.secretStorage`), unverified.
 Carried into wave 2 (callers must adopt): refillWithScoutResults, resolveMentionsDetailed, buildVaultContext options (liveText/selection/reservedTokens), describeProviderError, ensureCloudDisclosure, setActivity, sendKey, barGeometry reset, runClaudeAgent options (excludeFolders, allowedWriteFolders, confirmWrite, toolCalls in priorMessages, warning/done events), ProviderTimeoutError/AbortError handling, onStop/onUsage/maxOutputTokens/signal in bar-chat requests.
 Docs to index in overview.md: docs/api/cli-providers.md, docs/modules/agent-tools.md. skill-system.md write-gating section is stale (skills agent updates).
+
+### Wave 2 — running (worktrees; each agent told to `git reset --hard ogstack-tasks` first because worktrees sometimes start from origin/main)
+| id | tier | owns | status |
+|---|---|---|---|
+| W2a chat core: A1, A2, A3c, A4c, A5c, A6, A7, A9c, A10c, A11c/A22c, A13c, A14, A15, A16, A17, A26, A28, A29, A30c, A32c, A34c, A40, A50w, A57, A86c, A87c | O | src/bar-chat.ts, sidebar-view.ts, src/chat/**, chat tests, docs ui-system + data-flow | running |
+| W2b chat store: A18, A19, A45s, A56, A57s, A58, A7b | S | src/chat-store.ts + tests, docs/api/storage.md | running |
+| W2c skills: A46, A47, A54, A73, A75, A83fi + lint + per-skill frontmatter | S | skill-loader, yaml-mini, manage/import modals, floating-input + tests, docs/modules/skill-system.md | running |
+| W2d build/release: A55, A84, A89, A83 data file | S | package.json(scripts), esbuild config, manifest minApp, .github, scripts, RELEASING/CHANGELOG/SECURITY (grants) | running |
+
+Next: W3 chat UI (bar-chat.ts, styles.css, floating-input follow-ups), native tool-calling adapters, README/AGENTS/docs (A88), test backfill (A90), A8 verification handoff.
