@@ -188,6 +188,9 @@ function makePlugin(over: Partial<GStackSettings> = {}) {
     scheduleSaveSettings: vi.fn(),
     flushSettings: vi.fn().mockResolvedValue(undefined),
     usesSecretStorage: vi.fn().mockReturnValue(false),
+    secretStorageAvailable: vi.fn().mockReturnValue(false),
+    keysLeftInFile: vi.fn().mockReturnValue(0),
+    setKeysInSecretStorage: vi.fn().mockResolvedValue({ ok: true, failed: 0 }),
     installGstackSkills: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -279,6 +282,79 @@ describe("GStackSettingTab", () => {
     const tab = render(plugin);
     expect(tab.containerEl.textContent).toContain("secret storage");
     expect(tab.containerEl.textContent).not.toContain("plaintext");
+  });
+
+  it("defaults the secure key storage switch to off and accepts only a real true", () => {
+    expect(migrateSettings({}).keysInSecretStorage).toBe(false);
+    expect(migrateSettings({ keysInSecretStorage: true }).keysInSecretStorage).toBe(true);
+    expect(migrateSettings({ keysInSecretStorage: "yes" as never }).keysInSecretStorage).toBe(false);
+  });
+
+  it("offers no toggle and explains why when this Obsidian has no secret storage", () => {
+    const tab = render(makePlugin());
+    expect(() => FakeSetting.byName("Keep API keys out of data.json")).toThrow();
+    expect(tab.containerEl.textContent).toContain("does not offer secret storage");
+    expect(tab.containerEl.textContent).toContain("Stored in data.json");
+  });
+
+  it("shows the data.json status and an off toggle when storage exists but is not used", () => {
+    const plugin = makePlugin();
+    plugin.secretStorageAvailable.mockReturnValue(true);
+    const tab = render(plugin);
+    expect(tab.containerEl.textContent).toContain("Stored in data.json");
+    expect(tab.containerEl.textContent).toContain("synced with your vault");
+    expect(FakeSetting.byName("Keep API keys out of data.json").toggles[0].value).toBe(false);
+  });
+
+  it("flipping the toggle moves keys through the plugin and re-renders", async () => {
+    const plugin = makePlugin();
+    plugin.secretStorageAvailable.mockReturnValue(true);
+    const tab = render(plugin);
+    const display = vi.spyOn(tab, "display");
+    await FakeSetting.byName("Keep API keys out of data.json").toggles[0].flip(true);
+    expect(plugin.setKeysInSecretStorage).toHaveBeenCalledWith(true);
+    expect(display).toHaveBeenCalled();
+  });
+
+  it("shows the secret-storage status when it is on, and notes keys that could not move", () => {
+    const plugin = makePlugin({ keysInSecretStorage: true });
+    plugin.secretStorageAvailable.mockReturnValue(true);
+    plugin.usesSecretStorage.mockReturnValue(true);
+    const tab = render(plugin);
+    expect(tab.containerEl.textContent).toContain("Stored in secret storage");
+    expect(FakeSetting.byName("Keep API keys out of data.json").toggles[0].value).toBe(true);
+
+    plugin.keysLeftInFile.mockReturnValue(2);
+    const tab2 = render(plugin);
+    expect(tab2.containerEl.textContent).toContain("2 keys that could not be moved");
+  });
+
+  it("reports a failed switch instead of pretending it worked", async () => {
+    const plugin = makePlugin();
+    plugin.secretStorageAvailable.mockReturnValue(true);
+    plugin.setKeysInSecretStorage.mockResolvedValue({ ok: false, failed: 0 });
+    const tab = render(plugin);
+    await FakeSetting.byName("Keep API keys out of data.json").toggles[0].flip(true);
+    expect(tab.containerEl.textContent).toContain("could not change");
+  });
+
+  it("explains a stale switch when storage is missing on this device", () => {
+    const tab = render(makePlugin({ keysInSecretStorage: true }));
+    expect(tab.containerEl.textContent).toContain("does not offer it");
+  });
+
+  it("has an Auto-insert replies toggle, off by default, that saves immediately", async () => {
+    const plugin = makePlugin();
+    render(plugin);
+    const row = FakeSetting.byName("Auto-insert replies");
+    expect(row.toggles[0].value).toBe(false);
+    expect(row.desc).toMatch(/OFF \(default\)/);
+    expect(row.desc).toMatch(/without you pressing Insert/);
+    await row.toggles[0].flip(true);
+    expect(plugin.settings.autoInsertReplies).toBe(true);
+    expect(plugin.saveSettings).toHaveBeenCalled();
+    await row.toggles[0].flip(false);
+    expect(plugin.settings.autoInsertReplies).toBe(false);
   });
 
   it("warns about plaintext keys when there is no secret storage", () => {

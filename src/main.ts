@@ -5,7 +5,17 @@ import { ChatStore, registerChatStoreEvents } from "./chat-store";
 import { PROVIDER_IDS } from "./credentials";
 import { DEFAULT_SETTINGS, GStackSettings, GStackSettingTab, migrateSettings, normalizeLegacyScout } from "./settings";
 import { OgstackSidebarView, SIDEBAR_VIEW_TYPE } from "./sidebar-view";
-import { createSkillLoader, CUSTOM_SKILLS_FOLDER, Skill, SkillLoader } from "./skill-loader";
+import { createSkillLoader, Skill, SkillLoader } from "./skill-loader";
+import {
+  describeGstackInstall,
+  fetchGstackPlan,
+  GSTACK_FOLDER,
+  GSTACK_PINNED_SHA,
+  GSTACK_REPO,
+  GstackPlan,
+  saveGstackManifest,
+  writeGstackSkills,
+} from "./skills/gstack";
 import { runSkill } from "./skill-runner";
 import { InstallPreview, InstallSkillsModal, WelcomeModal } from "./welcome-modal";
 import { ImportSkillModal } from "./import-skill-modal";
@@ -15,126 +25,24 @@ import { runSkillLint } from "./skill-lint";
 export type ActivityState = "idle" | "streaming" | "done" | "error";
 
 // ── Optional gstack skill install (audit A48) ─────────────────────
-// Nothing here runs on startup. The install is started only by the "Install gstack
-// skills (optional)" command, the welcome-modal button, or the settings button, and
-// always shows the file list first.
+// The plan, download, verification and manifest logic lives in src/skills/gstack.ts.
+// Nothing runs on startup. The install is started only by the "Install gstack skills
+// (optional)" command, the welcome-modal button, or the settings button, and always
+// shows the file list first.
 
-export const GSTACK_REPO = { owner: "garrytan", repo: "gstack" } as const;
-// Exact commit the install is pinned to (garrytan/gstack main HEAD resolved on
-// 2026-11-11 with `gh api repos/garrytan/gstack/commits/main --jq .sha`). Bump it
-// deliberately, after reading the diff upstream; never point it at a branch.
-export const GSTACK_PINNED_SHA = "f0cd9f8c4b453c1eadd714e4149174ee01179eae";
-export const GSTACK_MAX_SKILLS = 80;
-export const GSTACK_MAX_SKILL_BYTES = 64 * 1024;
-export const GSTACK_MAX_TOTAL_BYTES = 2 * 1024 * 1024;
-const GSTACK_RESERVED = new Set(["research", "plan", "campaign", "outline", "review"]);
-const SKILL_NAME_RX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
-const SAFE_PATH_RX = /^[A-Za-z0-9._/-]+$/;
-const GSTACK_FOLDER = `${CUSTOM_SKILLS_FOLDER}/gstack`;
-
-export interface TreeEntry {
-  type: string;
-  path: string;
-  size?: number;
-}
-
-export interface GstackPlanEntry {
-  path: string;
-  name: string;
-  size: number;
-}
-
-export interface GstackPlan {
-  entries: GstackPlanEntry[];
-  skipped: number;
-}
-
-// Pure: pick installable SKILL.md files out of a git tree listing.
-export function planGstackInstall(tree: TreeEntry[]): GstackPlan {
-  const entries: GstackPlanEntry[] = [];
-  let skipped = 0;
-  let total = 0;
-  for (const e of tree) {
-    if (e.type !== "blob" || !e.path.endsWith("/SKILL.md") || e.path === "SKILL.md") continue;
-    if (e.path.startsWith("test/")) continue;
-    const parts = e.path.split("/");
-    const name = parts[parts.length - 2] ?? "";
-    if (GSTACK_RESERVED.has(name)) continue;
-    const size = typeof e.size === "number" ? e.size : 0;
-    if (
-      !SKILL_NAME_RX.test(name) ||
-      !SAFE_PATH_RX.test(e.path) ||
-      e.path.includes("..") ||
-      size > GSTACK_MAX_SKILL_BYTES ||
-      entries.length >= GSTACK_MAX_SKILLS ||
-      total + size > GSTACK_MAX_TOTAL_BYTES
-    ) {
-      skipped++;
-      continue;
-    }
-    total += size;
-    entries.push({ path: e.path, name, size });
-  }
-  entries.sort((a, b) => a.path.localeCompare(b.path));
-  return { entries, skipped };
-}
-
-export function parseSkillName(content: string): string | null {
-  const m = content.match(/^---\r?\n[\s\S]*?^name:\s*(.+?)\s*$/m);
-  if (!m) return null;
-  const name = m[1].trim().replace(/^["']|["']$/g, "");
-  if (GSTACK_RESERVED.has(name) || !SKILL_NAME_RX.test(name)) return null;
-  return name;
-}
-
-export async function fetchGstackPlan(sha: string = GSTACK_PINNED_SHA): Promise<GstackPlan> {
-  const res = await requestUrl({
-    url: `https://api.github.com/repos/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/git/trees/${sha}?recursive=1`,
-    headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" },
-  });
-  const body = res.json as { tree?: TreeEntry[] };
-  if (!body.tree) throw new Error("unexpected GitHub response");
-  return planGstackInstall(body.tree);
-}
-
-export async function fetchGstackFile(path: string, sha: string = GSTACK_PINNED_SHA): Promise<string> {
-  const res = await requestUrl({
-    url: `https://raw.githubusercontent.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/${sha}/${path}`,
-  });
-  return res.text;
-}
-
-export async function writeGstackSkills(
-  app: App,
-  entries: GstackPlanEntry[],
-  fetchText: (path: string) => Promise<string> = fetchGstackFile
-): Promise<{ written: number; skipped: number }> {
-  const adapter = app.vault.adapter;
-  if (!(await adapter.exists(GSTACK_FOLDER))) {
-    try { await adapter.mkdir(GSTACK_FOLDER); } catch { /* created concurrently */ }
-  }
-  let written = 0;
-  let skipped = 0;
-  for (const entry of entries) {
-    try {
-      const content = await fetchText(entry.path);
-      if (content.length > GSTACK_MAX_SKILL_BYTES) { skipped++; continue; }
-      const name = parseSkillName(content);
-      if (!name) { skipped++; continue; }
-      const dir = `${GSTACK_FOLDER}/${name}`;
-      if (!(await adapter.exists(dir))) {
-        try { await adapter.mkdir(dir); } catch { /* created concurrently */ }
-      }
-      const file = `${dir}/SKILL.md`;
-      if (await adapter.exists(file)) { skipped++; continue; }
-      await adapter.write(file, content);
-      written++;
-    } catch {
-      skipped++;
-    }
-  }
-  return { written, skipped };
-}
+export {
+  GSTACK_MAX_SKILLS,
+  GSTACK_MAX_SKILL_BYTES,
+  GSTACK_MAX_TOTAL_BYTES,
+  GSTACK_PINNED_SHA,
+  GSTACK_REPO,
+  fetchGstackFile,
+  fetchGstackPlan,
+  parseSkillName,
+  planGstackInstall,
+  writeGstackSkills,
+} from "./skills/gstack";
+export type { GstackPlan, GstackPlanEntry, TreeEntry } from "./skills/gstack";
 
 // ── Secret storage (audit A70) ────────────────────────────────────
 
@@ -333,11 +241,19 @@ export default class GStackPlugin extends Plugin {
       new Notice("ogstack: no installable gstack skills were found.");
       return;
     }
-    const preview: InstallPreview = {
-      source: `github.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo} @ ${GSTACK_PINNED_SHA.slice(0, 7)}`,
+    // The shared confirmation dialog renders `source`, `folder`, `names` and the skipped
+    // count. The manifest and verification summary rides along in `source` so it is
+    // always visible, and in `summary` for a dialog that lists it separately.
+    const summary = describeGstackInstall(plan);
+    const preview: InstallPreview & { summary: string[] } = {
+      source:
+        `github.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo} @ ${GSTACK_PINNED_SHA.slice(0, 7)} ` +
+        `(pinned commit; every file is checked against its hash and refused if it differs; ` +
+        `a manifest of SHA-256 hashes is saved beside the skills)`,
       folder: GSTACK_FOLDER,
       names: plan.entries.map((e) => e.name),
       skippedCount: plan.skipped,
+      summary,
     };
     new InstallSkillsModal(this.app, preview, (confirmed) => {
       if (confirmed) void this.runGstackInstall(plan);
@@ -346,7 +262,13 @@ export default class GStackPlugin extends Plugin {
 
   private async runGstackInstall(plan: GstackPlan): Promise<void> {
     new Notice(`ogstack: installing ${plan.entries.length} skills…`);
-    const { written, skipped } = await writeGstackSkills(this.app, plan.entries);
+    const { written, skipped, mismatched, files } = await writeGstackSkills(this.app, plan.entries);
+    let manifestFailed = false;
+    try {
+      await saveGstackManifest(this.app, files);
+    } catch {
+      manifestFailed = true;
+    }
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
     await this.skillLoader?.loadAll();
@@ -354,6 +276,15 @@ export default class GStackPlugin extends Plugin {
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` +
         (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
     );
+    if (mismatched.length > 0) {
+      const many = mismatched.length === 1;
+      new Notice(
+        `ogstack: ${mismatched.length} file${many ? "" : "s"} did not match the expected hash and ${many ? "was" : "were"} not installed: ${mismatched.slice(0, 3).join(", ")}${mismatched.length > 3 ? "…" : ""}`
+      );
+    }
+    if (manifestFailed) {
+      new Notice("ogstack: skills were installed but the manifest could not be written, so update checks will not be offered for them.");
+    }
   }
 
   onunload(): void {
@@ -467,7 +398,26 @@ export default class GStackPlugin extends Plugin {
     this.settings = normalizeLegacyScout(migrateSettings(raw));
     // migrateSettings keeps unknown keys; chat sessions must not live on the settings object.
     delete (this.settings as unknown as Record<string, unknown>).chatSessions;
+    // Builds before the "keep keys out of data.json" switch moved keys into secret
+    // storage on their own. A data file without the switch, in a runtime whose secret
+    // storage already holds ogstack keys, keeps using it so those keys are not orphaned.
+    if (raw && raw.keysInSecretStorage === undefined && this.anySecretStored()) {
+      this.settings.keysInSecretStorage = true;
+    }
     if (this.hydrateSecrets()) void this.saveSettings();
+  }
+
+  private anySecretStored(): boolean {
+    const store = this.secretStorage();
+    if (!store) return false;
+    return this.secretSlots().some((slot) => {
+      try {
+        const v = store.getSecret(slot.id);
+        return typeof v === "string" && v !== "";
+      } catch {
+        return false;
+      }
+    });
   }
 
   // Obsidian's secret storage, when this runtime has it. Absent on older versions.
@@ -478,8 +428,48 @@ export default class GStackPlugin extends Plugin {
       : null;
   }
 
-  usesSecretStorage(): boolean {
+  // True when this Obsidian offers secret storage to plugins at all.
+  secretStorageAvailable(): boolean {
     return this.secretStorage() !== null;
+  }
+
+  // True when keys are actually kept in secret storage: the user switched it on and the
+  // runtime has it. Otherwise keys are saved in data.json.
+  usesSecretStorage(): boolean {
+    return this.settings.keysInSecretStorage === true && this.secretStorage() !== null;
+  }
+
+  // With the switch on: how many keys could not be stored and so remain in data.json.
+  keysLeftInFile(): number {
+    if (!this.usesSecretStorage()) return 0;
+    return this.secretSlots().filter((slot) => slot.get() !== "" && !this.secretBacked.has(slot.id)).length;
+  }
+
+  // Turn secure key storage on or off, moving the keys both ways. Nothing is deleted
+  // before the other side holds it: on, keys go into storage first and data.json is
+  // rewritten without them; off, data.json is rewritten with the keys first and the
+  // stored copies are cleared after.
+  async setKeysInSecretStorage(on: boolean): Promise<{ ok: boolean; failed: number }> {
+    const store = this.secretStorage();
+    if (on) {
+      if (!store) return { ok: false, failed: 0 };
+      this.settings.keysInSecretStorage = true;
+      this.hydrateSecrets(true);
+      await this.saveSettings();
+      return { ok: true, failed: this.keysLeftInFile() };
+    }
+    this.settings.keysInSecretStorage = false;
+    await this.saveSettings();
+    let failed = 0;
+    if (store) {
+      for (const slot of this.secretSlots()) {
+        if (!this.secretBacked.has(slot.id) && !this.secretCache.has(slot.id)) continue;
+        try { store.setSecret(slot.id, ""); } catch { failed++; }
+      }
+    }
+    this.secretBacked.clear();
+    this.secretCache.clear();
+    return { ok: true, failed };
   }
 
   private secretSlots(): Array<{ id: string; get(): string; set(v: string): void }> {
@@ -499,14 +489,16 @@ export default class GStackPlugin extends Plugin {
 
   // Fill in-memory keys from secret storage. Returns true when keys found in
   // data.json were moved into storage, so the caller should save to scrub the file.
-  private hydrateSecrets(): boolean {
-    const store = this.secretStorage();
+  // `preferMemory` (switching the mode on): a key already in memory wins over an older
+  // stored copy.
+  private hydrateSecrets(preferMemory = false): boolean {
+    const store = this.usesSecretStorage() ? this.secretStorage() : null;
     if (!store) return false;
     let migrated = false;
     for (const slot of this.secretSlots()) {
       try {
         const stored = store.getSecret(slot.id);
-        if (typeof stored === "string" && stored !== "") {
+        if (typeof stored === "string" && stored !== "" && !(preferMemory && slot.get() !== "" && slot.get() !== stored)) {
           slot.set(stored);
           this.secretCache.set(slot.id, stored);
           this.secretBacked.add(slot.id);
@@ -527,7 +519,7 @@ export default class GStackPlugin extends Plugin {
   // key that lives in secret storage.
   private diskSnapshot(): Record<string, unknown> {
     const out: Record<string, unknown> = { ...this.settings, apiKey: "", model: "" };
-    const store = this.secretStorage();
+    const store = this.usesSecretStorage() ? this.secretStorage() : null;
     const apiKeys: Record<string, string> = { ...this.settings.apiKeys } as Record<string, string>;
     let scoutApiKey = this.settings.scoutApiKey;
     if (store) {

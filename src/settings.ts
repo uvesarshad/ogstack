@@ -52,6 +52,9 @@ export interface GStackSettings {
   autoInsertReplies: boolean;
   // Names of skills the user switched off.
   disabledSkills: string[];
+  // When true (and Obsidian offers secret storage) API keys live there and data.json
+  // holds blanks for them. Off by default: keys stay in data.json.
+  keysInSecretStorage: boolean;
   ollamaHost: string;
   maxTokens: number;
   outputMode: "inline" | "new-note";
@@ -105,6 +108,7 @@ export const DEFAULT_SETTINGS: GStackSettings = {
   sendKey: "enter",
   autoInsertReplies: false,
   disabledSkills: [],
+  keysInSecretStorage: false,
 };
 
 function stringMap(v: unknown): Partial<Record<ProviderId, string>> {
@@ -128,6 +132,8 @@ export function migrateSettings(raw: Partial<GStackSettings> | null | undefined)
   merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
   merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
   merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
+
+  merged.keysInSecretStorage = src.keysInSecretStorage === true;
 
   const cap = Number(merged.agentMaxRunTokens);
   merged.agentMaxRunTokens = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;
@@ -415,6 +421,12 @@ interface PluginWithSettings extends Plugin {
   flushSettings?(): Promise<void>;
   // True when API keys live in Obsidian's secret storage instead of data.json.
   usesSecretStorage?(): boolean;
+  // True when this Obsidian offers secret storage to plugins at all.
+  secretStorageAvailable?(): boolean;
+  // Move keys into (true) or out of (false) secret storage. `failed` = keys that could not move.
+  setKeysInSecretStorage?(on: boolean): Promise<{ ok: boolean; failed: number }>;
+  // With secure storage on: keys that could not be stored and so remain in data.json.
+  keysLeftInFile?(): number;
   installGstackSkills?(): Promise<void>;
 }
 
@@ -454,6 +466,57 @@ export class GStackSettingTab extends PluginSettingTab {
   }
 
   // Immediate write: dropdowns and toggles.
+  // "Keep API keys out of data.json" (audit A70). Only offered when this Obsidian has
+  // secret storage; otherwise it says so plainly. The status line is always shown.
+  private renderKeyStorage(containerEl: HTMLElement): void {
+    const plugin = this.plugin;
+    const available = plugin.secretStorageAvailable?.() === true;
+    const inUse = plugin.usesSecretStorage?.() === true;
+    const status = containerEl.createEl("p", { cls: "setting-item-description gstack-key-storage-status" });
+    const setStatus = (text: string): void => { status.textContent = text; };
+
+    const statusText = (): string => {
+      if (!available) {
+        return plugin.settings.keysInSecretStorage
+          ? "Stored in data.json (synced with your vault). Secure storage was turned on, but this Obsidian does not offer it, so keys saved here go to data.json and keys held only in secret storage on another device are not loaded."
+          : "Stored in data.json (synced with your vault by Git, Dropbox, iCloud and similar tools).";
+      }
+      if (inUse) {
+        const left = plugin.keysLeftInFile?.() ?? 0;
+        return left > 0
+          ? `Stored in secret storage, except ${left} key${left === 1 ? "" : "s"} that could not be moved and still ${left === 1 ? "sits" : "sit"} in data.json.`
+          : "Stored in secret storage (local to this device, not in data.json).";
+      }
+      return "Stored in data.json (synced with your vault by Git, Dropbox, iCloud and similar tools).";
+    };
+    setStatus(`Key storage: ${statusText()}`);
+
+    if (!available) {
+      containerEl.createEl("p", {
+        cls: "setting-item-description gstack-key-storage-note",
+        text: "Your version of Obsidian does not offer secret storage to plugins, so ogstack cannot keep keys anywhere else. Exclude data.json from any sync you use, or update Obsidian and come back.",
+      });
+      return;
+    }
+
+    new Setting(containerEl)
+      .setName("Keep API keys out of data.json")
+      .setDesc(
+        "Stores your API keys in Obsidian's secret storage instead of the plugin's data.json, so they are not copied by tools that sync your vault. Keys stay on this device: on another device you enter them again. Turning it off writes the keys back into data.json."
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(plugin.settings.keysInSecretStorage === true).onChange(async (value) => {
+          const result = await plugin.setKeysInSecretStorage?.(value);
+          if (!result || !result.ok) {
+            toggle.setValue(plugin.settings.keysInSecretStorage === true);
+            setStatus("Key storage: could not change this setting.");
+            return;
+          }
+          this.display();
+        });
+      });
+  }
+
   private saveNow(): void {
     void this.plugin.saveSettings();
   }
@@ -656,6 +719,8 @@ export class GStackSettingTab extends PluginSettingTab {
         : "⚠ Security notice: API keys are stored in plaintext at .obsidian/plugins/ogstack/data.json inside your vault. Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the key — exclude this file if you share the vault.",
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
+
+    this.renderKeyStorage(containerEl);
 
     if (!isDesktop()) {
       containerEl.createEl("p", { cls: "setting-item-description gstack-cli-mobile-note", text: CLI_DESKTOP_NOTE });
@@ -984,6 +1049,18 @@ export class GStackSettingTab extends PluginSettingTab {
       text:
         "Replies appear in the chat window. Use Insert at cursor, Append or Copy on a reply to move it into a note. Only skills that set auto_insert: true in their SKILL.md write straight into the note, and those follow their own output: setting (inline at the cursor, or a new note).",
     });
+
+    new Setting(containerEl)
+      .setName("Auto-insert replies")
+      .setDesc(
+        "When ON, each finished reply is added to the note your chat is attached to without you pressing Insert or Append. When OFF (default), nothing is written to your notes until you choose Insert at cursor, Append or Copy on a reply."
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(settings.autoInsertReplies).onChange((value) => {
+          settings.autoInsertReplies = value;
+          this.saveNow();
+        });
+      });
 
     // --- Skills ---
     new Setting(containerEl).setName("Skills").setHeading();
