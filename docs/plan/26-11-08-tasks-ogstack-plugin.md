@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 11/125 done
+> Updated: 26-11-11 · 16/125 done
 
 # Tasks: ogstack plugin
 
@@ -32,9 +32,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] **(A20, P1)** Default Scout config fails silently on every skill run. Fix: pick a scout model per provider (or keep Scout off unless configured), cancel on timeout, show a one-time notice on failure.
 - [ ] **(A21, P1)** Scout can't rescue dropped notes and hides content it scores low. Fix: score candidates before the budget fill, then fill by final score. Hide content only when the budget requires it.
 - [ ] **(A22, P1)** `$` patterns in notes corrupt the skill prompt. Fix: use a function replacer `() => vaultStr`.
-- [ ] **(A23, P1)** Images/PDFs are read as text into context. Fix: restrict to `.md` (optionally canvas/txt).
+- [x] **(A23, P1)** Images/PDFs are read as text into context. Fix: restrict to `.md` (optionally canvas/txt).
 - [ ] **(A24, P1)** Many `[[mention]]` forms silently fail; no size cap or feedback. Fix: resolve with `metadataCache.getFirstLinkpathDest`, strip `#…`, enforce a budget, and show unresolved mentions in the UI.
-- [ ] **(A25, P1)** Context build reads up to 200 files before budgeting. Fix: sort by score, read lazily in order and stop at the budget, and check `stat.size` first.
+- [x] **(A25, P1)** Context build reads up to 200 files before budgeting. Fix: sort by score, read lazily in order and stop at the budget, and check `stat.size` first.
 - [ ] **(A26, P1)** Sticky agent chat is unusable on non-Claude providers. Fix: fall back to plain chat for that turn (or clear stickiness with a notice). Include `gemini-cli`.
 - [ ] **(A27, P1)** Slash-command arguments dropped; popup hijacks Enter. Fix: pass the remainder as the skill's user message and store the full text. Limit the popup to line start, and accept with Tab/arrow.
 - [ ] **(A28, P1)** UI gets stuck in "streaming" with input disabled. Fix: use a separate "busy" state reset in `finally`, and make `setDone` set "done".
@@ -74,9 +74,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A59, P2)** CLI transcript format and Codex output gaps.
 - [ ] **(A60, P2)** Only outgoing links are followed. Fix: add backlinks (invert `resolvedLinks`) and section extraction.
 - [ ] **(A61, P2)** Live editor text and selection are ignored. Fix: prefer the editor value, and add a `<selection>` block.
-- [ ] **(A62, P2)** Relevance scoring formula is weak.
-- [ ] **(A63, P2)** Context titles omit paths; framing is minimal.
-- [ ] **(A64, P2)** Token estimate is wrong for CJK/emoji.
+- [x] **(A62, P2)** Relevance scoring formula is weak.
+- [x] **(A63, P2)** Context titles omit paths; framing is minimal.
+- [x] **(A64, P2)** Token estimate is wrong for CJK/emoji.
 - [ ] **(A65, P2)** No prompt caching; agent loop cost grows quadratically. Fix: cache the system prompt and tools, cap cumulative tool output, show usage.
 - [ ] **(A66, P2)** Agent tool allow-list not enforced; inputs unvalidated. Fix: reject names outside the resolved list and require string `content`.
 - [x] **(A67, P2)** Retry policy is narrow.
