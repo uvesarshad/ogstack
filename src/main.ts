@@ -2,7 +2,7 @@ import { Notice, Plugin, requestUrl } from "obsidian";
 import { GETTING_STARTED_NOTE } from "./getting-started";
 import { BarChat } from "./bar-chat";
 import { ChatStore } from "./chat-store";
-import { DEFAULT_SETTINGS, GStackSettings, GStackSettingTab } from "./settings";
+import { DEFAULT_SETTINGS, GStackSettings, GStackSettingTab, migrateSettings } from "./settings";
 import { OgstackSidebarView, SIDEBAR_VIEW_TYPE } from "./sidebar-view";
 import { createSkillLoader, CUSTOM_SKILLS_FOLDER, Skill, SkillLoader } from "./skill-loader";
 import { runSkill } from "./skill-runner";
@@ -291,7 +291,7 @@ export default class GStackPlugin extends Plugin {
   }
 
   async loadSettings(): Promise<void> {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.settings = migrateSettings(await this.loadData());
   }
 
   async saveSettings(): Promise<void> {

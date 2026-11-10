@@ -16,6 +16,23 @@ export interface LLMRequest {
   userMessage?: string; // single-turn; ignored when messages is provided
   messages?: LLMMessage[]; // multi-turn conversation history
   model?: string;
+  // Contract fields (providers implement them in later work; all optional):
+  signal?: AbortSignal; // abort the in-flight request
+  maxOutputTokens?: number; // output cap; provider default when unset
+  onStop?: (info: StopInfo) => void; // called once when the stream ends
+  onUsage?: (u: UsageInfo) => void; // token usage when the provider reports it
+}
+
+export interface StopInfo {
+  reason: "complete" | "max_tokens" | "error" | "aborted" | "unknown";
+  message?: string;
+}
+
+export interface UsageInfo {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
 }
 
 export interface LLMProvider {

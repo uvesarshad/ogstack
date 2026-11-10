@@ -16,7 +16,14 @@ export interface ChatMessage {
   content: string;
   timestamp: number;
   toolCalls?: ToolCall[];
+  // Outcome of the turn. Absent on old files (treated as "ok").
+  status?: MessageStatus;
+  // Human-readable failure text for status "error" / "partial".
+  errorText?: string;
 }
+
+export type MessageStatus = "ok" | "error" | "partial" | "stopped";
+const MESSAGE_STATUSES: readonly string[] = ["ok", "error", "partial", "stopped"];
 
 export interface ChatSession {
   id: string;
@@ -29,11 +36,26 @@ export interface ChatSession {
   // using this skill (sticky until a new skill is run or the chat is reset).
   // Stored as a name so a later code refactor of skill IDs doesn't strand it.
   agentSkillName?: string;
+  // Skill the session was started with (display/bookkeeping, not stickiness).
+  skillName?: string;
+  // Note the session is bound to for context when it differs from notePath.
+  boundNotePath?: string;
+  // Vault paths the user @-mentioned in this session.
+  mentionedPaths?: string[];
+  // User-visible title; falls back to noteTitle when unset.
+  title?: string;
+  pinned?: boolean;
+  // When true the session context follows the active note.
+  followNote?: boolean;
 }
 
 const CHATS_FOLDER = "_agent/chats";
-const SCRATCH_NOTE_PATH = "__ogstack_scratch__";
+export const SCRATCH_NOTE_PATH = "__ogstack_scratch__";
 const MSG_DELIM_RX = /<!--\s*ogstack:msg\s+role=(user|assistant)\s+time=(\d+)\s*-->\r?\n?/g;
+// Optional per-message metadata comment written right after the msg header:
+//   <!-- ogstack:meta {"status":"error","errorText":"..."} -->
+// Older parsers see it as ordinary content comment; the msg delimiter regex is unchanged.
+const META_BLOCK_RX = /^<!--\s*ogstack:meta\s+(\{[^\r\n]*\})\s*-->\r?\n?/;
 const TOOLS_BLOCK_RX = /^<!--\s*ogstack:tools\r?\n([\s\S]*?)\r?\n-->\r?\n?/;
 const FM_RX = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 
@@ -130,6 +152,12 @@ export class ChatStore {
       await this.writeSessionFile(session);
       this.notify();
     }
+  }
+
+  // Messages to send back to the provider on the next turn: drops failed turns
+  // and empty assistant placeholders so they don't poison the history.
+  getMessagesForReplay(session: ChatSession): ChatMessage[] {
+    return getMessagesForReplay(session);
   }
 
   // Stick (or unstick) an agent skill on a session. Once stuck, free-text
@@ -267,7 +295,27 @@ export class ChatStore {
 
 // ── Serialization ─────────────────────────────────────────────────
 
-function serializeChat(session: ChatSession): string {
+export function getMessagesForReplay(session: ChatSession): ChatMessage[] {
+  return session.messages.filter((m) => {
+    const empty = !m.content || m.content.trim() === "";
+    if (m.status === "error") return false;
+    if (m.status === "partial" && empty) return false;
+    if (m.role === "assistant" && empty) return false;
+    return true;
+  });
+}
+
+function encodeMeta(m: ChatMessage): string {
+  const meta: Record<string, string> = {};
+  if (m.status) meta.status = m.status;
+  if (m.errorText) meta.errorText = m.errorText;
+  if (Object.keys(meta).length === 0) return "";
+  // Escape < and > so the JSON can never contain a comment terminator.
+  const json = JSON.stringify(meta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  return `<!-- ogstack:meta ${json} -->\n`;
+}
+
+export function serializeChat(session: ChatSession): string {
   const fmLines = [
     "---",
     "ogstack: chat",
@@ -277,6 +325,14 @@ function serializeChat(session: ChatSession): string {
     `createdAt: ${session.createdAt}`,
     `updatedAt: ${session.updatedAt}`,
     ...(session.agentSkillName ? [`agentSkillName: ${yamlScalar(session.agentSkillName)}`] : []),
+    ...(session.skillName ? [`skillName: ${yamlScalar(session.skillName)}`] : []),
+    ...(session.boundNotePath ? [`boundNotePath: ${yamlScalar(session.boundNotePath)}`] : []),
+    ...(session.mentionedPaths && session.mentionedPaths.length > 0
+      ? [`mentionedPaths: ${yamlScalar(JSON.stringify(session.mentionedPaths))}`]
+      : []),
+    ...(session.title ? [`title: ${yamlScalar(session.title)}`] : []),
+    ...(session.pinned ? ["pinned: true"] : []),
+    ...(session.followNote !== undefined ? [`followNote: ${session.followNote ? "true" : "false"}`] : []),
     "---",
     "",
   ];
@@ -286,13 +342,13 @@ function serializeChat(session: ChatSession): string {
       const tools = m.toolCalls && m.toolCalls.length > 0
         ? `<!-- ogstack:tools\n${JSON.stringify(m.toolCalls)}\n-->\n`
         : "";
-      return `${header}${tools}${m.content}\n`;
+      return `${header}${encodeMeta(m)}${tools}${m.content}\n`;
     })
     .join("\n");
   return fmLines.join("\n") + body;
 }
 
-function parseChatFile(content: string): ChatSession | null {
+export function parseChatFile(content: string): ChatSession | null {
   const fmMatch = content.match(FM_RX);
   if (!fmMatch) return null;
   const fmText = fmMatch[1];
@@ -316,7 +372,24 @@ function parseChatFile(content: string): ChatSession | null {
     let msgBody = (parts[i + 2] ?? "").replace(/[\r\n]+$/, "");
     if (role !== "user" && role !== "assistant") continue;
 
-    // Optional ogstack:tools block immediately after the msg header
+    // Optional ogstack:meta comment (status / errorText) right after the header
+    let status: MessageStatus | undefined;
+    let errorText: string | undefined;
+    const metaMatch = msgBody.match(META_BLOCK_RX);
+    if (metaMatch) {
+      try {
+        const parsed = JSON.parse(metaMatch[1]) as { status?: unknown; errorText?: unknown };
+        if (typeof parsed.status === "string" && MESSAGE_STATUSES.includes(parsed.status)) {
+          status = parsed.status as MessageStatus;
+        }
+        if (typeof parsed.errorText === "string") errorText = parsed.errorText;
+      } catch {
+        // ignore malformed meta block
+      }
+      msgBody = msgBody.slice(metaMatch[0].length);
+    }
+
+    // Optional ogstack:tools block immediately after the msg header / meta
     let toolCalls: ToolCall[] | undefined;
     const toolsMatch = msgBody.match(TOOLS_BLOCK_RX);
     if (toolsMatch) {
@@ -334,8 +407,20 @@ function parseChatFile(content: string): ChatSession | null {
       content: msgBody,
       timestamp: isNaN(time) ? Date.now() : time,
       ...(toolCalls ? { toolCalls } : {}),
+      ...(status ? { status } : {}),
+      ...(errorText ? { errorText } : {}),
     });
     if (i + 2 >= parts.length) break;
+  }
+
+  let mentionedPaths: string[] | undefined;
+  if (fm.mentionedPaths) {
+    try {
+      const parsed = JSON.parse(fm.mentionedPaths);
+      if (Array.isArray(parsed)) mentionedPaths = parsed.filter((x): x is string => typeof x === "string");
+    } catch {
+      // ignore malformed list
+    }
   }
 
   return {
@@ -346,6 +431,12 @@ function parseChatFile(content: string): ChatSession | null {
     updatedAt: parseInt(fm.updatedAt, 10) || Date.now(),
     messages,
     ...(fm.agentSkillName ? { agentSkillName: fm.agentSkillName } : {}),
+    ...(fm.skillName ? { skillName: fm.skillName } : {}),
+    ...(fm.boundNotePath ? { boundNotePath: fm.boundNotePath } : {}),
+    ...(mentionedPaths ? { mentionedPaths } : {}),
+    ...(fm.title ? { title: fm.title } : {}),
+    ...(fm.pinned === "true" ? { pinned: true } : {}),
+    ...(fm.followNote === "true" || fm.followNote === "false" ? { followNote: fm.followNote === "true" } : {}),
   };
 }
 
@@ -353,7 +444,12 @@ function yamlScalar(s: string): string {
   if (s === "") return '""';
   // Quote if it has YAML-special chars or leading/trailing whitespace
   if (/[:#"'\n\r]|^[\s\-?!&*|>%@`]|\s$/.test(s)) {
-    return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    return `"${s
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, "\\n")
+      .replace(/\r/g, "\\r")
+      .replace(/\t/g, "\\t")}"`;
   }
   return s;
 }

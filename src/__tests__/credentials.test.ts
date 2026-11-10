@@ -1,0 +1,102 @@
+import { describe, it, expect } from "vitest";
+import { DEFAULT_SETTINGS, GStackSettings } from "../settings";
+import {
+  PROVIDER_IDS,
+  isCliProvider,
+  isLocalOrCliProvider,
+  isCloudProvider,
+  isAgentCapableProvider,
+  getApiKey,
+  getModel,
+  hasCredentials,
+} from "../credentials";
+import { isLocalOrCliProvider as barIsLocalOrCli } from "../bar-chat";
+
+function s(over: Partial<GStackSettings> = {}): GStackSettings {
+  return { ...DEFAULT_SETTINGS, ...over };
+}
+
+describe("provider classification", () => {
+  it("lists all eight providers", () => {
+    expect([...PROVIDER_IDS].sort()).toEqual(
+      ["claude", "claude-cli", "codex-cli", "gemini", "gemini-cli", "grok", "ollama", "openai"]
+    );
+  });
+
+  it("classifies cli, local, cloud and agent providers", () => {
+    expect(PROVIDER_IDS.filter(isCliProvider)).toEqual(["claude-cli", "codex-cli", "gemini-cli"]);
+    expect(PROVIDER_IDS.filter(isCloudProvider)).toEqual(["claude", "openai", "gemini", "grok"]);
+    expect(PROVIDER_IDS.filter(isLocalOrCliProvider)).toEqual(["ollama", "claude-cli", "codex-cli", "gemini-cli"]);
+    expect(PROVIDER_IDS.filter(isAgentCapableProvider)).toEqual(["claude", "claude-cli", "gemini-cli"]);
+  });
+
+  it("every provider is exactly one of cloud or local/cli", () => {
+    for (const p of PROVIDER_IDS) expect(isCloudProvider(p)).toBe(!isLocalOrCliProvider(p));
+  });
+
+  it("matches the bar-chat definition of isLocalOrCliProvider", () => {
+    for (const p of [...PROVIDER_IDS, "nope"]) expect(isLocalOrCliProvider(p)).toBe(barIsLocalOrCli(p));
+  });
+});
+
+describe("getApiKey / getModel", () => {
+  it("prefers the per-provider entry", () => {
+    const st = s({ provider: "claude", apiKey: "legacy", apiKeys: { claude: "new" } });
+    expect(getApiKey(st)).toBe("new");
+  });
+
+  it("falls back to the legacy key only for the selected provider", () => {
+    const st = s({ provider: "claude", apiKey: "legacy" });
+    expect(getApiKey(st)).toBe("legacy");
+    expect(getApiKey(st, "claude")).toBe("legacy");
+    expect(getApiKey(st, "openai")).toBe("");
+    expect(getApiKey(st, "gemini")).toBe("");
+  });
+
+  it("an explicit empty entry suppresses the legacy fallback", () => {
+    const st = s({ provider: "claude", apiKey: "legacy", apiKeys: { claude: "" } });
+    expect(getApiKey(st)).toBe("");
+  });
+
+  it("never leaks one provider's key to another", () => {
+    const st = s({ provider: "openai", apiKey: "legacy", apiKeys: { claude: "ck" } });
+    expect(getApiKey(st, "claude")).toBe("ck");
+    expect(getApiKey(st, "openai")).toBe("legacy");
+    expect(getApiKey(st, "grok")).toBe("");
+  });
+
+  it("getModel follows the same rule and returns empty when unset", () => {
+    const st = s({ provider: "claude", model: "legacy-m", models: { openai: "gpt-x" } });
+    expect(getModel(st)).toBe("legacy-m");
+    expect(getModel(st, "openai")).toBe("gpt-x");
+    expect(getModel(st, "gemini")).toBe("");
+    expect(getModel(s())).toBe("");
+  });
+
+  it("tolerates settings missing the maps (old runtime data)", () => {
+    const st = { ...DEFAULT_SETTINGS, apiKeys: undefined, models: undefined } as unknown as GStackSettings;
+    expect(getApiKey(st)).toBe("");
+    expect(getModel(st)).toBe("");
+  });
+});
+
+describe("hasCredentials", () => {
+  it("is true for local and cli providers without a key", () => {
+    for (const p of ["ollama", "claude-cli", "codex-cli", "gemini-cli"] as const) {
+      expect(hasCredentials(s({ provider: p }))).toBe(true);
+    }
+  });
+
+  it("requires a non-empty key for cloud providers", () => {
+    expect(hasCredentials(s({ provider: "claude" }))).toBe(false);
+    expect(hasCredentials(s({ provider: "claude", apiKeys: { claude: "  " } }))).toBe(false);
+    expect(hasCredentials(s({ provider: "claude", apiKeys: { claude: "k" } }))).toBe(true);
+    expect(hasCredentials(s({ provider: "claude", apiKey: "legacy" }))).toBe(true);
+  });
+
+  it("checks the named provider, not the selected one", () => {
+    const st = s({ provider: "claude", apiKeys: { claude: "k" } });
+    expect(hasCredentials(st, "openai")).toBe(false);
+    expect(hasCredentials(st, "ollama")).toBe(true);
+  });
+});

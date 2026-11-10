@@ -1,6 +1,15 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { App } from "obsidian";
-import { ChatStore, ChatMessage, ToolCall } from "../chat-store";
+import {
+  ChatStore,
+  ChatMessage,
+  ChatSession,
+  ToolCall,
+  SCRATCH_NOTE_PATH,
+  serializeChat,
+  parseChatFile,
+  getMessagesForReplay,
+} from "../chat-store";
 
 // Minimal in-memory filesystem mock for the vault adapter so we can verify
 // what the ChatStore reads, writes, lists, and removes.
@@ -285,5 +294,160 @@ describe("ChatStore — migration from data.json", () => {
     expect(reloaded).toBeTruthy();
     expect(reloaded!.noteTitle).toBe('tricky title with "quotes"');
     expect(reloaded!.messages[0].content).toBe("line one\nline two\n\nline four");
+  });
+});
+
+function baseSession(over: Partial<ChatSession> = {}): ChatSession {
+  return {
+    id: "s1",
+    noteTitle: "idea",
+    notePath: "Notes/idea.md",
+    createdAt: 10,
+    updatedAt: 20,
+    messages: [],
+    ...over,
+  };
+}
+
+describe("chat-store — new contract fields", () => {
+  it("exports the shared scratch note path", () => {
+    expect(SCRATCH_NOTE_PATH).toBe("__ogstack_scratch__");
+  });
+
+  it("round-trips all new session fields", () => {
+    const s = baseSession({
+      skillName: "research",
+      boundNotePath: "Projects/a b.md",
+      mentionedPaths: ["A.md", 'Weird "name": x.md', "dir/C.md"],
+      title: "My chat",
+      pinned: true,
+      followNote: false,
+    });
+    const back = parseChatFile(serializeChat(s))!;
+    expect(back.skillName).toBe("research");
+    expect(back.boundNotePath).toBe("Projects/a b.md");
+    expect(back.mentionedPaths).toEqual(["A.md", 'Weird "name": x.md', "dir/C.md"]);
+    expect(back.title).toBe("My chat");
+    expect(back.pinned).toBe(true);
+    expect(back.followNote).toBe(false);
+  });
+
+  it("round-trips followNote true and omits unset fields", () => {
+    const back = parseChatFile(serializeChat(baseSession({ followNote: true })))!;
+    expect(back.followNote).toBe(true);
+    const plain = parseChatFile(serializeChat(baseSession()))!;
+    expect(plain).not.toHaveProperty("title");
+    expect(plain).not.toHaveProperty("pinned");
+    expect(plain).not.toHaveProperty("followNote");
+    expect(plain).not.toHaveProperty("mentionedPaths");
+  });
+
+  it("round-trips titles with colons, quotes, hashes, backslashes and newlines", () => {
+    for (const title of [
+      'Plan: "phase 1" # draft',
+      "it's a: test",
+      "back\\slash \\ end",
+      "two\nlines",
+      "  padded  ",
+      "true",
+    ]) {
+      const back = parseChatFile(serializeChat(baseSession({ title })))!;
+      expect(back.title).toBe(title);
+    }
+  });
+
+  it("round-trips message status and errorText, including hostile text", () => {
+    const messages: ChatMessage[] = [
+      { role: "user", content: "hi", timestamp: 1 },
+      { role: "assistant", content: "", timestamp: 2, status: "error", errorText: "429: rate --> limited <b>\n\"x\"" },
+      { role: "assistant", content: "half an ans", timestamp: 3, status: "partial", errorText: "cut off" },
+      { role: "assistant", content: "stopped here", timestamp: 4, status: "stopped" },
+      { role: "assistant", content: "fine", timestamp: 5, status: "ok" },
+      { role: "assistant", content: "legacy", timestamp: 6 },
+    ];
+    const back = parseChatFile(serializeChat(baseSession({ messages })))!;
+    expect(back.messages).toEqual(messages);
+  });
+
+  it("keeps tool calls working alongside status", () => {
+    const toolCalls: ToolCall[] = [{ name: "read_note", input: { path: "x" }, output: "o", isError: false }];
+    const messages: ChatMessage[] = [
+      { role: "assistant", content: "done", timestamp: 1, toolCalls, status: "partial", errorText: "e" },
+    ];
+    const back = parseChatFile(serializeChat(baseSession({ messages })))!;
+    expect(back.messages[0]).toEqual(messages[0]);
+  });
+
+  it("parses old-format files that lack every new field", () => {
+    const old = [
+      "---",
+      "ogstack: chat",
+      "id: old-1",
+      "notePath: a.md",
+      "noteTitle: a",
+      "createdAt: 5",
+      "updatedAt: 6",
+      "agentSkillName: research",
+      "---",
+      "",
+      "<!-- ogstack:msg role=user time=5 -->",
+      "hello",
+      "",
+      "<!-- ogstack:msg role=assistant time=6 -->",
+      "world",
+      "",
+    ].join("\n");
+    const s = parseChatFile(old)!;
+    expect(s.id).toBe("old-1");
+    expect(s.agentSkillName).toBe("research");
+    expect(s.messages.map((m) => m.content)).toEqual(["hello", "world"]);
+    expect(s.messages[0].status).toBeUndefined();
+    expect(s.title).toBeUndefined();
+  });
+
+  it("ignores an unknown status value and malformed meta", () => {
+    const text = [
+      "---", "ogstack: chat", "id: x", "---", "",
+      "<!-- ogstack:msg role=assistant time=1 -->",
+      '<!-- ogstack:meta {"status":"bogus"} -->',
+      "body",
+      "",
+    ].join("\n");
+    const m = parseChatFile(text)!.messages[0];
+    expect(m.status).toBeUndefined();
+    expect(m.content).toBe("body");
+  });
+
+  it("getMessagesForReplay drops errors and empty assistant turns", () => {
+    const messages: ChatMessage[] = [
+      { role: "user", content: "q1", timestamp: 1 },
+      { role: "assistant", content: "bad", timestamp: 2, status: "error" },
+      { role: "assistant", content: "", timestamp: 3, status: "partial" },
+      { role: "assistant", content: "   \n", timestamp: 4 },
+      { role: "assistant", content: "partial but useful", timestamp: 5, status: "partial" },
+      { role: "assistant", content: "stopped text", timestamp: 6, status: "stopped" },
+      { role: "user", content: "q2", timestamp: 7 },
+      { role: "assistant", content: "ok", timestamp: 8, status: "ok" },
+    ];
+    const s = baseSession({ messages });
+    expect(getMessagesForReplay(s).map((m) => m.timestamp)).toEqual([1, 5, 6, 7, 8]);
+    expect(messages).toHaveLength(8); // not mutated
+  });
+
+  it("ChatStore persists new fields through disk", async () => {
+    const adapter = new InMemoryAdapter();
+    const plugin = makePlugin(adapter);
+    const P = plugin as unknown as ConstructorParameters<typeof ChatStore>[0];
+    const store = new ChatStore(P);
+    await store.load();
+    const session = await store.createSession("n.md", "n");
+    session.title = "Hello: world";
+    session.pinned = true;
+    await store.addMessage(session.id, "user", "q");
+    const store2 = new ChatStore(P);
+    await store2.load();
+    const back = store2.getSession(session.id)!;
+    expect(back.title).toBe("Hello: world");
+    expect(back.pinned).toBe(true);
   });
 });

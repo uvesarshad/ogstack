@@ -14,8 +14,30 @@ export type ProviderId =
 
 export interface GStackSettings {
   provider: ProviderId;
+  /** @deprecated Read-only migration source. Use `apiKeys` via getApiKey() in credentials.ts. */
   apiKey: string;
+  /** @deprecated Read-only migration source. Use `models` via getModel() in credentials.ts. */
   model: string;
+  // Per-provider credentials and model overrides (A34). Keys are provider ids.
+  apiKeys: Partial<Record<ProviderId, string>>;
+  models: Partial<Record<ProviderId, string>>;
+  // Folders whose notes are never sent to a provider, and a frontmatter key
+  // (e.g. `private: true`) that excludes a single note (A32).
+  excludeFolders: string[];
+  excludeFrontmatterKey: string;
+  // When non-empty, agent write tools may only touch these vault folders.
+  allowedWriteFolders: string[];
+  // Output token cap sent to providers that support one (A30).
+  maxOutputTokens: number;
+  hasSeenWelcome: boolean;
+  // True once the bundled gstack skills were written; stops re-seeding (A33).
+  gstackSkillsWritten: boolean;
+  // True once the user accepted the "notes are sent to a cloud provider" notice (A32).
+  cloudDisclosureAccepted: boolean;
+  // Which key sends a message in the bar/sidebar input.
+  sendKey: "enter" | "mod-enter";
+  // Names of skills the user switched off.
+  disabledSkills: string[];
   ollamaHost: string;
   maxTokens: number;
   outputMode: "inline" | "new-note";
@@ -55,7 +77,50 @@ export const DEFAULT_SETTINGS: GStackSettings = {
   compactionThreshold: 8000,
   cliPath: "",
   allowAgentWrites: false,
+  apiKeys: {},
+  models: {},
+  excludeFolders: [],
+  excludeFrontmatterKey: "private",
+  allowedWriteFolders: [],
+  maxOutputTokens: 8192,
+  hasSeenWelcome: false,
+  gstackSkillsWritten: false,
+  cloudDisclosureAccepted: false,
+  sendKey: "enter",
+  disabledSkills: [],
 };
+
+function stringMap(v: unknown): Partial<Record<ProviderId, string>> {
+  const out: Partial<Record<ProviderId, string>> = {};
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof val === "string") out[k as ProviderId] = val;
+    }
+  }
+  return out;
+}
+
+// Merge saved data over DEFAULT_SETTINGS and seed the per-provider maps from the
+// legacy single apiKey/model. The legacy value only ever seeds the saved
+// `provider`; it is never copied to another provider. Idempotent.
+export function migrateSettings(raw: Partial<GStackSettings> | null | undefined): GStackSettings {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Partial<GStackSettings>;
+  const merged: GStackSettings = { ...DEFAULT_SETTINGS, ...src };
+  merged.apiKeys = stringMap(src.apiKeys);
+  merged.models = stringMap(src.models);
+  merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
+  merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
+  merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
+
+  const provider = merged.provider;
+  if (merged.apiKeys[provider] === undefined && typeof merged.apiKey === "string" && merged.apiKey) {
+    merged.apiKeys[provider] = merged.apiKey;
+  }
+  if (merged.models[provider] === undefined && typeof merged.model === "string" && merged.model) {
+    merged.models[provider] = merged.model;
+  }
+  return merged;
+}
 
 const PROVIDER_LABELS: Record<ProviderId, string> = {
   claude: "Claude (API key)",

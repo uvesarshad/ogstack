@@ -3222,9 +3222,11 @@ function parseQuoted(s, quote) {
 }
 
 // src/chat-store.ts
+var MESSAGE_STATUSES = ["ok", "error", "partial", "stopped"];
 var CHATS_FOLDER = "_agent/chats";
 var SCRATCH_NOTE_PATH2 = "__ogstack_scratch__";
 var MSG_DELIM_RX = /<!--\s*ogstack:msg\s+role=(user|assistant)\s+time=(\d+)\s*-->\r?\n?/g;
+var META_BLOCK_RX = /^<!--\s*ogstack:meta\s+(\{[^\r\n]*\})\s*-->\r?\n?/;
 var TOOLS_BLOCK_RX = /^<!--\s*ogstack:tools\r?\n([\s\S]*?)\r?\n-->\r?\n?/;
 var FM_RX = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/;
 var ChatStore = class {
@@ -3306,6 +3308,11 @@ var ChatStore = class {
       await this.writeSessionFile(session);
       this.notify();
     }
+  }
+  // Messages to send back to the provider on the next turn: drops failed turns
+  // and empty assistant placeholders so they don't poison the history.
+  getMessagesForReplay(session) {
+    return getMessagesForReplay(session);
   }
   // Stick (or unstick) an agent skill on a session. Once stuck, free-text
   // follow-ups continue the agent loop with this skill until cleared or a new
@@ -3433,6 +3440,30 @@ var ChatStore = class {
     }
   }
 };
+function getMessagesForReplay(session) {
+  return session.messages.filter((m) => {
+    const empty = !m.content || m.content.trim() === "";
+    if (m.status === "error")
+      return false;
+    if (m.status === "partial" && empty)
+      return false;
+    if (m.role === "assistant" && empty)
+      return false;
+    return true;
+  });
+}
+function encodeMeta(m) {
+  const meta = {};
+  if (m.status)
+    meta.status = m.status;
+  if (m.errorText)
+    meta.errorText = m.errorText;
+  if (Object.keys(meta).length === 0)
+    return "";
+  const json = JSON.stringify(meta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+  return `<!-- ogstack:meta ${json} -->
+`;
+}
 function serializeChat(session) {
   const fmLines = [
     "---",
@@ -3443,6 +3474,12 @@ function serializeChat(session) {
     `createdAt: ${session.createdAt}`,
     `updatedAt: ${session.updatedAt}`,
     ...session.agentSkillName ? [`agentSkillName: ${yamlScalar(session.agentSkillName)}`] : [],
+    ...session.skillName ? [`skillName: ${yamlScalar(session.skillName)}`] : [],
+    ...session.boundNotePath ? [`boundNotePath: ${yamlScalar(session.boundNotePath)}`] : [],
+    ...session.mentionedPaths && session.mentionedPaths.length > 0 ? [`mentionedPaths: ${yamlScalar(JSON.stringify(session.mentionedPaths))}`] : [],
+    ...session.title ? [`title: ${yamlScalar(session.title)}`] : [],
+    ...session.pinned ? ["pinned: true"] : [],
+    ...session.followNote !== void 0 ? [`followNote: ${session.followNote ? "true" : "false"}`] : [],
     "---",
     ""
   ];
@@ -3453,7 +3490,7 @@ function serializeChat(session) {
 ${JSON.stringify(m.toolCalls)}
 -->
 ` : "";
-    return `${header}${tools}${m.content}
+    return `${header}${encodeMeta(m)}${tools}${m.content}
 `;
   }).join("\n");
   return fmLines.join("\n") + body;
@@ -3478,6 +3515,21 @@ function parseChatFile(content) {
     let msgBody = ((_a = parts[i + 2]) != null ? _a : "").replace(/[\r\n]+$/, "");
     if (role !== "user" && role !== "assistant")
       continue;
+    let status;
+    let errorText;
+    const metaMatch = msgBody.match(META_BLOCK_RX);
+    if (metaMatch) {
+      try {
+        const parsed = JSON.parse(metaMatch[1]);
+        if (typeof parsed.status === "string" && MESSAGE_STATUSES.includes(parsed.status)) {
+          status = parsed.status;
+        }
+        if (typeof parsed.errorText === "string")
+          errorText = parsed.errorText;
+      } catch (e) {
+      }
+      msgBody = msgBody.slice(metaMatch[0].length);
+    }
     let toolCalls;
     const toolsMatch = msgBody.match(TOOLS_BLOCK_RX);
     if (toolsMatch) {
@@ -3493,10 +3545,21 @@ function parseChatFile(content) {
       role,
       content: msgBody,
       timestamp: isNaN(time) ? Date.now() : time,
-      ...toolCalls ? { toolCalls } : {}
+      ...toolCalls ? { toolCalls } : {},
+      ...status ? { status } : {},
+      ...errorText ? { errorText } : {}
     });
     if (i + 2 >= parts.length)
       break;
+  }
+  let mentionedPaths;
+  if (fm.mentionedPaths) {
+    try {
+      const parsed = JSON.parse(fm.mentionedPaths);
+      if (Array.isArray(parsed))
+        mentionedPaths = parsed.filter((x) => typeof x === "string");
+    } catch (e) {
+    }
   }
   return {
     id: fm.id,
@@ -3505,14 +3568,20 @@ function parseChatFile(content) {
     createdAt: parseInt(fm.createdAt, 10) || Date.now(),
     updatedAt: parseInt(fm.updatedAt, 10) || Date.now(),
     messages,
-    ...fm.agentSkillName ? { agentSkillName: fm.agentSkillName } : {}
+    ...fm.agentSkillName ? { agentSkillName: fm.agentSkillName } : {},
+    ...fm.skillName ? { skillName: fm.skillName } : {},
+    ...fm.boundNotePath ? { boundNotePath: fm.boundNotePath } : {},
+    ...mentionedPaths ? { mentionedPaths } : {},
+    ...fm.title ? { title: fm.title } : {},
+    ...fm.pinned === "true" ? { pinned: true } : {},
+    ...fm.followNote === "true" || fm.followNote === "false" ? { followNote: fm.followNote === "true" } : {}
   };
 }
 function yamlScalar(s) {
   if (s === "")
     return '""';
   if (/[:#"'\n\r]|^[\s\-?!&*|>%@`]|\s$/.test(s)) {
-    return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+    return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n").replace(/\r/g, "\\r").replace(/\t/g, "\\t")}"`;
   }
   return s;
 }
@@ -3544,8 +3613,46 @@ var DEFAULT_SETTINGS = {
   contextDecayDays: 14,
   compactionThreshold: 8e3,
   cliPath: "",
-  allowAgentWrites: false
+  allowAgentWrites: false,
+  apiKeys: {},
+  models: {},
+  excludeFolders: [],
+  excludeFrontmatterKey: "private",
+  allowedWriteFolders: [],
+  maxOutputTokens: 8192,
+  hasSeenWelcome: false,
+  gstackSkillsWritten: false,
+  cloudDisclosureAccepted: false,
+  sendKey: "enter",
+  disabledSkills: []
 };
+function stringMap(v) {
+  const out = {};
+  if (v && typeof v === "object" && !Array.isArray(v)) {
+    for (const [k, val] of Object.entries(v)) {
+      if (typeof val === "string")
+        out[k] = val;
+    }
+  }
+  return out;
+}
+function migrateSettings(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const merged = { ...DEFAULT_SETTINGS, ...src };
+  merged.apiKeys = stringMap(src.apiKeys);
+  merged.models = stringMap(src.models);
+  merged.excludeFolders = Array.isArray(src.excludeFolders) ? [...src.excludeFolders] : [];
+  merged.allowedWriteFolders = Array.isArray(src.allowedWriteFolders) ? [...src.allowedWriteFolders] : [];
+  merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
+  const provider = merged.provider;
+  if (merged.apiKeys[provider] === void 0 && typeof merged.apiKey === "string" && merged.apiKey) {
+    merged.apiKeys[provider] = merged.apiKey;
+  }
+  if (merged.models[provider] === void 0 && typeof merged.model === "string" && merged.model) {
+    merged.models[provider] = merged.model;
+  }
+  return merged;
+}
 var PROVIDER_LABELS = {
   claude: "Claude (API key)",
   openai: "OpenAI (API key)",
@@ -5503,7 +5610,7 @@ var GStackPlugin = class extends import_obsidian12.Plugin {
     }
   }
   async loadSettings() {
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.settings = migrateSettings(await this.loadData());
   }
   async saveSettings() {
     var _a;
