@@ -1,5 +1,5 @@
 > Source audit: [26-11-08-audit-ogstack-plugin](./26-11-08-audit-ogstack-plugin.md)
-> Updated: 26-11-11 · 39/125 done
+> Updated: 26-11-11 · 45/125 done
 
 # Tasks: ogstack plugin
 
@@ -55,15 +55,15 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A43, P1)** Output-mode setting ignored; README promises in-note streaming. Fix: either honour `output` in the chat flow, or fix the copy and hide the setting.
 - [ ] **(A44, P1)** "Open in sidebar" doesn't open the chat. Fix: reuse the existing leaf, open the session there, and hide the bar.
 - [ ] **(A45, P1)** Past-chat management is thin; floating bar has none. Fix: auto-title from the first user message (editable), add search/filter, strip tags in previews, and add an undo toast.
-- [ ] **(A46, P1)** Manage-skills can't see nested (incl. auto-installed) skills. Fix: recurse to the loader's depth, group by source, add enable/disable, and use a single render function.
-- [ ] **(A47, P1)** Import modal: silent overwrite, unbounded scan. Fix: confirm before overwrite, cap with a Cancel button, preview declared tools, and show a live count.
+- [x] **(A46, P1)** Manage-skills can't see nested (incl. auto-installed) skills. Fix: recurse to the loader's depth, group by source, add enable/disable, and use a single render function.
+- [x] **(A47, P1)** Import modal: silent overwrite, unbounded scan. Fix: confirm before overwrite, cap with a Cancel button, preview declared tools, and show a live count.
 - [x] **(A48, P1)** First launch silently installs ~50 skills from unpinned GitHub. Fix: make install opt-in, pin to a commit SHA with a manifest, or drop it.
 - [ ] **(A49, P1)** Prompt-injection exfiltration via rendered images. Fix: neutralize remote image/link targets in assistant output, and add excluded folders for tools and context.
 - [ ] **(A50, P1)** Agent write tools accept any path. Fix: allow writes only to configured folders and `.md` files; reject `..`, dot and `_agent` paths; add a diff confirmation and a snapshot.
 - [x] **(A51, P1)** CLI providers bypass the write gate. Fix: pass explicit read-only permission flags per CLI, scrub the environment, and document the boundary.
 - [x] **(A52, P1)** CLI provider: exit race, no timeout, can't cancel, stdin crash. Fix: finish on `close`, add a timeout plus kill on abort, attach a stdin error handler, and surface exit codes.
 - [x] **(A53, P1)** CLI path validator rejects spaces and Windows paths. Fix: validate only NUL/newline/length, and run `.cmd` via `cmd.exe /d /s /c` with escaped arguments.
-- [ ] **(A54, P1)** YAML parser mis-reads `>-`, `|-` and list comments. Fix: accept `[|>][+-]?\d*`, strip comments in list items, and warn when the tool list resolves to empty.
+- [x] **(A54, P1)** YAML parser mis-reads `>-`, `|-` and list comments. Fix: accept `[|>][+-]?\d*`, strip comments in list items, and warn when the tool list resolves to empty.
 - [x] **(A55, P1)** Release workflow and docs disagree; changelog claims false. Fix: pick one tag style, add typecheck and a version-sync check to the release job, and correct the changelog.
 
 ## P2 · nice to have
@@ -85,9 +85,9 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [x] **(A70, P2)** API keys stored in plaintext; saved per keystroke. Fix: use secret storage when available, and debounce saves.
 - [x] **(A71, P2)** Stream-parser edge cases, copy-pasted five times. Fix: one shared reader with signal, idle timeout and error events.
 - [x] **(A72, P2)** `search_vault` / `list_notes` scale limits. Fix: use Obsidian's search/metadata index, sort by recency, paginate.
-- [ ] **(A73, P2)** Any vault rename reloads all skills.
+- [x] **(A73, P2)** Any vault rename reloads all skills.
 - [x] **(A74, P2)** Startup does too much before layout is ready.
-- [ ] **(A75, P2)** Skill loader edge cases; `innerHTML` with skill names.
+- [x] **(A75, P2)** Skill loader edge cases; `innerHTML` with skill names.
 - [x] **(A76, P2)** Unknown provider value crashes the chat.
 - [ ] **(A77, P2)** Markdown renderer component never loaded/unloaded.
 - [ ] **(A78, P2)** Insert/Append navigates away from what you were reading.
@@ -115,7 +115,7 @@ Tasks are in severity order. `[live]` marks items that need a check in a running
 - [ ] Backlink-, tag- and folder-aware candidate notes. New agent tools: `get_backlinks`, `get_outgoing_links`, `get_tags`.
 - [ ] Exclude-folders / `private: true` frontmatter honoured by context, mentions and agent tools, plus a one-time disclosure for cloud providers.
 - [ ] Approval UX for agent writes: diff preview, per-folder allow list, automatic snapshot/undo, full tool-call inspector.
-- [ ] "Lint my skills" command: YAML issues, missing `{{VAULT_CONTEXT}}`, unknown tools, name collisions.
+- [x] "Lint my skills" command: YAML issues, missing `{{VAULT_CONTEXT}}`, unknown tools, name collisions.
 - [ ] Provider health panel: list available models per provider (`/api/tags` for Ollama), show which model Scout will use, estimate tokens vs context window.
 - [ ] First-run checklist (add key → test → open chat) in the sidebar empty state, instead of a one-shot modal.
 - [ ] Rebuild note context per turn (or on note modify), cached by note mtime.

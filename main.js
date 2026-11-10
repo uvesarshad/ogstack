@@ -32,7 +32,7 @@ __export(main_exports, {
   writeGstackSkills: () => writeGstackSkills
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian15 = require("obsidian");
+var import_obsidian16 = require("obsidian");
 
 // src/getting-started.ts
 var GETTING_STARTED_NOTE = `# Welcome to ogstack \u2726
@@ -5673,11 +5673,12 @@ function parseYamlFrontmatter(input) {
     if (Object.prototype.hasOwnProperty.call(out, key))
       return null;
     const rawValue = trimmedFull.slice(colonIdx + 1).trim();
-    if (rawValue === "|" || rawValue === ">") {
-      const folded = rawValue === ">";
+    const header = parseBlockHeader(rawValue);
+    if (header) {
+      const folded = header.folded;
       i++;
       const collected = [];
-      let baseIndent = -1;
+      let baseIndent = header.indent > 0 ? header.indent : -1;
       while (i < lines.length) {
         const ln = lines[i];
         if (ln.trim() === "") {
@@ -5695,9 +5696,35 @@ function parseYamlFrontmatter(input) {
         collected.push(ln.slice(baseIndent));
         i++;
       }
-      while (collected.length && collected[collected.length - 1] === "")
+      let trailing = 0;
+      while (collected.length && collected[collected.length - 1] === "") {
         collected.pop();
-      out[key] = folded ? collected.join(" ").replace(/\s+/g, " ").trim() : collected.join("\n");
+        trailing++;
+      }
+      let text = folded ? collected.join(" ").replace(/\s+/g, " ").trim() : collected.join("\n");
+      if (header.chomp === "keep" && collected.length > 0)
+        text += "\n".repeat(trailing + 1);
+      out[key] = text;
+      continue;
+    }
+    if (rawValue.startsWith("[") && !flowClosed(rawValue)) {
+      let acc = rawValue;
+      i++;
+      let closed = false;
+      while (i < lines.length) {
+        const piece = stripTrailingComment(lines[i]).trim();
+        i++;
+        if (piece === "")
+          continue;
+        acc += " " + piece;
+        if (flowClosed(acc)) {
+          closed = true;
+          break;
+        }
+      }
+      if (!closed)
+        return null;
+      out[key] = normalizeFlowList(acc);
       continue;
     }
     if (rawValue === "") {
@@ -5712,9 +5739,9 @@ function parseYamlFrontmatter(input) {
         }
         if (!/^\s/.test(ln))
           break;
-        const m = ln.trim().match(/^-\s*(.*)$/);
+        const m = stripTrailingComment(ln).trim().match(/^-\s*(.*)$/);
         if (m) {
-          let v = m[1];
+          let v = m[1].trim();
           if (v.startsWith('"') && v.endsWith('"') || v.startsWith("'") && v.endsWith("'")) {
             v = v.slice(1, -1);
           }
@@ -5809,6 +5836,48 @@ function parseQuoted(s, quote) {
     }
   }
   return out;
+}
+function parseBlockHeader(raw) {
+  var _a, _b;
+  const m = raw.match(/^([|>])(?:([+-])(\d?)|(\d)([+-]?))?$/);
+  if (!m)
+    return null;
+  const chompCh = (_b = (_a = m[2]) != null ? _a : m[5]) != null ? _b : "";
+  const digit = m[3] || m[4] || "";
+  return {
+    folded: m[1] === ">",
+    chomp: chompCh === "+" ? "keep" : chompCh === "-" ? "strip" : "clip",
+    indent: digit ? parseInt(digit, 10) : 0
+  };
+}
+function flowClosed(text) {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\" && inDouble) {
+      i++;
+      continue;
+    }
+    if (c === "'" && !inDouble)
+      inSingle = !inSingle;
+    else if (c === '"' && !inSingle)
+      inDouble = !inDouble;
+    else if (!inSingle && !inDouble) {
+      if (c === "[")
+        depth++;
+      else if (c === "]") {
+        depth--;
+        if (depth === 0)
+          return true;
+      }
+    }
+  }
+  return false;
+}
+function normalizeFlowList(text) {
+  return text.replace(/\s+/g, " ").replace(/\[\s+/g, "[").replace(/,\s*\]/g, "]").replace(/\s+\]/g, "]").trim();
 }
 
 // src/chat-store.ts
@@ -6742,169 +6811,53 @@ var import_obsidian9 = require("obsidian");
 
 // src/floating-input.ts
 var FloatingInput = class {
-  constructor(config) {
-    this.inputWrap = null;
-    this.inputEl = null;
-    this.suggestEl = null;
-    this.selectedIdx = -1;
-    this.filteredSkills = [];
+  constructor(_config = { mode: "progress" }) {
     this.hideTimer = null;
-    this.onSkillRun = null;
-    var _a;
     this.wrap = document.createElement("div");
-    this.wrap.className = config.mode === "input" ? "gstack-fi-backdrop" : "gstack-fi-progress-wrap";
-    if (config.mode === "input") {
-      this.onSkillRun = config.onSkillRun;
-      this.wrap.addEventListener("click", (e) => {
-        if (e.target === this.wrap)
-          config.onClose();
-      });
-    }
+    this.wrap.className = "gstack-fi-progress-wrap";
     this.panel = document.createElement("div");
     this.panel.className = "gstack-fi-panel";
     this.wrap.appendChild(this.panel);
-    if (config.mode === "input") {
-      this.buildInputUI(config);
-    }
     this.statusEl = document.createElement("div");
     this.statusEl.className = "gstack-fi-status";
     this.statusEl.style.display = "none";
     this.panel.appendChild(this.statusEl);
     document.body.appendChild(this.wrap);
-    if (config.mode === "input") {
-      this.renderSuggestions([...config.skills.values()].slice(0, 6));
-      (_a = this.inputEl) == null ? void 0 : _a.focus();
-    }
   }
-  buildInputUI(config) {
-    this.inputWrap = document.createElement("div");
-    this.inputWrap.className = "gstack-fi-input-wrap";
-    const icon = document.createElement("span");
-    icon.className = "gstack-fi-icon";
-    icon.textContent = "\u2726";
-    this.inputWrap.appendChild(icon);
-    this.inputEl = document.createElement("input");
-    this.inputEl.className = "gstack-fi-input";
-    this.inputEl.type = "text";
-    this.inputEl.placeholder = "Ask ogstack or type /command\u2026";
-    this.inputEl.addEventListener("input", () => this.onInput(config));
-    this.inputEl.addEventListener("keydown", (e) => this.onKeydown(e, config));
-    this.inputWrap.appendChild(this.inputEl);
-    const esc = document.createElement("kbd");
-    esc.className = "gstack-fi-esc";
-    esc.textContent = "esc";
-    this.inputWrap.appendChild(esc);
-    this.panel.appendChild(this.inputWrap);
-    this.suggestEl = document.createElement("div");
-    this.suggestEl.className = "gstack-fi-suggestions";
-    this.panel.appendChild(this.suggestEl);
-  }
-  onInput(config) {
-    var _a, _b;
-    const val = (_b = (_a = this.inputEl) == null ? void 0 : _a.value) != null ? _b : "";
-    if (val.startsWith("/")) {
-      const q = val.slice(1).toLowerCase();
-      const matched = [...config.skills.values()].filter(
-        (s) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q)
-      );
-      this.renderSuggestions(matched);
-    } else {
-      this.renderSuggestions([]);
+  render(cls, iconClass, icon, message) {
+    this.statusEl.className = cls;
+    this.statusEl.replaceChildren();
+    if (iconClass !== null) {
+      const el = document.createElement("span");
+      el.className = iconClass;
+      if (icon)
+        el.textContent = icon;
+      this.statusEl.appendChild(el);
     }
-    this.selectedIdx = -1;
-  }
-  onKeydown(e, config) {
-    var _a, _b;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      config.onClose();
-      return;
-    }
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      this.selectedIdx = Math.min(this.selectedIdx + 1, this.filteredSkills.length - 1);
-      this.updateSelection();
-      return;
-    }
-    if (e.key === "ArrowUp") {
-      e.preventDefault();
-      this.selectedIdx = Math.max(this.selectedIdx - 1, -1);
-      this.updateSelection();
-      return;
-    }
-    if (e.key === "Enter") {
-      e.preventDefault();
-      const val = (_b = (_a = this.inputEl) == null ? void 0 : _a.value.trim()) != null ? _b : "";
-      if (this.selectedIdx >= 0 && this.filteredSkills[this.selectedIdx]) {
-        config.onSkillRun(this.filteredSkills[this.selectedIdx]);
-      } else if (val.startsWith("/")) {
-        const skill = config.skills.get(val.slice(1));
-        if (skill)
-          config.onSkillRun(skill);
-      } else if (val) {
-        config.onFreeQuery(val);
-      }
-    }
-  }
-  renderSuggestions(skills) {
-    if (!this.suggestEl)
-      return;
-    this.filteredSkills = skills;
-    this.suggestEl.innerHTML = "";
-    if (skills.length === 0) {
-      this.suggestEl.classList.remove("visible");
-      return;
-    }
-    this.suggestEl.classList.add("visible");
-    skills.forEach((skill, i) => {
-      const item = document.createElement("div");
-      item.className = "gstack-fi-suggest-item" + (i === this.selectedIdx ? " selected" : "");
-      const name = document.createElement("span");
-      name.className = "gstack-fi-suggest-name";
-      name.textContent = `/${skill.name}`;
-      const desc = document.createElement("span");
-      desc.className = "gstack-fi-suggest-desc";
-      desc.textContent = skill.description;
-      item.appendChild(name);
-      item.appendChild(desc);
-      item.addEventListener("mouseenter", () => {
-        this.selectedIdx = i;
-        this.updateSelection();
-      });
-      item.addEventListener("click", () => {
-        var _a;
-        return (_a = this.onSkillRun) == null ? void 0 : _a.call(this, skill);
-      });
-      this.suggestEl.appendChild(item);
-    });
-  }
-  updateSelection() {
-    var _a;
-    (_a = this.suggestEl) == null ? void 0 : _a.querySelectorAll(".gstack-fi-suggest-item").forEach((el, i) => {
-      el.classList.toggle("selected", i === this.selectedIdx);
-    });
+    const text = document.createElement("span");
+    text.textContent = message;
+    this.statusEl.appendChild(text);
   }
   setRunning(message) {
     if (this.hideTimer) {
       clearTimeout(this.hideTimer);
       this.hideTimer = null;
     }
-    if (this.inputWrap)
-      this.inputWrap.style.display = "none";
-    if (this.suggestEl)
-      this.suggestEl.classList.remove("visible");
     this.statusEl.style.display = "flex";
     this.statusEl.className = "gstack-fi-status loading";
-    this.statusEl.innerHTML = `<div class="gstack-fi-spinner"></div><span>${message}</span>`;
+    this.statusEl.replaceChildren();
+    const spinner = document.createElement("div");
+    spinner.className = "gstack-fi-spinner";
+    const text = document.createElement("span");
+    text.textContent = message;
+    this.statusEl.append(spinner, text);
   }
   setDone(message = "done \u2713") {
-    this.statusEl.className = "gstack-fi-status done";
-    this.statusEl.innerHTML = `<span class="gstack-fi-check">\u2713</span><span>${message}</span>`;
+    this.render("gstack-fi-status done", "gstack-fi-check", "\u2713", message);
     this.hideTimer = setTimeout(() => this.destroy(), 2e3);
   }
   setError(message) {
-    this.statusEl.className = "gstack-fi-status error";
-    this.statusEl.innerHTML = `<span class="gstack-fi-x">\u2715</span><span>${message}</span>`;
+    this.render("gstack-fi-status error", "gstack-fi-x", "\u2715", message);
     this.wrap.addEventListener("click", () => this.destroy(), { once: true });
     this.hideTimer = setTimeout(() => this.destroy(), 5e3);
   }
@@ -8301,11 +8254,43 @@ Rules:
 ];
 
 // src/skill-loader.ts
+var SKILL_NAME_RX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
+function isSafeSkillName(name) {
+  return typeof name === "string" && SKILL_NAME_RX.test(name);
+}
+var MAX_DEPTH_CEILING2 = 5;
+var MAX_TOKENS_CEILING = 2e5;
+var MAX_OUTPUT_TOKENS_CEILING = 64e3;
+function unknownToolNames(skill) {
+  var _a;
+  return ((_a = skill.allowedTools) != null ? _a : []).filter((n) => !Object.prototype.hasOwnProperty.call(VAULT_TOOLS, n));
+}
+function hasEmptyToolSet(skill) {
+  const list = skill.allowedTools;
+  return !!list && list.length > 0 && unknownToolNames(skill).length === list.length;
+}
+var FRONTMATTER_RX = /^﻿?---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$))([\s\S]*)$/;
+function diagnoseFrontmatter(content) {
+  var _a;
+  const match = content.match(FRONTMATTER_RX);
+  if (!match)
+    return ["no-frontmatter"];
+  const parsed = parseYamlFrontmatter((_a = match[1]) != null ? _a : "");
+  if (!parsed)
+    return ["invalid-yaml"];
+  const problems = [];
+  if (!parsed.name)
+    problems.push("missing-name");
+  if (!parsed.description)
+    problems.push("missing-description");
+  return problems;
+}
 function parseFrontmatter(content) {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  var _a;
+  const match = content.match(FRONTMATTER_RX);
   if (!match)
     return null;
-  const parsed = parseYamlFrontmatter(match[1]);
+  const parsed = parseYamlFrontmatter((_a = match[1]) != null ? _a : "");
   if (!parsed)
     return null;
   const fm = {};
@@ -8319,14 +8304,20 @@ function parseFrontmatter(content) {
     "auto_insert",
     "agent",
     "allowed_tools",
-    "max_rounds"
+    "max_rounds",
+    "provider",
+    "model",
+    "max_output_tokens",
+    "version",
+    "source"
   ];
   const aliases = {
     "allowed-tools": "allowed_tools",
     "max-rounds": "max_rounds",
     "max-tokens": "max_tokens",
     "max-depth": "max_depth",
-    "auto-insert": "auto_insert"
+    "auto-insert": "auto_insert",
+    "max-output-tokens": "max_output_tokens"
   };
   for (const k of known) {
     if (k in parsed)
@@ -8340,6 +8331,7 @@ function parseFrontmatter(content) {
   return { fm, body: match[2].trim() };
 }
 function parseSKILL(content, sourcePath) {
+  var _a, _b, _c, _d;
   const parsed = parseFrontmatter(content);
   if (!parsed) {
     console.warn(`gstack: malformed SKILL.md frontmatter at ${sourcePath}`);
@@ -8351,27 +8343,42 @@ function parseSKILL(content, sourcePath) {
     return null;
   }
   const output = fm.output === "new-note" ? "new-note" : fm.output === "inline" ? "inline" : void 0;
-  const maxDepth = fm.max_depth ? parseInt(fm.max_depth, 10) : 3;
-  const maxTokens = fm.max_tokens ? parseInt(fm.max_tokens, 10) : null;
+  const maxDepthRaw = fm.max_depth ? parseInt(fm.max_depth, 10) : NaN;
+  const maxDepth = isNaN(maxDepthRaw) ? 3 : Math.min(Math.max(maxDepthRaw, 0), MAX_DEPTH_CEILING2);
+  const maxTokensRaw = fm.max_tokens ? parseInt(fm.max_tokens, 10) : NaN;
+  const maxTokens = !isNaN(maxTokensRaw) && maxTokensRaw > 0 ? Math.min(maxTokensRaw, MAX_TOKENS_CEILING) : null;
   const mode = fm.mode === "interactive" ? "interactive" : "oneshot";
   const autoInsert = fm.auto_insert === "true";
   const agent = fm.agent === "true";
   const allowedTools = parseAllowedTools(fm.allowed_tools);
   const maxRoundsRaw = fm.max_rounds ? parseInt(fm.max_rounds, 10) : NaN;
   const maxRounds = !isNaN(maxRoundsRaw) && maxRoundsRaw > 0 ? Math.min(maxRoundsRaw, 40) : null;
-  return {
+  const maxOutRaw = fm.max_output_tokens ? parseInt(fm.max_output_tokens, 10) : NaN;
+  const skill = {
     name: fm.name,
     description: fm.description,
     output,
-    maxDepth: isNaN(maxDepth) ? 3 : maxDepth,
-    maxTokens: maxTokens !== null && !isNaN(maxTokens) ? maxTokens : null,
+    maxDepth,
+    maxTokens,
     systemPrompt: body,
     mode,
     autoInsert,
     agent,
     allowedTools,
-    maxRounds
+    maxRounds,
+    sourcePath
   };
+  if ((_a = fm.provider) == null ? void 0 : _a.trim())
+    skill.provider = fm.provider.trim();
+  if ((_b = fm.model) == null ? void 0 : _b.trim())
+    skill.model = fm.model.trim();
+  if (!isNaN(maxOutRaw) && maxOutRaw > 0)
+    skill.maxOutputTokens = Math.min(maxOutRaw, MAX_OUTPUT_TOKENS_CEILING);
+  if ((_c = fm.version) == null ? void 0 : _c.trim())
+    skill.version = fm.version.trim();
+  if ((_d = fm.source) == null ? void 0 : _d.trim())
+    skill.source = fm.source.trim();
+  return skill;
 }
 function parseAllowedTools(raw) {
   if (!raw)
@@ -8384,97 +8391,195 @@ function parseAllowedTools(raw) {
 }
 var CUSTOM_SKILLS_FOLDER = "_agent";
 var DEBOUNCE_MS = 300;
-function createSkillLoader(app, pluginDir, registrar) {
+function pathDepth(path) {
+  return path.split("/").length - 2;
+}
+function compareSkillPaths(a, b) {
+  const d = pathDepth(a) - pathDepth(b);
+  if (d !== 0)
+    return d;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+function resolveDuplicates(entries) {
+  var _a;
+  const sorted = [...entries].sort((x, y) => compareSkillPaths(x.path, y.path));
+  const byName = /* @__PURE__ */ new Map();
+  for (const e of sorted) {
+    const list = (_a = byName.get(e.name)) != null ? _a : [];
+    list.push(e);
+    byName.set(e.name, list);
+  }
+  const winners = [];
+  const collisions = /* @__PURE__ */ new Map();
+  for (const [name, list] of byName) {
+    winners.push(list[0]);
+    if (list.length > 1)
+      collisions.set(name, list.map((e) => e.path));
+  }
+  return { winners, collisions };
+}
+function createSkillLoader(app, pluginDir, registrar, host) {
   const registeredSkills = /* @__PURE__ */ new Map();
   const unregisterFns = /* @__PURE__ */ new Map();
   const builtinNames = /* @__PURE__ */ new Set();
+  let collisions = /* @__PURE__ */ new Map();
+  const notified = /* @__PURE__ */ new Set();
+  let started = false;
+  let queue = Promise.resolve();
   let debounceTimer = null;
   function debounce(fn) {
     if (debounceTimer)
       clearTimeout(debounceTimer);
     debounceTimer = setTimeout(fn, DEBOUNCE_MS);
   }
-  function registerSkill(skill, isBuiltin, sourcePath) {
-    if (!isBuiltin && builtinNames.has(skill.name)) {
-      const where = sourcePath ? ` (from ${sourcePath})` : "";
-      new import_obsidian12.Notice(
-        `ogstack: custom skill "${skill.name}"${where} conflicts with a built-in skill \u2014 rename it in the SKILL.md frontmatter`
-      );
-      return;
-    }
-    const unregister = registrar(skill);
-    registeredSkills.set(skill.name, skill);
-    unregisterFns.set(skill.name, unregister);
-    if (isBuiltin)
-      builtinNames.add(skill.name);
-  }
   function unregisterSkill(name) {
     const fn = unregisterFns.get(name);
-    if (fn)
-      fn();
+    if (fn) {
+      try {
+        fn();
+      } catch (err2) {
+        console.warn(`ogstack: could not remove command for skill "${name}"`, err2);
+      }
+    }
     registeredSkills.delete(name);
     unregisterFns.delete(name);
   }
-  function loadBuiltinSkills() {
-    for (const { name, content } of BUILTIN_SKILL_FILES) {
-      const skill = parseSKILL(content, name);
-      if (skill)
-        registerSkill(skill, true);
-    }
+  function registerSkill(skill) {
+    const unregister = registrar(skill);
+    registeredSkills.set(skill.name, skill);
+    unregisterFns.set(skill.name, unregister);
   }
-  async function loadCustomSkills() {
+  function disabledSet() {
+    var _a;
+    const list = (_a = host == null ? void 0 : host.settings) == null ? void 0 : _a.disabledSkills;
+    return new Set(Array.isArray(list) ? list : []);
+  }
+  async function readCustomSkills(issues) {
     const folderExists = await app.vault.adapter.exists(CUSTOM_SKILLS_FOLDER);
     if (!folderExists) {
       try {
         await app.vault.adapter.mkdir(CUSTOM_SKILLS_FOLDER);
       } catch (e) {
       }
-      return;
+      return [];
     }
-    const found = await discoverSkillFiles(app, CUSTOM_SKILLS_FOLDER, 0);
+    const found = await listSkillFiles(app);
+    const out = [];
     for (const filePath of found) {
       try {
         const content = await app.vault.adapter.read(filePath);
         const skill = parseSKILL(content, filePath);
-        if (skill)
-          registerSkill(skill, false, filePath);
+        if (!skill)
+          continue;
+        if (!isSafeSkillName(skill.name)) {
+          console.warn(`ogstack: skipping skill with unsafe name "${skill.name}" at ${filePath}`);
+          issues.push(`skill "${skill.name}" (${filePath}) has an unsafe name; use letters, digits, - and _ (max 40)`);
+          continue;
+        }
+        out.push({ name: skill.name, path: filePath, skill });
       } catch (e) {
         console.warn(`ogstack: could not read skill at ${filePath}`);
       }
     }
+    return out;
   }
-  async function reloadCustomSkills() {
-    for (const [name] of registeredSkills) {
-      if (!builtinNames.has(name))
+  async function reconcile() {
+    var _a, _b;
+    const issues = [];
+    const disabled = disabledSet();
+    const desired = /* @__PURE__ */ new Map();
+    builtinNames.clear();
+    const newCollisions = /* @__PURE__ */ new Map();
+    for (const { name, content } of BUILTIN_SKILL_FILES) {
+      const skill = parseSKILL(content, name);
+      if (!skill)
+        continue;
+      skill.sourcePath = "built-in";
+      builtinNames.add(skill.name);
+      if (!disabled.has(skill.name))
+        desired.set(skill.name, skill);
+    }
+    const customs = await readCustomSkills(issues);
+    const { winners, collisions: dupes } = resolveDuplicates(customs);
+    for (const [name, paths] of dupes) {
+      newCollisions.set(name, paths);
+      if (!builtinNames.has(name)) {
+        console.warn(`ogstack: duplicate skill name "${name}" in ${paths.join(", ")}; using ${paths[0]}`);
+        issues.push(`duplicate skill name "${name}": using ${paths[0]}, ignoring ${paths.slice(1).join(", ")}`);
+      }
+    }
+    for (const w of winners) {
+      if (builtinNames.has(w.name)) {
+        newCollisions.set(w.name, ["built-in", ...(_a = dupes.get(w.name)) != null ? _a : [w.path]]);
+        issues.push(
+          `custom skill "${w.name}" (from ${w.path}) conflicts with a built-in skill \u2014 rename it in the SKILL.md frontmatter`
+        );
+        continue;
+      }
+      if (disabled.has(w.name))
+        continue;
+      desired.set(w.name, w.skill);
+    }
+    collisions = newCollisions;
+    for (const skill of desired.values()) {
+      if (hasEmptyToolSet(skill)) {
+        const list = ((_b = skill.allowedTools) != null ? _b : []).join(", ");
+        console.warn(`ogstack: skill "${skill.name}" allowed-tools [${list}] matches no ogstack tool; it will run with no tools`);
+        issues.push(
+          `skill "${skill.name}" lists allowed-tools that match no ogstack tool (${list}); it will run with no tools`
+        );
+      }
+    }
+    for (const name of [...registeredSkills.keys()]) {
+      if (!desired.has(name))
         unregisterSkill(name);
     }
-    await loadCustomSkills();
+    for (const [name, skill] of desired) {
+      const existing = registeredSkills.get(name);
+      if (existing && JSON.stringify(existing) === JSON.stringify(skill))
+        continue;
+      if (existing)
+        unregisterSkill(name);
+      registerSkill(skill);
+    }
+    const fresh = issues.filter((m) => !notified.has(m));
+    for (const m of fresh)
+      notified.add(m);
+    if (fresh.length > 0)
+      new import_obsidian12.Notice(`ogstack: ${fresh.join("\n")}`);
   }
-  const watcherRef = app.vault.on("create", (file) => {
-    if (isCustomSkillFile(file.path)) {
-      debounce(() => reloadCustomSkills());
-    }
-  });
-  const modifyRef = app.vault.on("modify", (file) => {
-    if (isCustomSkillFile(file.path)) {
-      debounce(() => reloadCustomSkills());
-    }
-  });
-  const deleteRef = app.vault.on("delete", (file) => {
-    if (isCustomSkillFile(file.path)) {
-      debounce(() => reloadCustomSkills());
-    }
-  });
-  const renameRef = app.vault.on("rename", (_file, _oldPath) => {
-    debounce(() => reloadCustomSkills());
+  function enqueue() {
+    const run = queue.then(() => reconcile());
+    queue = run.catch(() => void 0);
+    return run;
+  }
+  function onVaultEvent(path, isModify) {
+    if (!started || typeof path !== "string")
+      return;
+    if (!isSkillRelatedPath(path, isModify))
+      return;
+    debounce(() => {
+      void enqueue().catch((err2) => console.warn("ogstack: skill reload failed", err2));
+    });
+  }
+  const watcherRef = app.vault.on("create", (file) => onVaultEvent(file == null ? void 0 : file.path, false));
+  const modifyRef = app.vault.on("modify", (file) => onVaultEvent(file == null ? void 0 : file.path, true));
+  const deleteRef = app.vault.on("delete", (file) => onVaultEvent(file == null ? void 0 : file.path, false));
+  const renameRef = app.vault.on("rename", (file, oldPath) => {
+    onVaultEvent(file == null ? void 0 : file.path, false);
+    onVaultEvent(oldPath, false);
   });
   return {
     async loadAll() {
-      loadBuiltinSkills();
-      await loadCustomSkills();
+      started = true;
+      notified.clear();
+      await enqueue();
     },
     getRegisteredSkills() {
       return registeredSkills;
+    },
+    getCollisions() {
+      return collisions;
     },
     destroy() {
       if (debounceTimer)
@@ -8486,15 +8591,18 @@ function createSkillLoader(app, pluginDir, registrar) {
     }
   };
 }
-function isCustomSkillFile(path) {
-  if (!path.startsWith(CUSTOM_SKILLS_FOLDER + "/"))
+function isSkillRelatedPath(path, isModify = false) {
+  const inFolder = path === CUSTOM_SKILLS_FOLDER || path.startsWith(CUSTOM_SKILLS_FOLDER + "/");
+  const isSkillMd = path === "SKILL.md" || path.endsWith("/SKILL.md");
+  if (!inFolder && !isSkillMd)
     return false;
-  const rel = path.slice(CUSTOM_SKILLS_FOLDER.length + 1);
-  if (!rel.includes("/") && rel.endsWith(".md"))
-    return true;
-  if (rel.endsWith("/SKILL.md"))
-    return true;
-  return false;
+  if (isModify && !path.toLowerCase().endsWith(".md"))
+    return false;
+  return true;
+}
+async function listSkillFiles(app, folder = CUSTOM_SKILLS_FOLDER) {
+  const found = await discoverSkillFiles(app, folder, 0);
+  return found.sort(compareSkillPaths);
 }
 var MAX_SKILL_DEPTH = 5;
 async function discoverSkillFiles(app, folder, depth) {
@@ -8527,16 +8635,6 @@ async function discoverSkillFiles(app, folder, depth) {
 // src/import-skill-modal.ts
 var import_obsidian13 = require("obsidian");
 var AGENT_FOLDER2 = "_agent";
-var SKILL_NAME_RX = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$/;
-function isSafeSkillName(name) {
-  if (typeof name !== "string")
-    return false;
-  if (!SKILL_NAME_RX.test(name))
-    return false;
-  if (name === "." || name === "..")
-    return false;
-  return true;
-}
 var SKIP_BASENAMES = /* @__PURE__ */ new Set([
   "readme",
   "license",
@@ -8577,20 +8675,34 @@ function classifyGithubUrl(url) {
 }
 function isLikelySkillPath(path) {
   const filename = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
-  const basename2 = filename.replace(/\.md$/, "");
-  if (SKIP_BASENAMES.has(basename2))
+  const basename3 = filename.replace(/\.md$/, "");
+  if (SKIP_BASENAMES.has(basename3))
     return false;
   if (filename === "skill.md")
     return true;
   return filename.endsWith(".md");
 }
+var SCAN_CAP = 100;
+function encodePath(path) {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+var WRITE_TOOLS = /* @__PURE__ */ new Set(["write_note", "append_note"]);
 var ImportSkillModal = class extends import_obsidian13.Modal {
   constructor(app, onImported) {
     super(app);
+    this.scanCancelled = false;
+    this.closed = false;
+    this.timers = [];
+    // Set when the last repo scan stopped at SCAN_CAP; shown in the status line.
+    this.lastScanNote = "";
     this.onImported = onImported;
+  }
+  later(fn, ms) {
+    this.timers.push(setTimeout(fn, ms));
   }
   onOpen() {
     const { contentEl } = this;
+    this.closed = false;
     contentEl.addClass("gstack-import-modal");
     contentEl.createEl("h2", { text: "Import skills" });
     contentEl.createEl("p", {
@@ -8601,19 +8713,29 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
       cls: "gstack-import-url",
       attr: { type: "text", placeholder: "https://github.com/user/repo  or  \u2026/blob/main/skill.md" }
     });
+    urlInput.type = "text";
     const status = contentEl.createEl("p", { cls: "gstack-import-status" });
     const previewEl = contentEl.createEl("div", { cls: "gstack-import-preview" });
     const btnRow = contentEl.createEl("div", { cls: "gstack-import-btn-row" });
     const btnImport = btnRow.createEl("button", { text: "Import", cls: "gstack-import-btn mod-cta" });
     const btnPickFiles = btnRow.createEl("button", { text: "Import local files\u2026", cls: "gstack-import-btn" });
     btnPickFiles.title = "Pick one or more SKILL.md files from disk";
+    const btnCancelScan = btnRow.createEl("button", { text: "Cancel scan", cls: "gstack-import-btn" });
+    btnCancelScan.style.display = "none";
     const fileInput = btnRow.createEl("input", {
       attr: { type: "file", multiple: "true", accept: ".md,text/markdown" },
       cls: "gstack-hidden"
     });
+    fileInput.type = "file";
     btnPickFiles.addEventListener("click", () => fileInput.click());
+    btnCancelScan.addEventListener("click", () => {
+      this.scanCancelled = true;
+    });
     const setStatus = (msg) => {
       status.textContent = msg;
+    };
+    const showCancel = (on) => {
+      btnCancelScan.style.display = on ? "" : "none";
     };
     const updateBtnLabel = () => {
       const kind = classifyGithubUrl(urlInput.value.trim());
@@ -8630,15 +8752,18 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
       previewEl.empty();
       setStatus(`Reading ${files.length} file${files.length === 1 ? "" : "s"}\u2026`);
       try {
-        const imported = await this.importLocalFiles(files);
-        if (imported.ok === 0 && imported.errors.length > 0) {
+        const imported = await this.importLocalFiles(files, previewEl);
+        if (imported.cancelled) {
+          setStatus("Cancelled \u2014 nothing was imported.");
+        } else if (imported.ok === 0 && imported.errors.length > 0) {
           setStatus(`No skills imported. ${imported.errors[0]}`);
         } else {
           const tail = imported.errors.length > 0 ? ` \xB7 ${imported.errors.length} skipped` : "";
           setStatus(`\u2713 Imported ${imported.ok} skill${imported.ok === 1 ? "" : "s"} \u2192 ${AGENT_FOLDER2}/${tail}`);
-          this.onImported();
+          if (imported.ok > 0)
+            this.onImported();
           if (imported.errors.length === 0)
-            setTimeout(() => this.close(), 1800);
+            this.later(() => this.close(), 1800);
         }
         if (imported.errors.length > 0) {
           const errList = previewEl.createDiv({ cls: "gstack-import-error-list" });
@@ -8668,10 +8793,13 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
       if (kind === "file") {
         setStatus("Fetching\u2026");
         try {
-          const name = await this.importFile(url);
-          setStatus(`\u2713 Imported "${name}" \u2192 ${AGENT_FOLDER2}/${name}.md`);
-          this.onImported();
-          setTimeout(() => this.close(), 1800);
+          const fetched = await this.fetchSkillFile(url);
+          if (this.closed)
+            return;
+          setStatus("Review the skill below, then confirm the import.");
+          await this.renderSinglePreview(previewEl, fetched, setStatus, () => {
+            btnImport.disabled = false;
+          });
         } catch (e) {
           setStatus(`Error: ${e.message}`);
           btnImport.disabled = false;
@@ -8679,67 +8807,202 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
         return;
       }
       setStatus("Fetching repo tree\u2026");
+      this.scanCancelled = false;
+      showCancel(true);
       try {
         const skills = await this.scanRepo(url, setStatus);
+        if (this.closed)
+          return;
         if (skills.length === 0) {
-          setStatus("No valid skill files found (looked for .md files with name + description frontmatter).");
+          setStatus(
+            (this.scanCancelled ? "Scan cancelled. " : "") + "No valid skill files found (looked for .md files with name + description frontmatter)." + this.lastScanNote
+          );
           btnImport.disabled = false;
           return;
         }
-        setStatus(`Found ${skills.length} skill${skills.length === 1 ? "" : "s"} \u2014 select which to import:`);
-        this.renderPreview(previewEl, skills, setStatus);
+        setStatus(
+          `${this.scanCancelled ? "Scan cancelled \u2014 " : ""}Found ${skills.length} skill${skills.length === 1 ? "" : "s"} \u2014 select which to import:` + this.lastScanNote
+        );
+        await this.renderPreview(previewEl, skills, setStatus);
+        btnImport.disabled = false;
       } catch (e) {
         setStatus(`Error: ${e.message}`);
         btnImport.disabled = false;
+      } finally {
+        showCancel(false);
       }
     });
   }
-  renderPreview(container, skills, setStatus) {
+  // In-modal yes/no step (native confirm() is blocked or ugly in Obsidian).
+  askConfirm(container, message, confirmLabel) {
+    return new Promise((resolve) => {
+      const box = container.createDiv({ cls: "gstack-import-confirm" });
+      box.createEl("div", { text: message, cls: "gstack-import-error-header" });
+      const row = box.createDiv({ cls: "gstack-import-actions" });
+      const yes = row.createEl("button", { text: confirmLabel, cls: "gstack-import-btn mod-cta" });
+      const no = row.createEl("button", { text: "Cancel", cls: "gstack-import-btn" });
+      yes.addEventListener("click", () => {
+        box.remove();
+        resolve(true);
+      });
+      no.addEventListener("click", () => {
+        box.remove();
+        resolve(false);
+      });
+    });
+  }
+  async skillExists(name) {
+    try {
+      return await this.app.vault.adapter.exists(`${AGENT_FOLDER2}/${name}.md`);
+    } catch (e) {
+      return false;
+    }
+  }
+  // Declared tools / agent flag, so the user sees what they are installing.
+  describeCapabilities(skill) {
+    const lines = [];
+    lines.push(skill.agent ? "Runs as an agent (can call tools)." : "Not an agent skill (no tool calls).");
+    if (skill.allowedTools && skill.allowedTools.length > 0) {
+      lines.push(`Declared tools: ${skill.allowedTools.join(", ")}`);
+      if (hasEmptyToolSet(skill)) {
+        lines.push("Warning: none of these are ogstack tools, so the skill would run with no tools.");
+      } else {
+        const unknown = unknownToolNames(skill);
+        if (unknown.length > 0)
+          lines.push(`Ignored (not ogstack tools): ${unknown.join(", ")}`);
+      }
+      if (skill.allowedTools.some((t) => WRITE_TOOLS.has(t))) {
+        lines.push("Can create or edit notes when agent writes are enabled in settings.");
+      }
+    } else if (skill.agent) {
+      lines.push("No tool allow-list: all ogstack tools are available to it.");
+    }
+    return lines;
+  }
+  async renderSinglePreview(container, fetched, setStatus, reenable) {
     container.empty();
-    const selected = new Set(skills.map((s) => s.name));
+    const { skill, content } = fetched;
+    const exists = await this.skillExists(skill.name);
+    const card = container.createDiv({ cls: "gstack-import-item" });
+    const info = card.createDiv({ cls: "gstack-import-item-info" });
+    info.createEl("div", { text: skill.name, cls: "gstack-import-item-name" });
+    info.createEl("div", { text: skill.description, cls: "gstack-import-item-desc" });
+    for (const line of this.describeCapabilities(skill)) {
+      info.createEl("div", { text: line, cls: "gstack-import-item-path" });
+    }
+    if (exists) {
+      info.createEl("div", {
+        text: `A skill named "${skill.name}" already exists and will be replaced.`,
+        cls: "gstack-import-error-header"
+      });
+    }
+    const actions = container.createDiv({ cls: "gstack-import-actions" });
+    const importBtn = actions.createEl("button", {
+      text: exists ? "Overwrite and import" : "Import",
+      cls: "gstack-import-btn mod-cta"
+    });
+    const cancelBtn = actions.createEl("button", { text: "Cancel", cls: "gstack-import-btn" });
+    cancelBtn.addEventListener("click", () => {
+      container.empty();
+      setStatus("");
+      reenable();
+    });
+    importBtn.addEventListener("click", async () => {
+      importBtn.disabled = true;
+      cancelBtn.disabled = true;
+      try {
+        await this.writeSkillFile(skill.name, content);
+        setStatus(`\u2713 Imported "${skill.name}" \u2192 ${AGENT_FOLDER2}/${skill.name}.md`);
+        this.onImported();
+        this.later(() => this.close(), 1800);
+      } catch (e) {
+        setStatus(`Error: could not write "${skill.name}" \u2014 ${e.message}`);
+        importBtn.disabled = false;
+        cancelBtn.disabled = false;
+      }
+    });
+  }
+  async renderPreview(container, skills, setStatus) {
+    container.empty();
+    const selected = new Set(skills.map((s) => s.path));
+    const existing = /* @__PURE__ */ new Set();
+    for (const sk of skills)
+      if (await this.skillExists(sk.name))
+        existing.add(sk.path);
     const list = container.createDiv({ cls: "gstack-import-list" });
+    const actions = container.createDiv({ cls: "gstack-import-actions" });
+    const importBtn = actions.createEl("button", { text: "", cls: "gstack-import-btn mod-cta" });
+    const refreshLabel = () => {
+      importBtn.textContent = `Import selected (${selected.size})`;
+      importBtn.disabled = selected.size === 0;
+    };
     for (const skill of skills) {
       const row = list.createDiv({ cls: "gstack-import-item" });
       const checkbox = row.createEl("input", { attr: { type: "checkbox" }, cls: "gstack-import-check" });
+      checkbox.type = "checkbox";
       checkbox.checked = true;
       const info = row.createDiv({ cls: "gstack-import-item-info" });
       info.createEl("div", { text: skill.name, cls: "gstack-import-item-name" });
       info.createEl("div", { text: skill.description, cls: "gstack-import-item-desc" });
       info.createEl("div", { text: skill.path, cls: "gstack-import-item-path" });
+      if (existing.has(skill.path)) {
+        info.createEl("div", { text: "Already installed \u2014 will be replaced", cls: "gstack-import-error-header" });
+      }
       checkbox.addEventListener("change", () => {
         if (checkbox.checked)
-          selected.add(skill.name);
+          selected.add(skill.path);
         else
-          selected.delete(skill.name);
+          selected.delete(skill.path);
+        refreshLabel();
       });
     }
-    const actions = container.createDiv({ cls: "gstack-import-actions" });
-    const importBtn = actions.createEl("button", {
-      text: `Import selected (${skills.length})`,
-      cls: "gstack-import-btn mod-cta"
-    });
+    refreshLabel();
     importBtn.addEventListener("click", async () => {
       importBtn.disabled = true;
-      const toImport = skills.filter((s) => selected.has(s.name));
-      setStatus(`Importing ${toImport.length}\u2026`);
+      const picked = skills.filter((s) => selected.has(s.path));
+      const overwriting = picked.filter((s) => existing.has(s.path));
+      if (overwriting.length > 0) {
+        const ok = await this.askConfirm(
+          container,
+          `${overwriting.length} existing skill${overwriting.length === 1 ? "" : "s"} will be overwritten: ${overwriting.map((s) => s.name).join(", ")}`,
+          "Overwrite and import"
+        );
+        if (!ok) {
+          refreshLabel();
+          return;
+        }
+      }
+      setStatus(`Importing ${picked.length}\u2026`);
       await this.ensureAgentFolder();
       let count = 0;
       let rejected = 0;
-      for (const sk of toImport) {
+      const failures = [];
+      const written = /* @__PURE__ */ new Set();
+      for (const sk of picked) {
         if (!isSafeSkillName(sk.name)) {
           rejected++;
           continue;
         }
+        if (written.has(sk.name)) {
+          failures.push(`${sk.name} (${sk.path}) \u2014 another selected file already uses this name`);
+          continue;
+        }
         try {
           await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${sk.name}.md`, sk.rawContent);
+          written.add(sk.name);
           count++;
         } catch (e) {
+          failures.push(`${sk.name} \u2014 ${e.message}`);
         }
       }
-      const tail = rejected > 0 ? ` (${rejected} rejected \u2014 unsafe name)` : "";
-      setStatus(`\u2713 Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER2}/${tail}`);
-      this.onImported();
-      setTimeout(() => this.close(), 1800);
+      const tail = (rejected > 0 ? ` (${rejected} rejected \u2014 unsafe name)` : "") + (failures.length > 0 ? ` \xB7 ${failures.length} failed: ${failures.join("; ")}` : "");
+      setStatus(`${failures.length > 0 ? "" : "\u2713 "}Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER2}/${tail}`);
+      if (count > 0)
+        this.onImported();
+      if (failures.length === 0)
+        this.later(() => this.close(), 1800);
+      else
+        refreshLabel();
     });
   }
   async ensureAgentFolder() {
@@ -8747,12 +9010,18 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
       await this.app.vault.adapter.mkdir(AGENT_FOLDER2);
     }
   }
+  async writeSkillFile(name, content) {
+    await this.ensureAgentFolder();
+    await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${name}.md`, content);
+  }
   // Read SKILL.md files the user picked from disk, parse each, and copy into
   // _agent/. Returns counts so the caller can render a useful status line.
-  async importLocalFiles(files) {
+  async importLocalFiles(files, confirmHost) {
     await this.ensureAgentFolder();
     let ok = 0;
     const errors = [];
+    const parsed = [];
+    const seen = /* @__PURE__ */ new Set();
     for (const file of files) {
       try {
         const text = await file.text();
@@ -8765,15 +9034,40 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
           errors.push(`${file.name} \u2014 unsafe skill name "${skill.name}"`);
           continue;
         }
-        await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${skill.name}.md`, text);
-        ok++;
+        if (seen.has(skill.name)) {
+          errors.push(`${file.name} \u2014 another picked file already uses the name "${skill.name}"`);
+          continue;
+        }
+        seen.add(skill.name);
+        parsed.push({ file, skill, text });
       } catch (e) {
         errors.push(`${file.name} \u2014 ${e.message}`);
       }
     }
-    return { ok, errors };
+    const existing = [];
+    for (const p of parsed)
+      if (await this.skillExists(p.skill.name))
+        existing.push(p.skill.name);
+    if (existing.length > 0) {
+      const yes = await this.askConfirm(
+        confirmHost,
+        `${existing.length} existing skill${existing.length === 1 ? "" : "s"} will be overwritten: ${existing.join(", ")}`,
+        "Overwrite and import"
+      );
+      if (!yes)
+        return { ok: 0, errors, cancelled: true };
+    }
+    for (const p of parsed) {
+      try {
+        await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${p.skill.name}.md`, p.text);
+        ok++;
+      } catch (e) {
+        errors.push(`${p.file.name} \u2014 could not write: ${e.message}`);
+      }
+    }
+    return { ok, errors, cancelled: false };
   }
-  async importFile(url) {
+  async fetchSkillFile(url) {
     const rawUrl = githubUrlToRaw(url);
     if (!rawUrl)
       throw new Error("Not a recognized GitHub URL");
@@ -8789,18 +9083,18 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
         `Skill name "${skill.name}" is unsafe \u2014 must match [a-zA-Z0-9_-], 1-40 chars, no slashes or dots.`
       );
     }
-    await this.ensureAgentFolder();
-    await this.app.vault.adapter.write(`${AGENT_FOLDER2}/${skill.name}.md`, content);
-    return skill.name;
+    return { skill, content };
   }
   async scanRepo(repoUrl, setStatus) {
     var _a, _b, _c;
     const ownerRepo = repoOwnerFromUrl(repoUrl);
     if (!ownerRepo)
       throw new Error("Not a GitHub repo URL");
+    const encRepo = encodePath(ownerRepo);
+    this.lastScanNote = "";
     let repoRes;
     try {
-      repoRes = await (0, import_obsidian13.requestUrl)({ url: `https://api.github.com/repos/${ownerRepo}` });
+      repoRes = await (0, import_obsidian13.requestUrl)({ url: `https://api.github.com/repos/${encRepo}` });
     } catch (e) {
       throw new Error(`Network error reaching GitHub \u2014 check your connection. (${e.message})`);
     }
@@ -8818,20 +9112,29 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
       throw new Error(`GitHub API returned ${repoRes.status} for ${ownerRepo}. Try again, or use "Import local files\u2026".`);
     }
     const defaultBranch = (_b = repoRes.json.default_branch) != null ? _b : "main";
+    const encBranch = encodeURIComponent(defaultBranch);
     const treeRes = await (0, import_obsidian13.requestUrl)({
-      url: `https://api.github.com/repos/${ownerRepo}/git/trees/${defaultBranch}?recursive=1`
+      url: `https://api.github.com/repos/${encRepo}/git/trees/${encBranch}?recursive=1`
     });
     if (treeRes.status !== 200) {
       throw new Error(`Could not list files in ${ownerRepo}@${defaultBranch} (status ${treeRes.status}). The branch may be empty or renamed.`);
     }
     const entries = (_c = treeRes.json.tree) != null ? _c : [];
-    const candidates = entries.filter((e) => e.type === "blob" && isLikelySkillPath(e.path)).map((e) => e.path);
+    const all = entries.filter((e) => e.type === "blob" && isLikelySkillPath(e.path)).map((e) => e.path);
+    const isSkillMd = (p) => p.slice(p.lastIndexOf("/") + 1).toLowerCase() === "skill.md";
+    const ordered = [...all.filter(isSkillMd), ...all.filter((p) => !isSkillMd(p))];
+    const candidates = ordered.slice(0, SCAN_CAP);
+    if (ordered.length > SCAN_CAP) {
+      this.lastScanNote = ` Only the first ${SCAN_CAP} of ${ordered.length} markdown files were scanned.`;
+    }
     const discovered = [];
     for (let i = 0; i < candidates.length; i++) {
+      if (this.scanCancelled || this.closed)
+        break;
       const filePath = candidates[i];
-      setStatus(`Scanning ${i + 1}/${candidates.length}: ${filePath}`);
+      setStatus(`Scanning ${i + 1}/${candidates.length} \xB7 ${discovered.length} skill${discovered.length === 1 ? "" : "s"} found: ${filePath}`);
       try {
-        const rawUrl = `https://raw.githubusercontent.com/${ownerRepo}/${defaultBranch}/${filePath}`;
+        const rawUrl = `https://raw.githubusercontent.com/${encRepo}/${encBranch}/${encodePath(filePath)}`;
         const res = await (0, import_obsidian13.requestUrl)({ url: rawUrl });
         if (res.status !== 200)
           continue;
@@ -8852,20 +9155,47 @@ var ImportSkillModal = class extends import_obsidian13.Modal {
     return discovered;
   }
   onClose() {
+    this.closed = true;
+    this.scanCancelled = true;
+    for (const t of this.timers)
+      clearTimeout(t);
+    this.timers = [];
     this.contentEl.empty();
   }
 };
 
 // src/manage-skills-modal.ts
 var import_obsidian14 = require("obsidian");
-var AGENT_FOLDER3 = "_agent";
+var AGENT_FOLDER3 = CUSTOM_SKILLS_FOLDER;
+function dirname(path) {
+  const i = path.lastIndexOf("/");
+  return i < 0 ? "" : path.slice(0, i);
+}
+function basename2(path) {
+  return path.slice(path.lastIndexOf("/") + 1);
+}
 var ManageSkillsModal = class extends import_obsidian14.Modal {
-  constructor(app, onChanged) {
+  constructor(app, onChanged, host) {
     super(app);
+    this.confirmingPath = null;
+    this.renderToken = 0;
     this.onChanged = onChanged;
+    this.host = host;
   }
   async onOpen() {
+    this.confirmingPath = null;
+    await this.render();
+  }
+  // The only place the modal draws. Every state change (delete, enable/disable,
+  // confirm prompts) updates state and calls this again.
+  async render() {
+    var _a, _b;
+    const token = ++this.renderToken;
+    const skills = await this.scan();
+    if (token !== this.renderToken)
+      return;
     const { contentEl } = this;
+    contentEl.empty();
     contentEl.addClass("gstack-manage-skills-modal");
     contentEl.createEl("h2", { text: "Installed skills" });
     contentEl.createEl("p", {
@@ -8874,94 +9204,199 @@ var ManageSkillsModal = class extends import_obsidian14.Modal {
     });
     const status = contentEl.createEl("p", { cls: "gstack-manage-skills-status" });
     const listEl = contentEl.createDiv({ cls: "gstack-manage-skills-list" });
-    const skills = await this.scan();
     if (skills.length === 0) {
       status.textContent = `No custom skills installed. Drop a SKILL.md into ${AGENT_FOLDER3}/ or import one via "ogstack: Import skill from GitHub".`;
       return;
     }
-    for (const skill of skills) {
-      this.renderRow(listEl, skill, async () => {
-        await this.deleteSkill(skill);
-        listEl.empty();
-        const remaining = await this.scan();
-        if (remaining.length === 0) {
-          status.textContent = `No custom skills installed.`;
-          return;
-        }
-        for (const s of remaining) {
-          this.renderRow(listEl, s, async () => {
-            await this.deleteSkill(s);
-            this.onClose();
-            this.onOpen();
-          });
-        }
-      });
+    const disabled = this.disabledSet();
+    const offCount = skills.filter((s) => disabled.has(s.name)).length;
+    status.textContent = `${skills.length} skill${skills.length === 1 ? "" : "s"}` + (offCount > 0 ? ` \xB7 ${offCount} disabled` : "");
+    const groups = /* @__PURE__ */ new Map();
+    for (const s of skills) {
+      const list = (_a = groups.get(s.group)) != null ? _a : [];
+      list.push(s);
+      groups.set(s.group, list);
+    }
+    const groupNames = [...groups.keys()].sort((a, b) => {
+      if (a === AGENT_FOLDER3)
+        return -1;
+      if (b === AGENT_FOLDER3)
+        return 1;
+      return a.localeCompare(b);
+    });
+    for (const g of groupNames) {
+      const label = g === AGENT_FOLDER3 ? `${AGENT_FOLDER3}/` : `${g}/`;
+      listEl.createEl("h4", { text: label, cls: "gstack-manage-skills-group" });
+      for (const skill of (_b = groups.get(g)) != null ? _b : [])
+        this.renderRow(listEl, skill, disabled.has(skill.name));
     }
   }
-  renderRow(parent, skill, onDelete) {
+  renderRow(parent, skill, isDisabled) {
+    var _a;
     const row = parent.createDiv({ cls: "gstack-manage-skills-item" });
     const info = row.createDiv({ cls: "gstack-manage-skills-info" });
     const nameEl = info.createDiv({ cls: "gstack-manage-skills-name" });
     nameEl.createSpan({ text: skill.name });
-    if (skill.agent) {
+    if (skill.agent)
       nameEl.createSpan({ text: " agent", cls: "gstack-manage-skills-tag" });
+    if (skill.version)
+      nameEl.createSpan({ text: ` v${skill.version}`, cls: "gstack-manage-skills-tag" });
+    if (isDisabled)
+      nameEl.createSpan({ text: " disabled", cls: "gstack-manage-skills-tag" });
+    if (skill.shadowed) {
+      nameEl.createSpan({ text: " not loaded", cls: "gstack-manage-skills-tag" });
+    } else if (skill.duplicates.length > 0) {
+      nameEl.createSpan({ text: " duplicate name", cls: "gstack-manage-skills-tag" });
     }
     info.createEl("div", { text: skill.description, cls: "gstack-manage-skills-desc-line" });
     info.createEl("div", { text: skill.filePath, cls: "gstack-manage-skills-path" });
+    if (skill.source) {
+      info.createEl("div", { text: `Source: ${skill.source}`, cls: "gstack-manage-skills-path" });
+    }
+    if (skill.shadowed && skill.shadowedBy) {
+      info.createEl("div", {
+        text: `Ignored: the name "${skill.name}" is already used by ${skill.shadowedBy}. Rename it in the frontmatter to load both.`,
+        cls: "gstack-manage-skills-path"
+      });
+    } else if (skill.duplicates.length > 0) {
+      info.createEl("div", {
+        text: `Also declared by: ${skill.duplicates.join(", ")}`,
+        cls: "gstack-manage-skills-path"
+      });
+    }
+    if (this.confirmingPath === skill.filePath) {
+      const target = (_a = skill.folderPath) != null ? _a : skill.filePath;
+      info.createEl("div", {
+        text: `Delete "${skill.name}"? This removes ${target} from your vault and can't be undone from inside ogstack.`,
+        cls: "gstack-manage-skills-desc-line"
+      });
+      const actions2 = row.createDiv({ cls: "gstack-manage-skills-actions" });
+      const yes = actions2.createEl("button", { text: "Confirm delete", cls: "gstack-manage-skills-btn mod-warning" });
+      yes.setAttribute("aria-label", `Confirm delete ${skill.name}`);
+      yes.addEventListener("click", async () => {
+        yes.disabled = true;
+        await this.deleteSkill(skill);
+        this.confirmingPath = null;
+        await this.render();
+      });
+      const no = actions2.createEl("button", { text: "Cancel", cls: "gstack-manage-skills-btn" });
+      no.addEventListener("click", async () => {
+        this.confirmingPath = null;
+        await this.render();
+      });
+      return;
+    }
     const actions = row.createDiv({ cls: "gstack-manage-skills-actions" });
+    if (this.host) {
+      const toggleBtn = actions.createEl("button", {
+        text: isDisabled ? "Enable" : "Disable",
+        cls: "gstack-manage-skills-btn"
+      });
+      toggleBtn.setAttribute("aria-label", `${isDisabled ? "Enable" : "Disable"} ${skill.name}`);
+      toggleBtn.addEventListener("click", async () => {
+        toggleBtn.disabled = true;
+        await this.setDisabled(skill.name, !isDisabled);
+        await this.render();
+      });
+    }
     const openBtn = actions.createEl("button", { text: "Open", cls: "gstack-manage-skills-btn" });
     openBtn.setAttribute("aria-label", `Open ${skill.name} SKILL.md`);
-    openBtn.addEventListener("click", async () => {
+    openBtn.addEventListener("click", () => {
       this.app.workspace.openLinkText(skill.filePath, "", true);
       this.close();
     });
     const delBtn = actions.createEl("button", { text: "Delete", cls: "gstack-manage-skills-btn mod-warning" });
     delBtn.setAttribute("aria-label", `Delete ${skill.name}`);
     delBtn.addEventListener("click", async () => {
-      var _a;
-      const confirmed = confirm(
-        `Delete skill "${skill.name}"?
-
-This removes ${(_a = skill.folderPath) != null ? _a : skill.filePath} from your vault. You can't undo this from inside ogstack.`
-      );
-      if (!confirmed)
-        return;
-      delBtn.disabled = true;
-      await onDelete();
+      this.confirmingPath = skill.filePath;
+      await this.render();
     });
   }
+  disabledSet() {
+    var _a, _b;
+    const list = (_b = (_a = this.host) == null ? void 0 : _a.settings) == null ? void 0 : _b.disabledSkills;
+    return new Set(Array.isArray(list) ? list : []);
+  }
+  async setDisabled(name, off) {
+    var _a, _b;
+    if (!this.host)
+      return;
+    const next = this.disabledSet();
+    if (off)
+      next.add(name);
+    else
+      next.delete(name);
+    this.host.settings.disabledSkills = [...next].sort();
+    try {
+      await ((_b = (_a = this.host).saveSettings) == null ? void 0 : _b.call(_a));
+    } catch (err2) {
+      new import_obsidian14.Notice(`ogstack: could not save the skill setting \u2014 ${err2.message}`);
+    }
+    this.onChanged();
+  }
+  // Lists every skill the loader would see: nested bundles included, to the loader's depth.
   async scan() {
+    var _a;
     const adapter = this.app.vault.adapter;
     if (!await adapter.exists(AGENT_FOLDER3))
       return [];
+    const paths = await listSkillFiles(this.app);
+    const parsed = [];
+    for (const filePath of paths) {
+      try {
+        const content = await adapter.read(filePath);
+        const skill = parseSKILL(content, filePath);
+        if (!skill)
+          continue;
+        parsed.push({
+          path: filePath,
+          name: skill.name,
+          description: skill.description,
+          agent: skill.agent,
+          version: skill.version,
+          source: skill.source
+        });
+      } catch (e) {
+      }
+    }
+    const { collisions } = resolveDuplicates(parsed);
+    const builtinNames = /* @__PURE__ */ new Set();
+    for (const b of BUILTIN_SKILL_FILES) {
+      const s = parseSKILL(b.content, b.name);
+      if (s)
+        builtinNames.add(s.name);
+    }
     const out = [];
-    const { files, folders } = await adapter.list(AGENT_FOLDER3);
-    for (const filePath of files.filter((f) => f.endsWith(".md"))) {
-      const parsed = await this.tryParse(filePath);
-      if (parsed)
-        out.push({ ...parsed, filePath, folderPath: null });
+    for (const p of parsed) {
+      const paths2 = (_a = collisions.get(p.name)) != null ? _a : [];
+      const winner = paths2[0];
+      const conflictsBuiltin = builtinNames.has(p.name);
+      const shadowed = conflictsBuiltin || paths2.length > 1 && winner !== p.path;
+      const shadowedBy = conflictsBuiltin ? "a built-in skill" : shadowed ? winner : null;
+      let folderPath = null;
+      if (basename2(p.path).toLowerCase() === "skill.md") {
+        const dir = dirname(p.path);
+        const sharesFolder = parsed.some((o) => o.path !== p.path && o.path.startsWith(dir + "/"));
+        if (dir !== AGENT_FOLDER3 && dir.startsWith(AGENT_FOLDER3 + "/") && !sharesFolder)
+          folderPath = dir;
+      }
+      const container = dirname(folderPath != null ? folderPath : p.path);
+      out.push({
+        filePath: p.path,
+        folderPath,
+        name: p.name,
+        description: p.description,
+        agent: p.agent,
+        version: p.version,
+        source: p.source,
+        group: container,
+        duplicates: paths2.filter((x) => x !== p.path),
+        shadowed,
+        shadowedBy
+      });
     }
-    for (const folderPath of folders) {
-      const skillFilePath = `${folderPath}/SKILL.md`;
-      if (!await adapter.exists(skillFilePath))
-        continue;
-      const parsed = await this.tryParse(skillFilePath);
-      if (parsed)
-        out.push({ ...parsed, filePath: skillFilePath, folderPath });
-    }
-    out.sort((a, b) => a.name.localeCompare(b.name));
+    out.sort((a, b) => a.name.localeCompare(b.name) || a.filePath.localeCompare(b.filePath));
     return out;
-  }
-  async tryParse(filePath) {
-    try {
-      const content = await this.app.vault.adapter.read(filePath);
-      const skill = parseSKILL(content, filePath);
-      if (!skill)
-        return null;
-      return { name: skill.name, description: skill.description, agent: skill.agent };
-    } catch (e) {
-      return null;
-    }
   }
   async deleteSkill(skill) {
     const adapter = this.app.vault.adapter;
@@ -8978,9 +9413,176 @@ This removes ${(_a = skill.folderPath) != null ? _a : skill.filePath} from your 
     }
   }
   onClose() {
+    this.renderToken++;
     this.contentEl.empty();
   }
 };
+
+// src/skill-lint.ts
+var import_obsidian15 = require("obsidian");
+var PROBLEM_MESSAGES = {
+  "no-frontmatter": {
+    code: "no-frontmatter",
+    message: "No frontmatter block: the file must start with a --- line and close it with another ---."
+  },
+  "invalid-yaml": {
+    code: "invalid-yaml",
+    message: "The frontmatter is not valid YAML (bad key, unterminated quote, unclosed list or duplicate key)."
+  },
+  "missing-name": { code: "missing-name", message: "Frontmatter is missing the required `name`." },
+  "missing-description": { code: "missing-description", message: "Frontmatter is missing the required `description`." }
+};
+function resolveApp(target) {
+  return "app" in target && target.app ? target.app : target;
+}
+async function lintSkills(target) {
+  var _a;
+  const app = resolveApp(target);
+  const issues = [];
+  if (!await app.vault.adapter.exists(CUSTOM_SKILLS_FOLDER))
+    return issues;
+  const builtinNames = /* @__PURE__ */ new Set();
+  for (const b of BUILTIN_SKILL_FILES) {
+    const s = parseSKILL(b.content, b.name);
+    if (s)
+      builtinNames.add(s.name);
+  }
+  const parsed = [];
+  for (const path of await listSkillFiles(app)) {
+    let content;
+    try {
+      content = await app.vault.adapter.read(path);
+    } catch (e) {
+      issues.push({ path, severity: "error", code: "unreadable", message: `Could not read the file: ${e.message}` });
+      continue;
+    }
+    const problems = diagnoseFrontmatter(content);
+    for (const p of problems) {
+      const { code, message } = PROBLEM_MESSAGES[p];
+      issues.push({ path, severity: "error", code, message });
+    }
+    if (problems.length > 0)
+      continue;
+    const skill = parseSKILL(content, path);
+    if (!skill)
+      continue;
+    parsed.push({ name: skill.name, path });
+    if (!isSafeSkillName(skill.name)) {
+      issues.push({
+        path,
+        skill: skill.name,
+        severity: "error",
+        code: "unsafe-name",
+        message: `The name "${skill.name}" is not a safe command id (letters, digits, - and _, max 40, starting with a letter or digit); the skill will not load.`
+      });
+    }
+    if (!skill.systemPrompt.includes("{{VAULT_CONTEXT}}")) {
+      issues.push({
+        path,
+        skill: skill.name,
+        severity: "info",
+        code: "missing-vault-context",
+        message: "No {{VAULT_CONTEXT}} placeholder: note context is appended after the prompt instead of placed where you want it."
+      });
+    }
+    if (hasEmptyToolSet(skill)) {
+      issues.push({
+        path,
+        skill: skill.name,
+        severity: "error",
+        code: "empty-tool-set",
+        message: `allowed-tools (${((_a = skill.allowedTools) != null ? _a : []).join(", ")}) match no ogstack tool, so the skill runs with no tools.`
+      });
+    } else {
+      const unknown = unknownToolNames(skill);
+      if (unknown.length > 0) {
+        issues.push({
+          path,
+          skill: skill.name,
+          severity: "warning",
+          code: "unknown-tools",
+          message: `allowed-tools has names that are not ogstack tools and are ignored: ${unknown.join(", ")}.`
+        });
+      }
+    }
+  }
+  const { collisions } = resolveDuplicates(parsed);
+  for (const [name, paths] of collisions) {
+    for (const path of paths.slice(1)) {
+      issues.push({
+        path,
+        skill: name,
+        severity: "error",
+        code: "duplicate-name",
+        message: `The name "${name}" is also used by ${paths[0]}, which wins; this file is ignored.`
+      });
+    }
+  }
+  for (const p of parsed) {
+    if (builtinNames.has(p.name)) {
+      issues.push({
+        path: p.path,
+        skill: p.name,
+        severity: "error",
+        code: "builtin-conflict",
+        message: `The name "${p.name}" is used by a built-in skill; this file is ignored. Rename it in the frontmatter.`
+      });
+    }
+  }
+  const rank = { error: 0, warning: 1, info: 2 };
+  return issues.sort((a, b) => rank[a.severity] - rank[b.severity] || a.path.localeCompare(b.path));
+}
+function formatLintReport(issues) {
+  if (issues.length === 0)
+    return "ogstack: no skill problems found.";
+  const errors = issues.filter((i) => i.severity === "error").length;
+  const warnings = issues.filter((i) => i.severity === "warning").length;
+  const head = `ogstack skill lint: ${errors} error${errors === 1 ? "" : "s"}, ${warnings} warning${warnings === 1 ? "" : "s"}, ${issues.length - errors - warnings} note${issues.length - errors - warnings === 1 ? "" : "s"}`;
+  return [head, ...issues.map((i) => `${i.severity.toUpperCase()} ${i.path}: ${i.message}`)].join("\n");
+}
+var SkillLintModal = class extends import_obsidian15.Modal {
+  constructor(app, issues) {
+    super(app);
+    this.issues = issues;
+  }
+  onOpen() {
+    var _a;
+    const { contentEl } = this;
+    contentEl.addClass("gstack-manage-skills-modal");
+    contentEl.createEl("h2", { text: "Skill check" });
+    if (this.issues.length === 0) {
+      contentEl.createEl("p", { text: "No skill problems found.", cls: "gstack-manage-skills-status" });
+      return;
+    }
+    contentEl.createEl("p", {
+      text: formatLintReport(this.issues).split("\n")[0],
+      cls: "gstack-manage-skills-status"
+    });
+    const list = contentEl.createDiv({ cls: "gstack-manage-skills-list" });
+    for (const issue of this.issues) {
+      const row = list.createDiv({ cls: "gstack-manage-skills-item" });
+      const info = row.createDiv({ cls: "gstack-manage-skills-info" });
+      const nameEl = info.createDiv({ cls: "gstack-manage-skills-name" });
+      nameEl.createSpan({ text: (_a = issue.skill) != null ? _a : issue.path });
+      nameEl.createSpan({ text: ` ${issue.severity}`, cls: "gstack-manage-skills-tag" });
+      info.createEl("div", { text: issue.message, cls: "gstack-manage-skills-desc-line" });
+      info.createEl("div", { text: issue.path, cls: "gstack-manage-skills-path" });
+    }
+  }
+  onClose() {
+    this.contentEl.empty();
+  }
+};
+async function runSkillLint(target) {
+  const app = resolveApp(target);
+  const issues = await lintSkills(app);
+  try {
+    new SkillLintModal(app, issues).open();
+  } catch (e) {
+    new import_obsidian15.Notice(formatLintReport(issues), 15e3);
+  }
+  return issues;
+}
 
 // src/main.ts
 var GSTACK_REPO = { owner: "garrytan", repo: "gstack" };
@@ -9027,7 +9629,7 @@ function parseSkillName(content) {
   return name;
 }
 async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian15.requestUrl)({
+  const res = await (0, import_obsidian16.requestUrl)({
     url: `https://api.github.com/repos/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/git/trees/${sha}?recursive=1`,
     headers: { "User-Agent": "ogstack-plugin", Accept: "application/vnd.github.v3+json" }
   });
@@ -9037,7 +9639,7 @@ async function fetchGstackPlan(sha = GSTACK_PINNED_SHA) {
   return planGstackInstall(body.tree);
 }
 async function fetchGstackFile(path, sha = GSTACK_PINNED_SHA) {
-  const res = await (0, import_obsidian15.requestUrl)({
+  const res = await (0, import_obsidian16.requestUrl)({
     url: `https://raw.githubusercontent.com/${GSTACK_REPO.owner}/${GSTACK_REPO.repo}/${sha}/${path}`
   });
   return res.text;
@@ -9087,7 +9689,7 @@ async function writeGstackSkills(app, entries, fetchText = fetchGstackFile) {
 var SECRET_PREFIX = "ogstack-key-";
 var SAVE_DEBOUNCE_MS = 500;
 var STATUS_FLASH_MS = { done: 2500, error: 4e3 };
-var GStackPlugin = class extends import_obsidian15.Plugin {
+var GStackPlugin = class extends import_obsidian16.Plugin {
   constructor() {
     super(...arguments);
     this.settings = { ...DEFAULT_SETTINGS };
@@ -9128,7 +9730,8 @@ var GStackPlugin = class extends import_obsidian15.Plugin {
         return () => {
           this.app.commands.removeCommand(`${this.manifest.id}:${commandId}`);
         };
-      }
+      },
+      this
     );
     this.statusIndicator = this.addStatusBarItem();
     this.statusIndicator.style.display = "none";
@@ -9181,7 +9784,14 @@ var GStackPlugin = class extends import_obsidian15.Plugin {
         new ManageSkillsModal(this.app, () => {
           var _a2;
           (_a2 = this.skillLoader) == null ? void 0 : _a2.loadAll();
-        }).open();
+        }, this).open();
+      }
+    });
+    this.addCommand({
+      id: "lint-skills",
+      name: "Check skills for problems",
+      callback: () => {
+        void runSkillLint(this);
       }
     });
     this.addCommand({
@@ -9238,11 +9848,11 @@ var GStackPlugin = class extends import_obsidian15.Plugin {
     try {
       plan = await fetchGstackPlan();
     } catch (e) {
-      new import_obsidian15.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
+      new import_obsidian16.Notice("ogstack: could not reach GitHub to list the gstack skills. Check your connection and try again.");
       return;
     }
     if (plan.entries.length === 0) {
-      new import_obsidian15.Notice("ogstack: no installable gstack skills were found.");
+      new import_obsidian16.Notice("ogstack: no installable gstack skills were found.");
       return;
     }
     const preview = {
@@ -9258,12 +9868,12 @@ var GStackPlugin = class extends import_obsidian15.Plugin {
   }
   async runGstackInstall(plan) {
     var _a;
-    new import_obsidian15.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
+    new import_obsidian16.Notice(`ogstack: installing ${plan.entries.length} skills\u2026`);
     const { written, skipped } = await writeGstackSkills(this.app, plan.entries);
     this.settings.gstackSkillsWritten = true;
     await this.saveSettings();
     await ((_a = this.skillLoader) == null ? void 0 : _a.loadAll());
-    new import_obsidian15.Notice(
+    new import_obsidian16.Notice(
       `ogstack: ${written} gstack skill${written === 1 ? "" : "s"} installed to ${GSTACK_FOLDER}/` + (skipped > 0 ? ` (${skipped} skipped: already present or failed validation)` : "")
     );
   }

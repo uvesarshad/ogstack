@@ -10,6 +10,7 @@ import { runSkill } from "./skill-runner";
 import { InstallPreview, InstallSkillsModal, WelcomeModal } from "./welcome-modal";
 import { ImportSkillModal } from "./import-skill-modal";
 import { ManageSkillsModal } from "./manage-skills-modal";
+import { runSkillLint } from "./skill-lint";
 
 export type ActivityState = "idle" | "streaming" | "done" | "error";
 
@@ -189,7 +190,8 @@ export default class GStackPlugin extends Plugin {
           (this.app as unknown as { commands: { removeCommand(id: string): void } })
             .commands.removeCommand(`${this.manifest.id}:${commandId}`);
         };
-      }
+      },
+      this
     );
 
     // Status bar indicator: streaming pulse, brief done/error flash, click opens the sidebar.
@@ -244,8 +246,14 @@ export default class GStackPlugin extends Plugin {
       callback: () => {
         new ManageSkillsModal(this.app, () => {
           this.skillLoader?.loadAll();
-        }).open();
+        }, this).open();
       },
+    });
+
+    this.addCommand({
+      id: "lint-skills",
+      name: "Check skills for problems",
+      callback: () => { void runSkillLint(this); },
     });
 
     this.addCommand({
