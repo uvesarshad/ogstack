@@ -269,6 +269,7 @@ export async function refillWithScoutResults(
       score: scout ? scout.score : c.score,
       depth: c.depth,
       backlink: c.backlink,
+      via: c.via,
       sections: c.sections,
       annotation: scout ? `Scout: ${scout.annotation}` : undefined,
       lowPriority: scout ? scout.score < highScoreThreshold : false,
