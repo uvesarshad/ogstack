@@ -115,3 +115,65 @@ describe("parseYamlFrontmatter", () => {
     });
   });
 });
+
+describe("parseYamlFrontmatter block indicators (A54)", () => {
+  it("folds `>-` instead of returning the literal indicator", () => {
+    const r = parseYamlFrontmatter("name: x\ndescription: >-\n  first line\n  second line\nmode: oneshot");
+    expect(r).toEqual({ name: "x", description: "first line second line", mode: "oneshot" });
+  });
+
+  it("keeps newlines for `|-` and strips trailing ones", () => {
+    const r = parseYamlFrontmatter("description: |-\n  a\n  b\n\nname: x");
+    expect(r!.description).toBe("a\nb");
+    expect(r!.name).toBe("x");
+  });
+
+  it("`|+` keeps trailing line breaks", () => {
+    const r = parseYamlFrontmatter("description: |+\n  a\n\nname: x");
+    expect(r!.description).toBe("a\n\n");
+  });
+
+  it("accepts indentation digits and either indicator order", () => {
+    expect(parseYamlFrontmatter("d: |2\n   a\n   b")!.d).toBe(" a\n b");
+    expect(parseYamlFrontmatter("d: >2-\n  a\n  b")!.d).toBe("a b");
+    expect(parseYamlFrontmatter("d: |-2\n  a")!.d).toBe("a");
+  });
+
+  it("does not treat a value that merely starts with | as a block", () => {
+    expect(parseYamlFrontmatter("d: |not-a-block")!.d).toBe("|not-a-block");
+  });
+});
+
+describe("parseYamlFrontmatter list comments (A54)", () => {
+  it("strips # comments from block list items", () => {
+    const r = parseYamlFrontmatter("tools:\n  - read_note # reads\n  - search_vault  # finds\n  # whole-line comment\n  - list_notes");
+    expect(r!.tools).toBe("[read_note, search_vault, list_notes]");
+  });
+
+  it("keeps # inside quotes and without a preceding space", () => {
+    const r = parseYamlFrontmatter("tags:\n  - \"a # b\"\n  - 'c # d'\n  - c#d # real comment");
+    expect(r!.tags).toBe("[a # b, c # d, c#d]");
+  });
+});
+
+describe("parseYamlFrontmatter multi-line flow lists (A54)", () => {
+  it("joins a flow list spread over several lines", () => {
+    const r = parseYamlFrontmatter("allowed-tools: [read_note,\n  search_vault,\n  list_notes]\nname: x");
+    expect(r!["allowed-tools"]).toBe("[read_note, search_vault, list_notes]");
+    expect(r!.name).toBe("x");
+  });
+
+  it("handles comments, trailing commas and a closing bracket on its own line", () => {
+    const r = parseYamlFrontmatter("t: [\n  a, # first\n  b,\n]\nn: 1");
+    expect(r!.t).toBe("[a, b]");
+    expect(r!.n).toBe("1");
+  });
+
+  it("returns null when the list never closes", () => {
+    expect(parseYamlFrontmatter("t: [a,\n  b\nn: 1")).toBeNull();
+  });
+
+  it("a single-line list is unchanged", () => {
+    expect(parseYamlFrontmatter("t: [a, b]")!.t).toBe("[a, b]");
+  });
+});

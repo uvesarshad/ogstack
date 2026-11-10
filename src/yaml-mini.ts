@@ -11,9 +11,13 @@
 //                                line two
 //   - folded block scalars:    description: >
 //                                folded to a single space-joined line
+//   - block indicators:        |-  >-  |+  >+  |2  >2-  (chomp / indent digits)
+//   - multi-line flow lists:   allowed_tools: [a,
+//                                b]                      (returned as "[a, b]")
 //   - block sequences:         triggers:
 //                                - one
 //                                - two                   (returned as "[one, two]")
+//                                (`# comments` after items are dropped, quote-aware)
 //   - leading/trailing space
 //   - blank lines & # comments
 //
@@ -50,12 +54,14 @@ export function parseYamlFrontmatter(input: string): Record<string, string> | nu
 
     const rawValue = trimmedFull.slice(colonIdx + 1).trim();
 
-    // Block scalar: `key: |` (literal) or `key: >` (folded).
-    if (rawValue === "|" || rawValue === ">") {
-      const folded = rawValue === ">";
+    // Block scalar: `key: |` (literal) or `key: >` (folded), with optional
+    // chomping and indentation indicators (`|-`, `>+`, `|2`, `>-2`, `|2-`).
+    const header = parseBlockHeader(rawValue);
+    if (header) {
+      const folded = header.folded;
       i++;
       const collected: string[] = [];
-      let baseIndent = -1;
+      let baseIndent = header.indent > 0 ? header.indent : -1;
       while (i < lines.length) {
         const ln = lines[i];
         if (ln.trim() === "") { collected.push(""); i++; continue; }
@@ -66,10 +72,31 @@ export function parseYamlFrontmatter(input: string): Record<string, string> | nu
         collected.push(ln.slice(baseIndent));
         i++;
       }
-      while (collected.length && collected[collected.length - 1] === "") collected.pop();
-      out[key] = folded
+      let trailing = 0;
+      while (collected.length && collected[collected.length - 1] === "") { collected.pop(); trailing++; }
+      let text = folded
         ? collected.join(" ").replace(/\s+/g, " ").trim()
         : collected.join("\n");
+      // `+` keeps the trailing line breaks; `-` and the default strip them.
+      if (header.chomp === "keep" && collected.length > 0) text += "\n".repeat(trailing + 1);
+      out[key] = text;
+      continue;
+    }
+
+    // Flow list that spans several lines: `key: [a,` ... `b]`.
+    if (rawValue.startsWith("[") && !flowClosed(rawValue)) {
+      let acc = rawValue;
+      i++;
+      let closed = false;
+      while (i < lines.length) {
+        const piece = stripTrailingComment(lines[i]).trim();
+        i++;
+        if (piece === "") continue;
+        acc += " " + piece;
+        if (flowClosed(acc)) { closed = true; break; }
+      }
+      if (!closed) return null;
+      out[key] = normalizeFlowList(acc);
       continue;
     }
 
@@ -82,10 +109,11 @@ export function parseYamlFrontmatter(input: string): Record<string, string> | nu
         const ln = lines[i];
         if (ln.trim() === "") { i++; continue; }
         if (!/^\s/.test(ln)) break;  // dedent — back to top level
-        const m = ln.trim().match(/^-\s*(.*)$/);
+        // Drop `# comments` (quote-aware) before reading the item.
+        const m = stripTrailingComment(ln).trim().match(/^-\s*(.*)$/);
         if (m) {
           // Strip surrounding quotes if present
-          let v = m[1];
+          let v = m[1].trim();
           if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
             v = v.slice(1, -1);
           }
@@ -177,4 +205,46 @@ function parseQuoted(s: string, quote: string): string | null {
     }
   }
   return out;
+}
+
+interface BlockHeader { folded: boolean; chomp: "strip" | "clip" | "keep"; indent: number; }
+
+// `|`, `>`, with an optional chomp indicator (+/-) and indent digit in either order.
+function parseBlockHeader(raw: string): BlockHeader | null {
+  const m = raw.match(/^([|>])(?:([+-])(\d?)|(\d)([+-]?))?$/);
+  if (!m) return null;
+  const chompCh = m[2] ?? m[5] ?? "";
+  const digit = m[3] || m[4] || "";
+  return {
+    folded: m[1] === ">",
+    chomp: chompCh === "+" ? "keep" : chompCh === "-" ? "strip" : "clip",
+    indent: digit ? parseInt(digit, 10) : 0,
+  };
+}
+
+// True once a `[` opened at the start of `text` has its matching `]` (quote-aware).
+function flowClosed(text: string): boolean {
+  let depth = 0;
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "\\" && inDouble) { i++; continue; }
+    if (c === "'" && !inDouble) inSingle = !inSingle;
+    else if (c === '"' && !inSingle) inDouble = !inDouble;
+    else if (!inSingle && !inDouble) {
+      if (c === "[") depth++;
+      else if (c === "]") { depth--; if (depth === 0) return true; }
+    }
+  }
+  return false;
+}
+
+function normalizeFlowList(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .replace(/\[\s+/g, "[")
+    .replace(/,\s*\]/g, "]")
+    .replace(/\s+\]/g, "]")
+    .trim();
 }
