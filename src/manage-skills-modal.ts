@@ -170,16 +170,20 @@ export class ManageSkillsModal extends Modal {
       const actions = row.createDiv({ cls: "gstack-manage-skills-actions" });
       const yes = actions.createEl("button", { text: "Confirm delete", cls: "gstack-manage-skills-btn mod-warning" });
       yes.setAttribute("aria-label", `Confirm delete ${skill.name}`);
-      yes.addEventListener("click", async () => {
-        yes.disabled = true;
-        await this.deleteSkill(skill);
-        this.confirmingPath = null;
-        await this.render();
+      yes.addEventListener("click", () => {
+        void (async () => {
+          yes.disabled = true;
+          await this.deleteSkill(skill);
+          this.confirmingPath = null;
+          await this.render();
+        })();
       });
       const no = actions.createEl("button", { text: "Cancel", cls: "gstack-manage-skills-btn" });
-      no.addEventListener("click", async () => {
-        this.confirmingPath = null;
-        await this.render();
+      no.addEventListener("click", () => {
+        void (async () => {
+          this.confirmingPath = null;
+          await this.render();
+        })();
       });
       return;
     }
@@ -192,17 +196,19 @@ export class ManageSkillsModal extends Modal {
         cls: "gstack-manage-skills-btn",
       });
       toggleBtn.setAttribute("aria-label", `${isDisabled ? "Enable" : "Disable"} ${skill.name}`);
-      toggleBtn.addEventListener("click", async () => {
-        toggleBtn.disabled = true;
-        await this.setDisabled(skill.name, !isDisabled);
-        await this.render();
+      toggleBtn.addEventListener("click", () => {
+        void (async () => {
+          toggleBtn.disabled = true;
+          await this.setDisabled(skill.name, !isDisabled);
+          await this.render();
+        })();
       });
     }
 
     if (ref) {
       const checkBtn = actions.createEl("button", { text: "Check for updates", cls: "gstack-manage-skills-btn" });
       checkBtn.setAttribute("aria-label", `Check for updates to ${skill.name}`);
-      checkBtn.addEventListener("click", async () => { await this.runCheck(skill, ref); });
+      checkBtn.addEventListener("click", () => { void this.runCheck(skill, ref); });
     }
 
     const openBtn = actions.createEl("button", { text: "Open", cls: "gstack-manage-skills-btn" });
@@ -215,9 +221,11 @@ export class ManageSkillsModal extends Modal {
 
     const delBtn = actions.createEl("button", { text: "Delete", cls: "gstack-manage-skills-btn mod-warning" });
     delBtn.setAttribute("aria-label", `Delete ${skill.name}`);
-    delBtn.addEventListener("click", async () => {
-      this.confirmingPath = skill.filePath;
-      await this.render();
+    delBtn.addEventListener("click", () => {
+      void (async () => {
+        this.confirmingPath = skill.filePath;
+        await this.render();
+      })();
     });
   }
 
@@ -277,9 +285,11 @@ export class ManageSkillsModal extends Modal {
     const actions = row.createDiv({ cls: "gstack-manage-skills-actions" });
     const close = (label: string): void => {
       const b = actions.createEl("button", { text: label, cls: "gstack-manage-skills-btn" });
-      b.addEventListener("click", async () => {
-        this.updateViews.delete(skill.filePath);
-        await this.render();
+      b.addEventListener("click", () => {
+        void (async () => {
+          this.updateViews.delete(skill.filePath);
+          await this.render();
+        })();
       });
     };
 
@@ -320,9 +330,11 @@ export class ManageSkillsModal extends Modal {
         cls: r.locallyEdited ? "gstack-manage-skills-btn mod-warning" : "gstack-manage-skills-btn mod-cta",
       });
       apply.setAttribute("aria-label", `Apply update to ${skill.name}`);
-      apply.addEventListener("click", async () => {
-        apply.disabled = true;
-        await this.runApply(skill, ref, r);
+      apply.addEventListener("click", () => {
+        void (async () => {
+          apply.disabled = true;
+          await this.runApply(skill, ref, r);
+        })();
       });
       close("Cancel");
       return;

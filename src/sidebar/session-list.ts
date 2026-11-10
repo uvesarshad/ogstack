@@ -197,7 +197,7 @@ function renderRow(
       startRename();
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const rows = Array.from(item.closest(".gstack-chat")?.querySelectorAll(".gstack-session-item") ?? []) as HTMLElement[];
+      const rows = Array.from(item.closest(".gstack-chat")?.querySelectorAll<HTMLElement>(".gstack-session-item") ?? []);
       const i = rows.indexOf(item) + (e.key === "ArrowDown" ? 1 : -1);
       rows[i]?.focus();
     }

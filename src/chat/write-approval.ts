@@ -136,8 +136,8 @@ export function renderWriteApproval(el: HTMLElement, info: WriteConfirmInfo, dec
   if (ops.length === 0) diff.createDiv({ cls: "gstack-write-approval-gap", text: "(empty note)" });
 
   const buttons = el.createDiv({ cls: "gstack-write-approval-buttons" });
-  const deny = buttons.createEl("button", { cls: "gstack-write-approval-deny", text: "Deny" }) as HTMLButtonElement;
-  const allow = buttons.createEl("button", { cls: "gstack-write-approval-allow mod-cta", text: "Allow write" }) as HTMLButtonElement;
+  const deny = buttons.createEl("button", { cls: "gstack-write-approval-deny", text: "Deny" });
+  const allow = buttons.createEl("button", { cls: "gstack-write-approval-allow mod-cta", text: "Allow write" });
   deny.addEventListener("click", () => decide(false));
   allow.addEventListener("click", () => decide(true));
   window.setTimeout(() => deny.focus(), 0);

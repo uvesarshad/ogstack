@@ -251,7 +251,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.conversationEl.setAttribute("aria-relevant", "additions");
     this.conversationEl.setAttribute("aria-label", "Conversation");
     this.conversationEl.addEventListener("scroll", () => this.onConversationScroll());
-    this.jumpPill = this.conversationWrap.createEl("button", { cls: "gstack-bar2-jump-latest", text: "Jump to latest ↓" }) as HTMLButtonElement;
+    this.jumpPill = this.conversationWrap.createEl("button", { cls: "gstack-bar2-jump-latest", text: "Jump to latest ↓" });
     this.jumpPill.classList.add("gstack-hidden");
     this.jumpPill.addEventListener("click", () => {
       this.stick = true;
@@ -1455,7 +1455,7 @@ export class BarChat extends Component implements ProgressReporter {
   // ── Toolbar / chips / input ──────────────────────────────────────
 
   private toolbarButton(icon: string, label: string, title: string, onClick: () => void, extraCls = ""): HTMLButtonElement {
-    const b = this.toolbar.createEl("button", { cls: `gstack-bar2-toolbar-btn ${extraCls}`.trim() }) as HTMLButtonElement;
+    const b = this.toolbar.createEl("button", { cls: `gstack-bar2-toolbar-btn ${extraCls}`.trim() });
     b.createSpan({ cls: "gstack-bar2-toolbar-icon", text: icon }).setAttribute("aria-hidden", "true");
     b.createSpan({ cls: "gstack-bar2-toolbar-label", text: label });
     b.title = title;
@@ -1524,7 +1524,7 @@ export class BarChat extends Component implements ProgressReporter {
     const report = this.chipReport();
     const binding = this.bindingNote();
 
-    const ctx = el.createEl("button", { cls: "gstack-bar2-chip gstack-bar2-context-chip" }) as HTMLButtonElement;
+    const ctx = el.createEl("button", { cls: "gstack-bar2-chip gstack-bar2-context-chip" });
     ctx.textContent = contextChipLabel(report, isScratchPath(binding.notePath) ? null : binding.notePath);
     ctx.title = report?.preview === false ? "What the last message sent — click for the list" : "What the next message sends — click for the list";
     ctx.setAttribute("aria-expanded", String(this.contextOpen));
@@ -1574,7 +1574,7 @@ export class BarChat extends Component implements ProgressReporter {
     const opts = panel.createDiv({ cls: "gstack-bar2-context-options" });
     const toggle = (cls: string, text: string, get: () => boolean, set: (v: boolean) => void) => {
       const label = opts.createEl("label", { cls: `gstack-bar2-backlinks-toggle ${cls}` });
-      const box = label.createEl("input") as HTMLInputElement;
+      const box = label.createEl("input");
       box.type = "checkbox";
       box.checked = get();
       label.createSpan({ text: ` ${text}` });
@@ -1722,7 +1722,7 @@ export class BarChat extends Component implements ProgressReporter {
   }
 
   private buildInputRow(): void {
-    this.inputEl = this.inputRow.createEl("textarea", { cls: "gstack-bar2-input" }) as HTMLTextAreaElement;
+    this.inputEl = this.inputRow.createEl("textarea", { cls: "gstack-bar2-input" });
     this.inputEl.placeholder = "Ask, /skill, or @[[note]]…";
     this.inputEl.rows = 1;
     // A85: combobox wiring for the suggestion list.
@@ -1738,12 +1738,12 @@ export class BarChat extends Component implements ProgressReporter {
     });
     this.inputEl.addEventListener("keydown", (e) => this.handleKeydown(e));
 
-    this.sendBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-send", text: "↑" }) as HTMLButtonElement;
+    this.sendBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-send", text: "↑" });
     this.sendBtn.title = this.config.settings.sendKey === "mod-enter" ? "Send (Ctrl/Cmd+Enter)" : "Send (Enter)";
     this.sendBtn.setAttribute("aria-label", "Send message");
     this.sendBtn.addEventListener("click", () => void this.handleSend());
 
-    this.stopBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-stop", text: "■" }) as HTMLButtonElement;
+    this.stopBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-stop", text: "■" });
     this.stopBtn.title = "Stop (Esc)";
     this.stopBtn.setAttribute("aria-label", "Stop generation");
     this.stopBtn.classList.add("gstack-hidden");
@@ -2045,11 +2045,13 @@ export class BarChat extends Component implements ProgressReporter {
     if (result.undo) {
       const undo = result.undo;
       const btn = line.createEl("button", { cls: "gstack-bar2-action-btn", text: "Undo" });
-      btn.addEventListener("click", async () => {
-        btn.disabled = true;
-        const ok = await undo();
-        btn.remove();
-        line.appendChild(activeDocument.createTextNode(ok ? " Undone." : " Couldn't undo: the note changed since."));
+      btn.addEventListener("click", () => {
+        void (async () => {
+          btn.disabled = true;
+          const ok = await undo();
+          btn.remove();
+          line.appendChild(activeDocument.createTextNode(ok ? " Undone." : " Couldn't undo: the note changed since."));
+        })();
       });
     }
   }
@@ -2064,9 +2066,11 @@ export class BarChat extends Component implements ProgressReporter {
     const prompt = this.toolbar.createDiv({ cls: "gstack-bar2-compact-prompt" });
     prompt.createSpan({ text: `Chat is getting long (~${tokens} tokens).` });
     const yes = prompt.createEl("button", { cls: "gstack-bar2-toolbar-btn mod-cta", text: "Compact" });
-    yes.addEventListener("click", async () => {
-      prompt.remove();
-      await this.compactConversation();
+    yes.addEventListener("click", () => {
+      void (async () => {
+        prompt.remove();
+        await this.compactConversation();
+      })();
     });
     const dismiss = prompt.createEl("button", { cls: "gstack-bar2-toolbar-btn", text: "Dismiss" });
     dismiss.addEventListener("click", () => prompt.remove());

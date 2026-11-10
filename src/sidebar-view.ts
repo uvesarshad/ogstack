@@ -141,7 +141,7 @@ export class OgstackSidebarView extends ItemView {
     const newBtn = header.createEl("button", { cls: "gstack-chat-icon-btn", text: "+" });
     newBtn.title = "New chat for active note";
     newBtn.setAttribute("aria-label", "Start new chat for active note");
-    newBtn.addEventListener("click", () => this.startNewChat());
+    newBtn.addEventListener("click", () => { void this.startNewChat(); });
 
     const store = this.plugin.chatStore;
     const hadSessions = store.getSessions().length > 0;
@@ -219,7 +219,7 @@ export class OgstackSidebarView extends ItemView {
       (el) => el.getAttribute("data-session-id") === f.id,
     ) as HTMLElement | undefined;
     if (!row) return;
-    ((f.cls && (row.querySelector(`.${f.cls}`) as HTMLElement | null)) || row).focus();
+    ((f.cls && row.querySelector<HTMLElement>(`.${f.cls}`)) || row).focus();
   }
 
   private onboardingInput() {

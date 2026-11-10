@@ -88,7 +88,7 @@ export function buildPriorMessages(
   for (const m of prior) {
     if (!m || (m.role !== "user" && m.role !== "assistant")) continue;
     const text = typeof m.content === "string" ? m.content : "";
-    const calls = m.role === "assistant" && Array.isArray(m.toolCalls) ? m.toolCalls.filter(isPlainObject) as ToolCall[] : [];
+    const calls = m.role === "assistant" && Array.isArray(m.toolCalls) ? m.toolCalls.filter(isPlainObject) : [];
 
     if (calls.length === 0) {
       if (text.trim()) pushMessage(messages, { role: m.role, content: text });

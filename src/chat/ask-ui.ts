@@ -49,7 +49,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
       .catch(() => undefined);
 
     if (isText) {
-      const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" }) as HTMLTextAreaElement;
+      const ta = row.createEl("textarea", { cls: "gstack-bar2-ask-input" });
       ta.setAttribute("aria-labelledby", qEl.id);
       ta.rows = 1;
       ta.placeholder = "Your answer… (Enter to send, Shift+Enter for newline)";
@@ -84,7 +84,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
         cls: "gstack-bar2-ask-option" + (isAiOther ? " gstack-bar2-ask-option-other" : ""),
       });
       optionRow.setAttribute("for", id);
-      const input = optionRow.createEl("input") as HTMLInputElement;
+      const input = optionRow.createEl("input");
       input.type = spec.type === "single" ? "radio" : "checkbox";
       input.name = groupName;
       input.value = opt;
@@ -102,7 +102,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
         const id = `${groupName}-other`;
         const otherRow = optionsList.createEl("label", { cls: "gstack-bar2-ask-option gstack-bar2-ask-option-other" });
         otherRow.setAttribute("for", id);
-        otherInput = otherRow.createEl("input") as HTMLInputElement;
+        otherInput = otherRow.createEl("input");
         otherInput.type = spec.type === "single" ? "radio" : "checkbox";
         otherInput.name = groupName;
         otherInput.value = "__other__";
@@ -110,7 +110,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
         otherRow.createSpan({ text: "Other", cls: "gstack-bar2-ask-option-label" });
       }
       const otherTextWrap = optionsList.createDiv({ cls: "gstack-bar2-ask-other-input-wrap" });
-      const ot = otherTextWrap.createEl("textarea", { cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input" }) as HTMLTextAreaElement;
+      const ot = otherTextWrap.createEl("textarea", { cls: "gstack-bar2-ask-input gstack-bar2-ask-other-input" });
       otherText = ot;
       ot.rows = 1;
       ot.placeholder = "Type your answer… (Enter to send)";
@@ -174,7 +174,7 @@ export function renderAskForm(parent: HTMLElement, asks: string[], opts: AskForm
   const errorEl = askContainer.createDiv({ cls: "gstack-bar2-ask-error" });
   errorEl.setAttribute("role", "alert");
   errorEl.classList.add("gstack-hidden");
-  const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" }) as HTMLButtonElement;
+  const submitBtn = askContainer.createEl("button", { cls: "gstack-bar2-ask-submit", text: "Send answers" });
   const setDisabled = (d: boolean) => {
     submitBtn.disabled = d;
     askContainer.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea").forEach((el) => {

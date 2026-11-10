@@ -99,7 +99,7 @@ export class ImportSkillModal extends Modal {
     const urlInput = contentEl.createEl("input", {
       cls: "gstack-import-url",
       attr: { type: "text", placeholder: "https://github.com/user/repo  or  …/blob/main/skill.md" },
-    }) as HTMLInputElement;
+    });
     urlInput.type = "text";
 
     const status = contentEl.createEl("p", { cls: "gstack-import-status" });
@@ -117,7 +117,7 @@ export class ImportSkillModal extends Modal {
     const fileInput = btnRow.createEl("input", {
       attr: { type: "file", multiple: "true", accept: ".md,text/markdown" },
       cls: "gstack-hidden",
-    }) as HTMLInputElement;
+    });
     fileInput.type = "file";
     btnPickFiles.addEventListener("click", () => fileInput.click());
     btnCancelScan.addEventListener("click", () => { this.scanCancelled = true; });
@@ -136,93 +136,97 @@ export class ImportSkillModal extends Modal {
     };
     urlInput.addEventListener("input", updateBtnLabel);
 
-    fileInput.addEventListener("change", async () => {
-      const files = Array.from(fileInput.files ?? []);
-      if (files.length === 0) return;
-      btnImport.disabled = true;
-      btnPickFiles.disabled = true;
-      previewEl.empty();
-      setStatus(`Reading ${files.length} file${files.length === 1 ? "" : "s"}…`);
-      try {
-        const imported = await this.importLocalFiles(files, previewEl);
-        if (imported.cancelled) {
-          setStatus("Cancelled — nothing was imported.");
-        } else if (imported.ok === 0 && imported.errors.length > 0) {
-          setStatus(`No skills imported. ${imported.errors[0]}`);
-        } else {
-          const tail = imported.errors.length > 0 ? ` · ${imported.errors.length} skipped` : "";
-          setStatus(`✓ Imported ${imported.ok} skill${imported.ok === 1 ? "" : "s"} → ${AGENT_FOLDER}/${tail}`);
-          if (imported.ok > 0) this.onImported();
-          if (imported.errors.length === 0) this.later(() => this.close(), 1800);
+    fileInput.addEventListener("change", () => {
+      void (async () => {
+        const files = Array.from(fileInput.files ?? []);
+        if (files.length === 0) return;
+        btnImport.disabled = true;
+        btnPickFiles.disabled = true;
+        previewEl.empty();
+        setStatus(`Reading ${files.length} file${files.length === 1 ? "" : "s"}…`);
+        try {
+          const imported = await this.importLocalFiles(files, previewEl);
+          if (imported.cancelled) {
+            setStatus("Cancelled — nothing was imported.");
+          } else if (imported.ok === 0 && imported.errors.length > 0) {
+            setStatus(`No skills imported. ${imported.errors[0]}`);
+          } else {
+            const tail = imported.errors.length > 0 ? ` · ${imported.errors.length} skipped` : "";
+            setStatus(`✓ Imported ${imported.ok} skill${imported.ok === 1 ? "" : "s"} → ${AGENT_FOLDER}/${tail}`);
+            if (imported.ok > 0) this.onImported();
+            if (imported.errors.length === 0) this.later(() => this.close(), 1800);
+          }
+          if (imported.errors.length > 0) {
+            // Render the rejected list so the user can see WHY a file didn't import.
+            const errList = previewEl.createDiv({ cls: "gstack-import-error-list" });
+            errList.createDiv({ text: "Skipped files:", cls: "gstack-import-error-header" });
+            for (const e of imported.errors) errList.createDiv({ text: `• ${e}`, cls: "gstack-import-error-item" });
+          }
+        } finally {
+          btnImport.disabled = false;
+          btnPickFiles.disabled = false;
+          fileInput.value = "";  // allow re-picking the same file after a fix
         }
-        if (imported.errors.length > 0) {
-          // Render the rejected list so the user can see WHY a file didn't import.
-          const errList = previewEl.createDiv({ cls: "gstack-import-error-list" });
-          errList.createDiv({ text: "Skipped files:", cls: "gstack-import-error-header" });
-          for (const e of imported.errors) errList.createDiv({ text: `• ${e}`, cls: "gstack-import-error-item" });
-        }
-      } finally {
-        btnImport.disabled = false;
-        btnPickFiles.disabled = false;
-        fileInput.value = "";  // allow re-picking the same file after a fix
-      }
+      })();
     });
 
-    btnImport.addEventListener("click", async () => {
-      const url = urlInput.value.trim();
-      if (!url) { setStatus("Paste a GitHub URL first."); return; }
+    btnImport.addEventListener("click", () => {
+      void (async () => {
+        const url = urlInput.value.trim();
+        if (!url) { setStatus("Paste a GitHub URL first."); return; }
 
-      const kind = classifyGithubUrl(url);
-      if (kind === "unknown") {
-        setStatus("Error: Not a recognized GitHub URL. Expected https://github.com/owner/repo or …/blob/branch/path.md");
-        return;
-      }
+        const kind = classifyGithubUrl(url);
+        if (kind === "unknown") {
+          setStatus("Error: Not a recognized GitHub URL. Expected https://github.com/owner/repo or …/blob/branch/path.md");
+          return;
+        }
 
-      btnImport.disabled = true;
-      previewEl.empty();
+        btnImport.disabled = true;
+        previewEl.empty();
 
-      if (kind === "file") {
-        setStatus("Fetching…");
+        if (kind === "file") {
+          setStatus("Fetching…");
+          try {
+            const fetched = await this.fetchSkillFile(url);
+            if (this.closed) return;
+            setStatus("Review the skill below, then confirm the import.");
+            await this.renderSinglePreview(previewEl, fetched, setStatus, () => { btnImport.disabled = false; });
+          } catch (e: unknown) {
+            setStatus(`Error: ${(e as Error).message}`);
+            btnImport.disabled = false;
+          }
+          return;
+        }
+
+        // repo
+        setStatus("Fetching repo tree…");
+        this.scanCancelled = false;
+        showCancel(true);
         try {
-          const fetched = await this.fetchSkillFile(url);
+          const skills = await this.scanRepo(url, setStatus);
           if (this.closed) return;
-          setStatus("Review the skill below, then confirm the import.");
-          await this.renderSinglePreview(previewEl, fetched, setStatus, () => { btnImport.disabled = false; });
+          if (skills.length === 0) {
+            setStatus(
+              (this.scanCancelled ? "Scan cancelled. " : "") +
+                "No valid skill files found (looked for .md files with name + description frontmatter)." +
+                this.lastScanNote
+            );
+            btnImport.disabled = false;
+            return;
+          }
+          setStatus(
+            `${this.scanCancelled ? "Scan cancelled — " : ""}Found ${skills.length} skill${skills.length === 1 ? "" : "s"} — select which to import:` +
+              this.lastScanNote
+          );
+          await this.renderPreview(previewEl, skills, setStatus);
+          btnImport.disabled = false;
         } catch (e: unknown) {
           setStatus(`Error: ${(e as Error).message}`);
           btnImport.disabled = false;
+        } finally {
+          showCancel(false);
         }
-        return;
-      }
-
-      // repo
-      setStatus("Fetching repo tree…");
-      this.scanCancelled = false;
-      showCancel(true);
-      try {
-        const skills = await this.scanRepo(url, setStatus);
-        if (this.closed) return;
-        if (skills.length === 0) {
-          setStatus(
-            (this.scanCancelled ? "Scan cancelled. " : "") +
-              "No valid skill files found (looked for .md files with name + description frontmatter)." +
-              this.lastScanNote
-          );
-          btnImport.disabled = false;
-          return;
-        }
-        setStatus(
-          `${this.scanCancelled ? "Scan cancelled — " : ""}Found ${skills.length} skill${skills.length === 1 ? "" : "s"} — select which to import:` +
-            this.lastScanNote
-        );
-        await this.renderPreview(previewEl, skills, setStatus);
-        btnImport.disabled = false;
-      } catch (e: unknown) {
-        setStatus(`Error: ${(e as Error).message}`);
-        btnImport.disabled = false;
-      } finally {
-        showCancel(false);
-      }
+      })();
     });
   }
 
@@ -302,19 +306,21 @@ export class ImportSkillModal extends Modal {
       setStatus("");
       reenable();
     });
-    importBtn.addEventListener("click", async () => {
-      importBtn.disabled = true;
-      cancelBtn.disabled = true;
-      try {
-        await this.writeSkillFile(skill.name, content);
-        setStatus(`✓ Imported "${skill.name}" → ${AGENT_FOLDER}/${skill.name}.md`);
-        this.onImported();
-        this.later(() => this.close(), 1800);
-      } catch (e: unknown) {
-        setStatus(`Error: could not write "${skill.name}" — ${(e as Error).message}`);
-        importBtn.disabled = false;
-        cancelBtn.disabled = false;
-      }
+    importBtn.addEventListener("click", () => {
+      void (async () => {
+        importBtn.disabled = true;
+        cancelBtn.disabled = true;
+        try {
+          await this.writeSkillFile(skill.name, content);
+          setStatus(`✓ Imported "${skill.name}" → ${AGENT_FOLDER}/${skill.name}.md`);
+          this.onImported();
+          this.later(() => this.close(), 1800);
+        } catch (e: unknown) {
+          setStatus(`Error: could not write "${skill.name}" — ${(e as Error).message}`);
+          importBtn.disabled = false;
+          cancelBtn.disabled = false;
+        }
+      })();
     });
   }
 
@@ -340,7 +346,7 @@ export class ImportSkillModal extends Modal {
 
     for (const skill of skills) {
       const row = list.createDiv({ cls: "gstack-import-item" });
-      const checkbox = row.createEl("input", { attr: { type: "checkbox" }, cls: "gstack-import-check" }) as HTMLInputElement;
+      const checkbox = row.createEl("input", { attr: { type: "checkbox" }, cls: "gstack-import-check" });
       checkbox.type = "checkbox";
       checkbox.checked = true;
       const info = row.createDiv({ cls: "gstack-import-item-info" });
@@ -359,48 +365,50 @@ export class ImportSkillModal extends Modal {
     }
     refreshLabel();
 
-    importBtn.addEventListener("click", async () => {
-      importBtn.disabled = true;
-      const picked = skills.filter((s) => selected.has(s.path));
-      const overwriting = picked.filter((s) => existing.has(s.path));
-      if (overwriting.length > 0) {
-        const ok = await this.askConfirm(
-          container,
-          `${overwriting.length} existing skill${overwriting.length === 1 ? "" : "s"} will be overwritten: ${overwriting.map((s) => s.name).join(", ")}`,
-          "Overwrite and import"
-        );
-        if (!ok) { refreshLabel(); return; }
-      }
-      setStatus(`Importing ${picked.length}…`);
-      await this.ensureAgentFolder();
-      let count = 0;
-      let rejected = 0;
-      const failures: string[] = [];
-      const written = new Set<string>();
-      for (const sk of picked) {
-        if (!isSafeSkillName(sk.name)) {
-          rejected++;
-          continue;
+    importBtn.addEventListener("click", () => {
+      void (async () => {
+        importBtn.disabled = true;
+        const picked = skills.filter((s) => selected.has(s.path));
+        const overwriting = picked.filter((s) => existing.has(s.path));
+        if (overwriting.length > 0) {
+          const ok = await this.askConfirm(
+            container,
+            `${overwriting.length} existing skill${overwriting.length === 1 ? "" : "s"} will be overwritten: ${overwriting.map((s) => s.name).join(", ")}`,
+            "Overwrite and import"
+          );
+          if (!ok) { refreshLabel(); return; }
         }
-        if (written.has(sk.name)) {
-          failures.push(`${sk.name} (${sk.path}) — another selected file already uses this name`);
-          continue;
+        setStatus(`Importing ${picked.length}…`);
+        await this.ensureAgentFolder();
+        let count = 0;
+        let rejected = 0;
+        const failures: string[] = [];
+        const written = new Set<string>();
+        for (const sk of picked) {
+          if (!isSafeSkillName(sk.name)) {
+            rejected++;
+            continue;
+          }
+          if (written.has(sk.name)) {
+            failures.push(`${sk.name} (${sk.path}) — another selected file already uses this name`);
+            continue;
+          }
+          try {
+            await this.app.vault.adapter.write(`${AGENT_FOLDER}/${sk.name}.md`, sk.rawContent);
+            written.add(sk.name);
+            count++;
+          } catch (e: unknown) {
+            failures.push(`${sk.name} — ${(e as Error).message}`);
+          }
         }
-        try {
-          await this.app.vault.adapter.write(`${AGENT_FOLDER}/${sk.name}.md`, sk.rawContent);
-          written.add(sk.name);
-          count++;
-        } catch (e: unknown) {
-          failures.push(`${sk.name} — ${(e as Error).message}`);
-        }
-      }
-      const tail =
-        (rejected > 0 ? ` (${rejected} rejected — unsafe name)` : "") +
-        (failures.length > 0 ? ` · ${failures.length} failed: ${failures.join("; ")}` : "");
-      setStatus(`${failures.length > 0 ? "" : "✓ "}Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER}/${tail}`);
-      if (count > 0) this.onImported();
-      if (failures.length === 0) this.later(() => this.close(), 1800);
-      else refreshLabel();
+        const tail =
+          (rejected > 0 ? ` (${rejected} rejected — unsafe name)` : "") +
+          (failures.length > 0 ? ` · ${failures.length} failed: ${failures.join("; ")}` : "");
+        setStatus(`${failures.length > 0 ? "" : "✓ "}Imported ${count} skill${count === 1 ? "" : "s"} into ${AGENT_FOLDER}/${tail}`);
+        if (count > 0) this.onImported();
+        if (failures.length === 0) this.later(() => this.close(), 1800);
+        else refreshLabel();
+      })();
     });
   }
 

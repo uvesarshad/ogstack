@@ -75,7 +75,7 @@ export function renderSessionMenu(menu: HTMLElement, model: SessionMenuModel, h:
   menu.empty();
   const items: HTMLButtonElement[] = [];
   const add = (parent: HTMLElement, text: string, cls: string, onClick: () => void, meta?: string, current = false) => {
-    const b = parent.createEl("button", { cls: `gstack-bar2-session-item ${cls}` }) as HTMLButtonElement;
+    const b = parent.createEl("button", { cls: `gstack-bar2-session-item ${cls}` });
     b.setAttribute("role", "menuitem");
     b.tabIndex = -1;
     b.createSpan({ cls: "gstack-bar2-session-title", text });

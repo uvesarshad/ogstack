@@ -720,7 +720,16 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 180_000;
 export const DEFAULT_TOTAL_TIMEOUT_MS = 900_000;
 export const DEFAULT_KILL_GRACE_MS = 3_000;
 
-interface ProviderError { status: number; body: string }
+/** Thrown for CLI failures. Same `{ status, body }` shape the HTTP providers expose; message mirrors body. */
+class ProviderError extends Error {
+  readonly status = 0;
+  readonly body: string;
+  constructor(body: string) {
+    super(body);
+    this.name = "ProviderError";
+    this.body = body;
+  }
+}
 
 function abortError(): Error {
   const e = new Error("The operation was aborted.");
@@ -754,7 +763,7 @@ export class CliProvider implements LLMProvider {
     };
     const fail = (body: string): ProviderError => {
       reportStop({ reason: "error", message: body });
-      return { status: 0, body };
+      return new ProviderError(body);
     };
 
     if (signal?.aborted) {
