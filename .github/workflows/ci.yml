@@ -27,8 +27,43 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Runtime dependencies are zero today, so this guards future additions.
+      # (Dev tooling is not part of the shipped plugin and is not gated here.)
+      - name: Dependency audit (runtime)
+        run: npm audit --omit=dev --audit-level=high
+
       - name: Run tests
         run: npm test
 
+      # Already part of `npm test`; run again by name so an accessibility
+      # regression shows up as its own failing step.
+      - name: Accessibility checks (axe-core)
+        run: npm run test:a11y
+
       - name: Build
         run: npm run build
+
+  # The CLI provider against a real child process (a fake `claude`, no account
+  # needed) on the two systems with the most fragile process handling: macOS
+  # (process groups, GUI-launched PATH) and Windows (.cmd shims through
+  # cmd.exe, taskkill). Ubuntu runs the same file as part of `npm test`.
+  cli-spawn:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Real-process CLI spawn tests
+        run: npx vitest run src/__tests__/providers/cli-spawn.test.ts
