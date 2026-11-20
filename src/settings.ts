@@ -533,7 +533,7 @@ interface PluginWithSettings extends Plugin {
 // What ogstack can and cannot keep a CLI away from (A8). Shown under the CLI settings.
 export function cliPrivacyWarning(kind: CliKind): string {
   if (kind === "claude-cli") {
-    return "Excluded folders, .obsidian and ogstack's chat and snapshot folders are blocked from the CLI's read tools; the per-note frontmatter exclusion can't be enforced inside the CLI.";
+    return "Excluded folders, Obsidian's settings folder and ogstack's chat and snapshot folders are blocked from the CLI's read tools; the per-note frontmatter exclusion can't be enforced inside the CLI.";
   }
   return `Private-folder exclusions can't be enforced inside ${CLI_LABELS[kind]}: it can read any file in your vault${kind === "codex-cli" ? " (Codex can also read outside it)" : ""}.`;
 }
@@ -1415,7 +1415,7 @@ export class GStackSettingTab extends PluginSettingTab {
     // Direct CLI edits need this switch, a folder, and their own toggle (A1). The toggle's
     // description says what is still missing, and is refreshed when either input changes.
     const directEditsHelp =
-      "Off by default. Only Claude Code can edit files this way, and only inside the folders listed under “Folders agents may write to”; it never edits .obsidian, _agent or excluded folders. There is no diff approval and no snapshot, so ogstack cannot undo these edits. Needs “Allow agent file writes” on and at least one allowed folder. Codex CLI and Gemini CLI always stay read-only.";
+      "Off by default. Only Claude Code can edit files this way, and only inside the folders listed under “Folders agents may write to”; it never edits Obsidian's settings folder, _agent or excluded folders. There is no diff approval and no snapshot, so ogstack cannot undo these edits. Needs “Allow agent file writes” on and at least one allowed folder. Codex CLI and Gemini CLI always stay read-only.";
     let directEdits: Setting | null = null;
     const refreshDirectEdits = (): void => {
       if (!directEdits) return;

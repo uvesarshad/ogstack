@@ -92,7 +92,7 @@ function errorMessage(err: unknown): string {
 }
 
 function defaultRandomUUID(): string {
-  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  const c: { randomUUID?: () => string } | undefined = typeof window !== "undefined" ? window.crypto : undefined;
   if (c && typeof c.randomUUID === "function") return c.randomUUID();
   throw new Error("crypto.randomUUID is not available");
 }

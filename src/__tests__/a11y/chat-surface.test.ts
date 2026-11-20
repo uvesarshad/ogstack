@@ -26,7 +26,11 @@ vi.mock("obsidian", async (importOriginal) => {
 
 vi.mock("../../providers/provider-interface", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, getProvider: vi.fn(() => ({ stream: (req: LLMRequest) => h.script(req) })) };
+  return {
+    ...actual,
+    getProvider: vi.fn(() => ({ stream: (req: LLMRequest) => h.script(req) })),
+    getProviderFor: vi.fn(() => ({ stream: (req: LLMRequest) => h.script(req) })),
+  };
 });
 
 import { BarChat } from "../../bar-chat";

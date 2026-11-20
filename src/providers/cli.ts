@@ -14,3 +14,5 @@ export * from "./cli/windows";
 export * from "./cli/parsers";
 export * from "./cli/errors";
 export * from "./cli/run";
+export * from "./cli/run-files";
+export * from "./cli/status";

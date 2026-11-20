@@ -44,7 +44,7 @@ export function hashMessages(messages: ReadonlyArray<Pick<ChatMessage, "role" | 
 
 /** A fresh CLI session id (UUID v4; `--session-id` requires one). */
 export function newCliSessionId(): string {
-  const c = (globalThis as { crypto?: Crypto }).crypto;
+  const c: Crypto | undefined = typeof window !== "undefined" ? window.crypto : undefined;
   if (c && typeof c.randomUUID === "function") return c.randomUUID();
   const bytes = new Uint8Array(16);
   if (c && typeof c.getRandomValues === "function") c.getRandomValues(bytes);

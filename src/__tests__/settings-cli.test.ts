@@ -340,7 +340,7 @@ describe("direct edits switch (A1)", () => {
     expect(row.toggles[0].value).toBe(false);
     expect(plugin.settings.cliDirectEdits).toBe(false);
     expect(row.desc).toMatch(/Only Claude Code can edit/);
-    expect(row.desc).toMatch(/never edits \.obsidian, _agent or excluded folders/);
+    expect(row.desc).toMatch(/never edits Obsidian's settings folder, _agent or excluded folders/);
     expect(row.desc).toMatch(/no diff approval and no snapshot/);
     expect(row.desc).toMatch(/Allow agent file writes/);
     expect(row.desc).toMatch(/Codex CLI and Gemini CLI always stay read-only/);
@@ -427,7 +427,7 @@ describe("wording and privacy text (A3, A8)", () => {
   });
 
   it("shows the right privacy limits per CLI", () => {
-    expect(cliPrivacyWarning("claude-cli")).toMatch(/Excluded folders, \.obsidian and ogstack's chat and snapshot folders are blocked/);
+    expect(cliPrivacyWarning("claude-cli")).toMatch(/Excluded folders, Obsidian's settings folder and ogstack's chat and snapshot folders are blocked/);
     expect(cliPrivacyWarning("claude-cli")).toMatch(/per-note frontmatter exclusion can't be enforced/);
     expect(cliPrivacyWarning("codex-cli")).toBe(
       "Private-folder exclusions can't be enforced inside Codex CLI: it can read any file in your vault (Codex can also read outside it)."

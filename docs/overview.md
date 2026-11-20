@@ -21,8 +21,8 @@ ogstack is classified as Tier 3. It has no web backend, but it drives local work
 - Context is rebuilt on every turn from stored session state. Chat windows hold no prompt or skill state; a turn is owned by a registry and survives its window.
 - Two-stage context: a metadata BFS with scoring and a real token budget (truncate, never silently drop), then optional Context Scout re-ranking for skill chats.
 - Chats persist as markdown files in `_agent/chats/` in the vault, with a per-session write queue and merge on outside changes.
-- Privacy gate (`src/privacy.ts`) applies to context, mentions and agent tools; cloud use needs a one-time disclosure.
-- Agent writes are fail-closed: a setting, allowed folders, path rules, a diff approval dialog, a stale check and a snapshot before overwrite. Agent skills run through one provider-neutral loop with native tool-calling adapters; CLI providers run their own agent under read-only flags.
+- Privacy gate (`src/privacy.ts`) applies to context, mentions and agent tools; for the Claude CLI excluded folders become read-deny rules, while Codex and Gemini CLI cannot honour them. Cloud use, CLI providers included, needs a one-time disclosure naming the company.
+- Agent writes are fail-closed: a setting, allowed folders, path rules, a diff approval dialog, a stale check and a snapshot before overwrite. Agent skills run through one provider-neutral loop with native tool-calling adapters; CLI providers run their own agent with a read-only tool allow-list by default; Claude Code may edit files only on an explicit opt-in, inside the allowed folders (docs/api/cli-permissions.md).
 - Opt-in, pinned skill install with a hash manifest; nothing downloads at startup.
 
 ## Directory Map
@@ -34,12 +34,16 @@ ogstack is classified as Tier 3. It has no web backend, but it drives local work
 - docs/ui/layout-system.md: sidebar leaf, floating bar geometry, hotkey and workspace events.
 - docs/ui/theming.md: styles.css structure, theme variables, focus, narrow layouts, reduced motion.
 - docs/api/llm-providers.md: provider interface, stream core, retry, errors, native tool calling.
-- docs/api/cli-providers.md: Claude/Codex/Gemini CLI executors (src/providers/cli/), run options, permission flags, trust boundary.
+- docs/api/cli-providers.md: Claude/Codex/Gemini CLI executors (src/providers/cli/): run options, sessions, env, lifecycle, discovery and status.
+- docs/api/cli-permissions.md: CLI argv per purpose, the per-run Claude settings file (deny/allow, hooks off), trust boundary, live findings, tested versions.
+- docs/api/cli-output.md: CLI output parsing (reply text, run info and billing, activity rows), error codes and plain-language texts, recorded CLI fixtures.
 - docs/api/storage.md: chat file format, write safety, migrations.
 - docs/api/external-services.md: every remote endpoint and credential.
 - docs/state/app-state.md: settings persistence, startup order, listeners, sidebar state.
 - docs/infra/environment.md: build env, settings keys, secret storage, pinned install, mobile.
-- docs/infra/testing.md: test layout, mocks and helpers, commands.
+- docs/infra/testing.md: test layout, mocks and helpers, commands, real-process CLI tests, smoke script, accessibility checks.
+- docs/architecture/decisions.md: standing decisions (raw CLI over SDK, subscription wording, CLI login only, which Claudian features to build or reject).
+- docs/user/cli-troubleshooting.md: user help for CLI providers (not found, sign-in, billing-key trap, usage limits, privacy limits).
 - docs/modules/context-engine.md: BFS, scoring, budget, Scout, mentions, privacy, framing.
 - docs/modules/ui-system.md: BarChat, binding, turn lifecycle, rendering, context chip, editor writers.
 - docs/modules/skill-system.md: skill format, loader, manager/import/lint, pinned install and updates.

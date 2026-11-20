@@ -174,7 +174,9 @@ suite("CliProvider against a real child process (fake claude)", () => {
     await collect(make("normal"), request(marker, newSeen()));
     const rec = readRecord();
     expect(rec.stdin).toContain(marker);
-    expect(rec.stdin).toContain("You are a test assistant.");
+    // The system prompt travels in a private temp file (A16), never on stdin or argv.
+    expect(rec.stdin).not.toContain("You are a test assistant.");
+    expect(rec.flagFiles["--append-system-prompt-file"]?.content).toContain("You are a test assistant.");
     const argvText = JSON.stringify(rec.argv);
     expect(argvText).not.toContain("MARKER-7f3a");
     expect(argvText).not.toContain("You are a test assistant.");
