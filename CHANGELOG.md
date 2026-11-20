@@ -84,12 +84,43 @@ All notable changes to ogstack will be documented here. The format follows
   settings, `provider` / `model` / `max_output_tokens` per skill
 - CLI providers start read-only with explicit permission flags, a scrubbed
   environment, process-group kill on stop or timeout, redacted errors and Windows
-  `.cmd` handling. Turning on Allow agent file writes lets the CLI edit files;
-  ogstack's folder list, approval and snapshots do not apply to it
+  `.cmd` handling (see "CLI providers" below for the current rules)
 - Skill manager lists nested skills with enable/disable; import previews and
   confirms overwrites; **Check skills for problems** lints skills; reviewed
   updates for installed gstack skills show a diff and change nothing until you
   press Apply
+
+### CLI providers (Claude Code, Codex, Gemini CLI)
+
+- CLIs run with a read-only tool allow-list. Claude Code can edit files only if
+  you turn on **Let the CLI edit files directly**, and only inside your allowed
+  write folders (no ogstack approval dialog or snapshots for those edits)
+- Excluded and private folders are read-denied for Claude Code. Codex and
+  Gemini CLI cannot honour them, and the settings and docs say so
+- **Use the CLI's own login only** (on by default) keeps API keys out of the
+  CLI's environment so it cannot silently bill a key. A billing badge in the
+  model chip shows whether the signed-in account or an API key pays
+- Settings status card per CLI with **Check** (installed, version, signed in,
+  who is billed) and **Detect** (finds a CLI that Obsidian cannot see when
+  started from the Dock); both are free. Each CLI has its own path
+- Claude Code chats resume their CLI session instead of replaying everything
+- CLI failures show plain-language messages (not installed, not signed in,
+  usage limit, timeout, refused action) instead of raw output
+- Activity rows under a CLI reply show what it did: tools used, refused
+  actions, retries, commands and file changes
+- Gemini CLI uses structured output when your version supports it
+
+### Chat surfaces
+
+- Sidebar: keep several chats open as tabs (restored on restart). **Fork from
+  here** on any message starts a new chat with the conversation up to that point
+- **Rewrite selection with AI**: select text, say what to change, review a diff,
+  accept or reject (API providers only; Undo works)
+- Attach images to chat messages (button, paste or drop; up to 4 per message,
+  5 MB each) for Claude, OpenAI, Gemini, Grok and Ollama vision models. CLI
+  providers say they can't receive images
+- German interface (follows Obsidian's language); the strings are in
+  translation files, so more languages can be added
 
 ### Privacy
 
@@ -101,6 +132,8 @@ All notable changes to ogstack will be documented here. The format follows
 
 - Settings writes are serialized (no lost updates), startup waits for the
   workspace, the status bar shows activity and opens the sidebar when clicked
+- CI also runs the CLI process tests on macOS and Windows, CodeQL and an
+  `npm audit` step, plus automated accessibility checks of the main dialogs
 - `npm run typecheck`; `npm run build` typechecks first; `obsidian` dev
   dependency pinned; `scripts/bump-version.mjs` and
   `scripts/check-version-sync.mjs`; the release workflow checks that manifest,
@@ -127,7 +160,7 @@ All notable changes to ogstack will be documented here. The format follows
 ### Known gaps
 
 - Not yet checked live: the Claude API from Obsidian's renderer (CORS), the
-  secret-storage API, the CLI permission flags on real CLIs and on Windows, and
+  secret-storage API, the Gemini CLI and Windows (Claude Code and Codex were checked live), and
   the minimum Obsidian version. The plugin stays desktop only
 
 ## [0.2.2] — 2026-05-20

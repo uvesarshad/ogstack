@@ -3,7 +3,7 @@
 > Scope: Floating command overlays, sidebar panel views, chat window binding, turn lifecycle, and editor integrations.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-21 (CLI sessions, activity rows, billing badge; sidebar tabs, fork from a message)
+> Last updated: 2026-11-21
 
 ## Overview
 The UI System governs how users interact with ogstack inside Obsidian: text input, live reply rendering, the ASK answer form, autocomplete popups, and inserting replies back into notes. The same `BarChat` class runs in the floating bar and inside the sidebar.
@@ -69,6 +69,7 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
   - latest reply with text: Insert at cursor / Append / Copy (+ Regenerate when it is the last message).
 - Retry/Regenerate drop the trailing assistant message and re-run from the stored user turn (`gstack-bar2-retry-btn`).
 - "Fork from here" (A24): every message's tail ends with a Fork button (hidden while a turn runs). `forkSession` creates a chat for the same note titled "<title> (fork)" holding the messages up to and including that one (deep copies: role, content, timestamp, tool calls, status, error text) plus `skillName`, `agentSkillName`, `boundNotePath`, `mentionedPaths` and `followNote`. It never copies `cliSession` (the fork starts a fresh CLI session with a full replay), the pin or the orphan flag. It refuses with a notice while the source chat has a turn in the registry. The floating bar switches to the fork; the sidebar opens it in a new tab.
+- Image attachments (src/chat/attachments-ui.ts): the composer has an attach button left of the input, paste into the input and drop on the card. Up to 4 images per message, 5 MB each, PNG, JPEG, GIF or WebP; chips with remove buttons show above the input row. Images go only with typed sends. `submitUserText` checks `imageProblemFor(provider, images)` before anything is saved: a CLI provider (or a type the provider refuses) gets a Notice and the message and images stay in the composer. On save the files go to `_agent/attachments/<session>/` and the message stores their references; sent messages show an "Image N · size" line. The turn runner re-checks before any network call. A send with only images and no text is allowed.
 - Edit puts the last user message in the input with a banner; sending removes that message and everything after it (earlier turns, partial/failed included, stay) right before the new text is saved. Only typed sends apply an edit, never ASK answers. Escape or Cancel drops it.
 - The live reply is a `gstack-bar2-msg-streaming` bubble updated in place from the TurnJob snapshot. Markdown is rendered into its `gstack-bar2-live-body` at most every 250 ms (`LIVE_RENDER_MS`: first text immediately, then leading + trailing throttle) through the same defang/neutralize passes as stored replies; text that arrived since the last render shows as plain text in `gstack-bar2-live-tail`, so streaming never stalls. Only this bubble is re-rendered, and it becomes the saved message in place. Tools/warnings redraw only when they change, half-written `<ASK` tags are hidden (`stripAsksForStreaming`). `aria-busy` is true on the log meanwhile.
 - Tool calls render as `<details>` with full input, stored output, round, duration (kept in memory per tool id) and the snapshot path of a write.

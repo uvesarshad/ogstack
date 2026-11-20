@@ -51,7 +51,7 @@ ogstack is a chat with your vault. You talk to a model in a floating bar or in t
 ### Two places to chat
 
 - **Floating bar.** Run the command **ogstack: Show AI bar** (default hotkey **Ctrl/Cmd + Shift + Space**; rebind it in Settings → Hotkeys). It follows the note you have open: switch notes and it shows that note's latest chat. Drag the header to move it, drag the corner to resize; position and size are remembered (Settings → ogstack → Reset bar position undoes that). Escape closes it. The toolbar has New chat, a chat picker, Compact, Save to note, and Open in sidebar.
-- **Sidebar.** Click the wand icon in the left ribbon (or the status-bar indicator). It lists your chat history: pinned chats on top, the rest grouped by note, with search, rename, pin, delete with Undo, and "Export all chats to a note". Picking a chat opens it in place. Chats about notes you deleted are flagged and can be cleaned up in one click. A first-run checklist (add a key, test the connection, open a chat) shows until you are set up.
+- **Sidebar.** Click the wand icon in the left ribbon (or the status-bar indicator). It lists your chat history: pinned chats on top, the rest grouped by note, with search, rename, pin, delete with Undo, and "Export all chats to a note". Picking a chat opens it in a tab; several chats can stay open as tabs (restored on restart) and a running reply keeps going when you switch. Chats about notes you deleted are flagged and can be cleaned up in one click. A first-run checklist (add a key, test the connection, open a chat) shows until you are set up.
 
 Chats are plain markdown files in `_agent/chats/` inside your vault, so they sync and are searchable. A reply keeps running if you leave the chat; it is saved when it finishes.
 
@@ -66,6 +66,12 @@ Chats are plain markdown files in `_agent/chats/` inside your vault, so they syn
 | Enter (or Ctrl/Cmd+Enter, see Settings → Send key) | Send. The other combination inserts a new line |
 
 Typing `/` or `@` opens a suggestion list: arrow keys then Enter, or Tab, to pick.
+
+**Images.** The **+** button next to the input (or paste, or drop a file on the chat) attaches up to 4 images per message, 5 MB each (PNG, JPEG, GIF or WebP) for Claude, OpenAI, Gemini, Grok and Ollama vision models. They are saved in `_agent/attachments/` in your vault. CLI providers can't receive images and say so before anything is sent.
+
+**Rewrite selection with AI.** Select text in a note and run **ogstack: Rewrite selection with AI…** (or use the editor right-click menu), say what to change, then review a diff and accept or reject it. Accept makes a single edit, so Undo brings the old text back. API providers only; private and excluded notes are refused.
+
+**German interface.** The interface follows Obsidian's language; German is included, and other languages fall back to English.
 
 ### See what was sent
 
@@ -83,6 +89,7 @@ Nothing is written into your notes by default. Under the latest reply:
 ### When things go wrong, or you want another go
 
 - **Retry** a failed reply, **Regenerate** the last one, **Edit** your last message and resend it (the reply after it is replaced).
+- **Fork** (button on every message) starts a new chat that holds the conversation up to that message, so you can try another direction without losing the original.
 - **Stop** (or Escape) cancels a running reply; text that already arrived is kept and marked as stopped. Replies that hit the output limit or lose their connection are kept and marked as incomplete.
 - **Compact** summarises the older part of a long chat. A backup copy is saved first (`_agent/chats/backups/`), and nothing changes if the summary comes back empty or too short. When history would not fit the model's window, the oldest turns are left out of that request (never deleted) and you are warned.
 - Clarifying questions from the model (`<ASK>`) appear as a form with text boxes or choices; your answers go back as the next message.
@@ -104,7 +111,7 @@ Each provider keeps its own API key and model in Settings → ogstack; switching
 
 All HTTP providers stream, with timeouts that reset on every chunk, retries with backoff on rate limits and server errors, and plain-language errors (bad key, model not found, context too long). **Settings → Test connection** pings the provider; the Provider health panel shows which model ranks your notes and an estimate of request size against the model's context window. Ollama models you have pulled can be listed with Refresh.
 
-**CLI providers** run the `claude`, `codex` or `gemini` program you already installed, using the account it is signed in to. The CLI's own terms and usage limits apply, and whatever account it uses is what gets billed (ogstack shows tokens only, no estimate). Nothing is sent to the model when you set one up: **Settings → Provider health** has a status card per CLI with **Check** (installed? version? signed in? who is billed?) and **Detect** (finds a CLI that Obsidian can't see when started from the Dock), both free, and a separate **Send a test message**. By default ogstack starts the CLI with read-only permission flags, a trimmed environment that hides API keys so it uses its own login, no shell, and a kill on Stop or timeout. A CLI is a separate agent program, so ogstack cannot see or veto everything it does. Notes you send through a CLI go to its company (Anthropic, OpenAI or Google), and you see that in the first-use notice. **Private-folder exclusions** are enforced only for Claude Code's read tools; Codex CLI and Gemini CLI can read any file in your vault (Codex also outside it). The separate switch **Let the CLI edit files directly** (off by default) lets Claude Code edit notes inside your allowed write folders without ogstack's approval dialog or snapshots. Troubleshooting: [docs/user/cli-troubleshooting.md](docs/user/cli-troubleshooting.md). Details and limits: [docs/api/cli-providers.md](docs/api/cli-providers.md).
+**CLI providers** run the `claude`, `codex` or `gemini` program you already installed, using the account it is signed in to. The CLI's own terms and usage limits apply, and whatever account it uses is what gets billed (ogstack shows tokens only, no estimate). Nothing is sent to the model when you set one up: **Settings → Provider health** has a status card per CLI with **Check** (installed? version? signed in? who is billed?) and **Detect** (finds a CLI that Obsidian can't see when started from the Dock), both free, and a separate **Send a test message**. By default ogstack starts the CLI with read-only permission flags, a trimmed environment that hides API keys so it uses its own login, no shell, and a kill on Stop or timeout. A CLI is a separate agent program, so ogstack cannot see or veto everything it does. Claude Code chats resume the CLI's own session, a badge in the model chip shows whether the signed-in account or an API key pays, and the activity of an agent CLI (tools, refused actions, retries) shows as rows under its reply. Notes you send through a CLI go to its company (Anthropic, OpenAI or Google), and you see that in the first-use notice. **Private-folder exclusions** are enforced only for Claude Code's read tools; Codex CLI and Gemini CLI can read any file in your vault (Codex also outside it). The separate switch **Let the CLI edit files directly** (off by default) lets Claude Code edit notes inside your allowed write folders without ogstack's approval dialog or snapshots. Troubleshooting: [docs/user/cli-troubleshooting.md](docs/user/cli-troubleshooting.md). Details and limits: [docs/api/cli-providers.md](docs/api/cli-providers.md).
 
 **API keys** are stored in the plugin's `data.json` as plain text by default. If your Obsidian offers secret storage, Settings → ogstack → Provider has "Keep API keys out of data.json", which moves them there (per device). Obsidian Sync does not sync plugin data by default, but Git, Dropbox, iCloud and similar will carry `data.json`: exclude it if you share a vault.
 
@@ -249,7 +256,7 @@ Releases use plain `X.Y.Z` tags (no `v` prefix); see [RELEASING.md](RELEASING.md
 
 - **Claude API from Obsidian's renderer (CORS).** The browser-access header is sent, but this has not been tried with a real key. No equivalent is known for x.ai and none is sent. If a provider is blocked, there is no non-streaming fallback yet.
 - **Secret storage.** The Obsidian secret-storage API is detected at runtime; its behaviour is assumed and has only been tested against a fake.
-- **CLI providers.** The permission flags follow each CLI's documentation and are tested with mocked processes, not against live CLIs or on Windows. A CLI release that renames a flag makes it fail rather than run unrestricted.
+- **CLI providers.** The permission flags follow each CLI's documentation and are tested with fake processes (macOS and Windows in CI); Claude Code and Codex were also checked live, Gemini CLI and Windows were not. A CLI release that renames a flag makes it fail rather than run unrestricted.
 - **Minimum Obsidian version** (1.4.4) is set by the code's needs, not tested on that version.
 - **Mobile** is not supported: the plugin is desktop only, and whether API calls would work from the mobile renderer is unknown.
 - **Paths.** Whether `..` or symlinks could escape the vault inside a real Obsidian is unverified; `..` is refused before any vault call.

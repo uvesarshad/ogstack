@@ -51,14 +51,14 @@ AGENT NOTE: when you change behaviour that one of these decisions covers, update
 **Why.** Live checks (2026-11-11, flags re-checked 2026-11-21) showed today's deny-list approach still exposed 18 extra tools, and that `acceptEdits` wrote under `.obsidian/` without asking. Only Claude can express folder rules; Codex can read outside the vault.
 
 ## D5. Surfaces Claudian has that ogstack lacks (A24)
-One verdict each. "Build" items are scheduled in the CLI job's wave 2.
+One verdict each. "Build" items were built in the CLI job's wave 2 (status in the Reason column).
 
 | Surface | Verdict | Reason |
 |---|---|---|
-| Parallel tabs in the sidebar | Build | Chats are already separate markdown files and windows hold no state, so several chat windows side by side cost little and match how people work. |
-| Fork from any message | Build | Copy the chat up to that message into a new chat file; for a Claude CLI session also `--fork-session`. Cheap, and Edit-last/Regenerate already need the same re-sync. |
-| Inline edit with a diff | Build, API providers only | Rewrite a selection through the existing write-approval dialog and write gate (snapshot first). CLIs are excluded: they cannot be held to the gate. |
-| Image attachments | Build, vision-capable API providers only | The API providers accept images in a documented way. The CLIs have no stable image input over stdin. |
+| Parallel tabs in the sidebar | Built | Chats are already separate markdown files and windows hold no state, so several chat windows side by side cost little and match how people work. Up to 8 tabs, restored on restart (src/sidebar/tabs.ts). |
+| Fork from any message | Built | Copies the chat up to that message into a new chat file. A fork starts a fresh CLI session with a full replay; it does not use `--fork-session`, so no session id is shared between chats. |
+| Inline edit with a diff | Built, API providers only | Rewrite a selection and show a diff dialog; Accept makes one editor edit, and Undo is the way back. The agent write gate (allowed folders, snapshot) does not apply: the user selects the text, sees the diff and approves it, and nothing else is written. CLIs are excluded: they cannot be held to this flow. See docs/modules/inline-edit.md. |
+| Image attachments | Built, vision-capable API providers only | The API providers accept images in a documented way. The CLIs have no stable image input over stdin. |
 | Side chat | Later | Needs a clear rule for what context it may see and how it merges back; not required for the CLI work. |
 | Projects with memory files | Later (not on the owner's list; recommendation) | Needs a storage and privacy design (memory files are more vault text sent to providers). |
 | Code rewind | Reject | Needs the CLI's file checkpoints, which the raw CLI does not expose. ogstack's own writes already snapshot to `_agent/snapshots` and show a diff first. |

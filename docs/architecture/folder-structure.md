@@ -3,7 +3,7 @@
 > Scope: Directory mapping, conventions, and layout rules.
 > Rendering context: N/A
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 ogstack compiles `src/main.ts` into one `main.js` at the repo root (esbuild, CJS). Obsidian loads `main.js`, `manifest.json` and `styles.css`. Source is flat at the top level for the plugin shell and split into folders by concern for logic that grew.
@@ -34,8 +34,10 @@ Plugin shell and UI (top level):
 - agent-loop.ts: Claude agent entry point and re-exports.
 
 Folders:
-- src/chat/: window-independent chat logic: turn-runner, turn-registry, prompt-builder, history, compaction, session-ops, session-menu, context-report, pricing, tool-details, write-approval, note-writer, render-safety, asks, ask-ui, autosize, geometry.
-- src/sidebar/: sessions list rendering (session-list.ts) and the first-run checklist (onboarding.ts).
+- src/chat/: window-independent chat logic: turn-runner, turn-registry, prompt-builder, history, compaction, session-ops, session-menu, context-report, pricing, tool-details, write-approval, note-writer, render-safety, asks, ask-ui, autosize, geometry, fork, cli-session, attachments, attachments-ui.
+- src/sidebar/: sessions list rendering (session-list.ts), the first-run checklist (onboarding.ts) and the chat tabs (tabs.ts).
+- src/i18n/: translations: index (`t`, locale), en, de, note-en, note-de (the first-run note per language).
+- src/inline-edit/: Rewrite selection with AI: index (command and menu), run (flow), prompt, ui (dialogs).
 - src/agent/: provider-neutral loop (loop.ts), types, shared guarded tool executor (shared.ts), runner (run-agent.ts), per-skill runtime (runtime.ts), and adapters/ (openai, gemini, ollama, schema, stream).
 - src/tools/: vault-tools.ts (tool schemas and executors), write-gate.ts, tool-paths.ts.
 - src/providers/: provider-interface, stream-core, transport (fetch with a requestUrl fallback for CORS-blocked renderers), retry, errors, claude, openai, gemini, grok, ollama, cli (barrel), models, scout-target, health, platform.

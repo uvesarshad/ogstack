@@ -3,7 +3,7 @@
 > Scope: Central index, tech stack, and architectural baseline for the ogstack Obsidian plugin.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 ogstack is a vault-aware AI chat and skill system for Obsidian (desktop only). The user chats in a floating bar or the sidebar. For every message the plugin rebuilds the context from the bound note: it walks the note graph, scores and optionally re-ranks linked notes with a cheap model, adds `@`-mentioned notes and the editor selection, and packages them into an XML block in the system prompt. Replies stream into the chat; the user decides whether to insert them into a note. Skills (markdown files with YAML frontmatter) add prompts, and agent skills let the model call vault tools behind a write gate. Everything runs inside the Obsidian client: no server, no database, no external SDKs.
@@ -46,6 +46,8 @@ ogstack is classified as Tier 3. It has no web backend, but it drives local work
 - docs/user/cli-troubleshooting.md: user help for CLI providers (not found, sign-in, billing-key trap, usage limits, privacy limits).
 - docs/modules/context-engine.md: BFS, scoring, budget, Scout, mentions, privacy, framing.
 - docs/modules/ui-system.md: BarChat, binding, turn lifecycle, rendering, context chip, editor writers.
+- docs/modules/inline-edit.md: Rewrite selection with AI: flow, privacy gate, stale check, diff dialog.
+- docs/ui/i18n.md: Translation catalogues, t(), adding a string or language, and what is translated so far.
 - docs/modules/skill-system.md: skill format, loader, manager/import/lint, pinned install and updates.
 - docs/modules/agent-tools.md: vault tools, write gate, agent loop, adapters, events.
 - docs/plan/: audit, task list and run notes for the 2026-11 audit run (history; not maintained as docs).
@@ -80,12 +82,14 @@ Run this after every change, then print a DOCS UPDATED summary.
 - Context building, scoring, Scout, mentions or privacy: docs/modules/context-engine.md.
 - Skill format, loader, manager, import, install or updates: docs/modules/skill-system.md.
 - Agent tools, write gate, loop, adapters or events: docs/modules/agent-tools.md.
+- Inline edit (Rewrite selection with AI): docs/modules/inline-edit.md. Strings, languages or the `t()` helper: docs/ui/i18n.md.
 - Chat file format, store behaviour: docs/api/storage.md. Settings keys or build env: docs/infra/environment.md and docs/state/app-state.md.
 - New or changed CSS, layout or modal: docs/ui/theming.md, layout-system.md or component-library.md.
 - Tests, helpers, lint or tooling: docs/infra/testing.md and RELEASING.md. New or removed doc file or folder: this file and docs/architecture/folder-structure.md.
 - User-visible change: README.md and CHANGELOG.md (Unreleased).
 
 ## Recent Changes
+- [2026-11-21] CLI subscriptions job: the Claude, Codex and Gemini CLIs now run with a read-only tool allow-list; Claude Code can edit files only on an explicit opt-in and only inside allowed folders; private and excluded folders are read-denied for Claude; a login-only switch (default on) keeps API keys from silently billing; a billing badge shows who pays; the settings status card has Check and Detect, per-CLI paths and discovery; Claude chats resume their CLI session; failures show typed plain-language messages; activity rows show what a CLI did; Gemini uses structured output when the CLI supports it. Also new: sidebar tabs and Fork from a message, Rewrite selection with AI (diff, accept or reject), image attachments for API vision models, a German UI scaffold (Obsidian's language picks it), CI on macOS and Windows with CodeQL and an audit step, and automated accessibility checks.
 - [2026-11-11] Tooling: `strict` TypeScript plus ESLint with the Obsidian community-plugin rules (`npm run lint`, in CI and release), esbuild 0.28, vitest 5; transport mode and a Retry streaming button in the settings health panel.
 - [2026-11-11] Audit task-list run, chat: sessions are bound by id; every turn rebuilds its prompt from stored state with a real token budget, fresh mentions, live editor text and selection; replies end as ok/partial/error/stopped with Retry, Regenerate, Edit-last and safe Compact; turns survive closing their window.
 - [2026-11-11] Audit run, UI: context chip with per-note detail, provider/model and cost estimate, chat history in the sidebar (search, pin, rename, undo, orphan cleanup, first-run checklist), session picker and Open in sidebar, safe rendering of model output, accessibility and narrow layouts, hotkey left to Obsidian.

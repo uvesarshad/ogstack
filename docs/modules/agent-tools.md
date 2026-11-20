@@ -3,7 +3,7 @@
 > Scope: The vault tools an agent skill can call, the write gate, privacy filtering, output caps, and the provider-neutral tool-use loop that runs them.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 Agent skills (`agent: true` in the SKILL.md frontmatter) run a tool-use loop. `runAgent` (src/agent/run-agent.ts) picks the provider; `runClaudeAgent` (src/agent-loop.ts) is the Claude entry point it delegates to. Both drive one shared loop (src/agent/loop.ts) that streams each round, runs the tools the model asks for through `executeVaultTool` (src/tools/vault-tools.ts), and feeds the results back until the model stops. Tool input comes from the model, and the model may be steered by text inside notes (prompt injection). Every tool therefore treats its input as untrusted and fails closed.
@@ -149,6 +149,8 @@ The loop keeps history in the Anthropic block shape. An adapter converts it to i
 - Gemini: `functionDeclarations` (schema trimmed to type/description/properties/required/enum/items); `functionCall` parts arrive whole; results go back as `functionResponse` parts. `thoughtSignature` rides along as opaque `providerData` on the tool_use block and is echoed back. Safety-type finish reasons and blocked prompts are errors.
 - Ollama: `/api/chat` with `tools`; `tool_calls` arrive whole with object arguments and no ids. HTTP 400 "does not support tools" becomes `OllamaToolsUnsupportedError` (a plain message naming the model). `num_ctx` is sized from messages plus tool definitions.
 - Error messages name the provider (`label`: Claude, OpenAI, Grok, Gemini, Ollama).
+
+Images: `AgentCommonArgs.userImages` and `AgentPriorMessage.images` carry neutral image blocks (user turns only) through the loop; each adapter converts them to its wire shape (see docs/api/llm-providers.md, Image attachments). Tools never see images.
 
 AGENT NOTE: put security logic in `runToolCalls` (shared.ts) only; never in an adapter.
 AGENT UPDATE: adding a provider = a WireMachine + adapter, a case in `runAgent`, and fixtures in src/__tests__/agent-adapters.test.ts.

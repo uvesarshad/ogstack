@@ -29,6 +29,9 @@ import { defangMarkdown, neutralizeRendered } from "./chat/render-safety";
 import { messageActivityFor, renderActivityRows, renderToolCallDetails, retryStatus } from "./chat/tool-details";
 import { billingBadge } from "./chat/cli-session";
 import { autosizeTextarea } from "./chat/autosize";
+import { mountAttachControl, renderSentAttachments } from "./chat/attachments-ui";
+import type { AttachControl } from "./chat/attachments-ui";
+import { imageProblemFor, saveImageAttachments } from "./chat/attachments";
 import {
   contextChipLabel,
   contextReportFor,
@@ -171,6 +174,7 @@ export class BarChat extends Component implements ProgressReporter {
   private inputEl!: HTMLTextAreaElement;
   private sendBtn!: HTMLButtonElement;
   private stopBtn!: HTMLButtonElement;
+  private attach!: AttachControl;
   private suggestPopup: HTMLElement;
   private toolbar: HTMLElement;
   private titleEl!: HTMLElement;
@@ -401,6 +405,7 @@ export class BarChat extends Component implements ProgressReporter {
     this.resizeObserver?.disconnect();
     this.dragCleanup?.();
     this.closeSessionMenu(false);
+    this.attach?.destroy();
     this.clearRendered();
     this.container.remove();
     // The floating bar is destroyed only on plugin unload: stop running turns
@@ -754,7 +759,7 @@ export class BarChat extends Component implements ProgressReporter {
   private async handleSend(): Promise<void> {
     const raw = this.inputEl.value;
     const text = raw.trim();
-    if (!text || this.isBusy()) return;
+    if ((!text && this.attach.count() === 0) || this.isBusy()) return;
 
     if (text.startsWith("/")) {
       const skillName = text.slice(1).split(/\s/)[0];
@@ -904,6 +909,13 @@ export class BarChat extends Component implements ProgressReporter {
         new Notice("ogstack: not sent — notes are only sent to a cloud provider after you accept the notice.");
         return false;
       }
+      // Images go only with typed messages, and only to providers that can take them.
+      const images = opts.fromInput ? this.attach.images() : [];
+      const imageProblem = imageProblemFor(runtime.provider, images);
+      if (imageProblem) {
+        new Notice(`ogstack: ${imageProblem}`);
+        return false;
+      }
       const session = existing ?? (await this.createBoundSession());
       if (!job) {
         job = this.registry.begin(session.id, label);
@@ -913,7 +925,9 @@ export class BarChat extends Component implements ProgressReporter {
       if (opts.prepare) await opts.prepare(session.id);
       if (opts.fromInput) await this.applyPendingEdit(session.id);
       await this.rememberMentionsIn(session.id, text);
-      await this.config.chatStore.addMessage(session.id, "user", text);
+      const attachments = images.length > 0 ? await saveImageAttachments(this.config.app.vault, session.id, images) : [];
+      await this.config.chatStore.addMessage(session.id, "user", text, undefined, attachments.length > 0 ? { attachments } : undefined);
+      if (images.length > 0) this.attach.clear();
       persisted = true;
       this.sending = false;
       const outcome = await executeTurn(this.turnDeps(), job, { sessionId: session.id, ...this.turnOptions() });
@@ -1218,6 +1232,7 @@ export class BarChat extends Component implements ProgressReporter {
     if (msg.role === "user") {
       el.className = "gstack-bar2-msg gstack-bar2-msg-user";
       el.textContent = msg.content;
+      renderSentAttachments(el, msg.attachments);
       return;
     }
     const tools = (msg.toolCalls ?? []).map((t) => ({ ...t, done: true }));
@@ -1822,6 +1837,16 @@ export class BarChat extends Component implements ProgressReporter {
       this.suggestDebounceTimer = window.setTimeout(() => this.handleInputForSuggest(), 70);
     });
     this.inputEl.addEventListener("keydown", (e) => this.handleKeydown(e));
+
+    // Image attachments: button left of the input, chips above the input row
+    // (buildInputRow runs before inputRow is appended to the card), paste into
+    // the input, drop anywhere on the card.
+    this.attach = mountAttachControl(this.inputRow, {
+      pasteTarget: this.inputEl,
+      dropTarget: this.card,
+      chipsContainer: this.card,
+    });
+    this.inputRow.insertBefore(this.attach.el, this.inputEl);
 
     this.sendBtn = this.inputRow.createEl("button", { cls: "gstack-bar2-send", text: "↑" });
     this.sendBtn.title = this.config.settings.sendKey === "mod-enter" ? "Send (Ctrl/Cmd+Enter)" : "Send (Enter)";

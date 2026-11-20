@@ -40,12 +40,12 @@ vitest.config.mts excludes `node_modules` and `.claude/` (agent worktrees), uses
 
 ## Layout
 Tests live in src/__tests__/, named after the module (`context-builder.test.ts`), in subfolders when the source has one:
-- chat/: turn lifecycle, agent chat, streaming insert, pricing, render safety, UI units and UI.
+- chat/: turn lifecycle, agent chat, streaming insert, pricing, render safety, UI units and UI, fork, CLI session, image attachments (attachments.test.ts, attachments-ui.test.ts; the composer hook-up is in ui.test.ts).
 - providers/: each provider, the stream core, retry, errors, the factory, the interface contract and CLI (unit tests with mocks, plus the real-process cli-spawn.test.ts).
 - a11y/: axe-core checks of the welcome modal, the write-approval dialog, the manage-skills modal and the chat surface.
 - smoke/: the opt-in real-CLI smoke test (skipped unless `OGSTACK_SMOKE=1`).
 - build/: release scripts and the gstack sync script (pure helpers in scripts/lib/).
-- top level: chat store (format, manage, sync), context builder and scout, mentions, privacy, credentials, settings (providers, migration), sidebar, skills (loader, runner, runtime, lint, install, update, diff), vault tools (and their security cases), agent loop and adapters, welcome, yaml-mini, output router, floating input.
+- top level: chat store (format, manage, sync, attachments, CLI session), sidebar tabs, inline edit, i18n parity, provider image tests (providers/images.test.ts), context builder and scout, mentions, privacy, credentials, settings (providers, migration), sidebar, skills (loader, runner, runtime, lint, install, update, diff), vault tools (and their security cases), agent loop and adapters, welcome, yaml-mini, output router, floating input.
 
 ## What is not tested
 - No test drives real Obsidian, a real editor or a real network. Provider tests replay recorded-shape streams; the CLI's spawn, kill and Windows `.cmd` handling run against a fake CLI (macOS and Windows in CI) but the real CLIs only run through the opt-in smoke script on a developer's machine (Gemini CLI and Windows have never been run live); secret storage is tested against a fake.

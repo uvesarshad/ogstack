@@ -645,3 +645,67 @@ describe("fork from a message (A24)", () => {
     await settle(m.bar);
   });
 });
+
+describe("image attachments in the composer", () => {
+  const PNG_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+
+  function stubBinaryVault(): Map<string, ArrayBuffer> {
+    const binaries = new Map<string, ArrayBuffer>();
+    const v = vault.app.vault as unknown as Record<string, unknown>;
+    v.createBinary = vi.fn(async (path: string, bytes: ArrayBuffer) => {
+      binaries.set(path, bytes);
+      return vault.add(path, "");
+    });
+    v.readBinary = vi.fn(async (f: TFile) => binaries.get(f.path));
+    return binaries;
+  }
+
+  async function attach(m: Mounted): Promise<void> {
+    const fileInput = m.q<HTMLInputElement>(".gstack-attach-input")!;
+    const file = new File([PNG_BYTES], "shot.png", { type: "image/png" });
+    Object.defineProperty(fileInput, "files", { value: [file], configurable: true });
+    fileInput.dispatchEvent(new Event("change"));
+    await until(() => m.q(".gstack-attach-chip"));
+  }
+
+  it("a picked image is saved with the message, shown on it, and reaches the provider request", async () => {
+    const binaries = stubBinaryVault();
+    const m = mount();
+    m.bar.show();
+    await attach(m);
+    expect(m.q(".gstack-attach-btn")!.getAttribute("aria-label")).toBe("Attach image");
+    m.send("what is in this picture?");
+    await settle(m.bar);
+
+    expect([...binaries.keys()].every((p) => p.startsWith("_agent/attachments/"))).toBe(true);
+    expect(binaries.size).toBe(1);
+    const saved = store.getSession(m.bar.getCurrentSessionId()!)!.messages[0];
+    expect(saved.attachments).toHaveLength(1);
+    expect(saved.attachments![0].mediaType).toBe("image/png");
+
+    const sent = h.calls[h.calls.length - 1].messages.filter((x) => x.role === "user").pop()!;
+    expect(sent.images).toHaveLength(1);
+    expect(sent.images![0].mediaType).toBe("image/png");
+    expect(sent.images![0].data).toBe(btoa(String.fromCharCode(...PNG_BYTES)));
+
+    expect(m.q(".gstack-attach-sent")).not.toBeNull(); // the "Image 1 · size" line on the sent message
+    expect(m.q(".gstack-attach-chip")).toBeNull(); // the composer is cleared after saving
+  });
+
+  it("a CLI provider says it can't receive images, with no request and nothing saved; the image stays", async () => {
+    const binaries = stubBinaryVault();
+    settings.provider = "claude-cli";
+    const m = mount();
+    m.bar.show();
+    await attach(m);
+    m.send("look at this");
+    await flush();
+
+    expect(h.notices.some((n) => n.includes("can't receive"))).toBe(true);
+    expect(h.calls).toHaveLength(0);
+    expect(binaries.size).toBe(0);
+    expect(store.getSessions().flatMap((s) => s.messages)).toHaveLength(0);
+    expect(m.q(".gstack-attach-chip")).not.toBeNull();
+    expect(m.input.value).toBe("look at this");
+  });
+});

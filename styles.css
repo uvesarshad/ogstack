@@ -1624,3 +1624,63 @@ span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
 
 /* Transient state while measuring a textarea's content height (see chat/autosize.ts). */
 .gstack-autosize-measure { height: auto !important; }
+
+/* ── Image attachments (src/chat/attachments-ui.ts) ─────────── */
+/* No animation here, so nothing for the reduced-motion block. The buttons sit
+   inside .gstack-bar2-container, so the shared focus ring above covers them. */
+.gstack-attach { display: flex; align-items: center; flex-shrink: 0; }
+.gstack-attach-btn {
+  all: unset;
+  cursor: pointer;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+  font-size: 1.125rem;
+}
+.gstack-attach-btn:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+.gstack-attach-btn:disabled { opacity: 0.5; cursor: default; }
+.gstack-attach-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 8px; }
+.gstack-attach-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 12rem;
+  padding: 2px 2px 2px 4px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 4px);
+  background: var(--background-secondary);
+  font-size: var(--font-ui-smaller, 12px);
+}
+.gstack-attach-thumb { width: 2rem; height: 2rem; object-fit: cover; border-radius: var(--radius-s, 4px); }
+.gstack-attach-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
+.gstack-attach-remove {
+  all: unset;
+  cursor: pointer;
+  min-width: 1.5rem;
+  min-height: 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--text-muted);
+}
+.gstack-attach-remove:hover { color: var(--text-error); }
+.gstack-attach-dragover { outline: 2px dashed var(--interactive-accent); outline-offset: -4px; }
+.gstack-attach-sent { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.gstack-attach-sent-item {
+  padding: 0 6px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s, 4px);
+  font-size: var(--font-ui-smaller, 12px);
+  color: var(--text-muted);
+}
+
+/* ── Inline edit modal (src/inline-edit/ui.ts) ──────────────── */
+/* No animation. Buttons are Obsidian's own modal buttons; the textarea gets an explicit ring. */
+.gstack-inline-edit-input { width: 100%; resize: vertical; min-height: 4rem; }
+.gstack-inline-edit-input:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 2px; }
+.gstack-inline-edit-hint { color: var(--text-muted); font-size: var(--font-ui-smaller, 0.8125rem); }
