@@ -1,0 +1,52 @@
+> Task list: [26-11-11-tasks-claudian-cli-subscription](./26-11-11-tasks-claudian-cli-subscription.md)
+> Branch: `ogstack-tasks` (local only, never pushed), worked in the worktree `.claude/worktrees/job` because the main checkout was switched to `main` with an uncommitted `main.js` change that is not this job's. Started 26-11-11, resumed 26-11-21.
+
+# Run manifest: CLI subscriptions
+
+Main = Opus 5.5 orchestrator (the user's session model). Tier routing per the global rules (the temporary same-model override lapsed on 2026-11-14): H = haiku, S = sonnet, O = opus.
+
+**Resource rule (owner, 26-11-11):** sub-agents never typecheck, lint, test or build in parallel. Every heavy command goes through the lock script `heavy.sh` (scratchpad), which runs one at a time machine-wide and waits for free memory.
+
+Baseline (26-11-21, before wave 0): typecheck clean, lint clean, 67 files / 1499 tests green.
+
+Hotspots (Main only unless granted): package.json/lock, tsconfig, eslint config, vitest config, `src/main.ts`, `styles.css`, `src/__mocks__/**`, `.github/**`, `docs/plan/*`, `docs/overview.md`, `docs/architecture/folder-structure.md`, `AGENTS.md`, `CHANGELOG.md`, `README.md`, `manifest.json`, `versions.json`, `main.js` (never committed by agents).
+
+## Live findings (Main, 26-11-11, Claude Code 2.1.322 and Codex 0.167 on macOS; flags re-checked on 2.1.329 / 0.169 on 26-11-21)
+Runs were tiny haiku turns in a throwaway folder; Gemini CLI is not installed on this machine.
+1. **Tool surface (new, P0 class):** with today's flags `-p --permission-mode default --disallowedTools Bash,WebFetch,WebSearch,Edit,MultiEdit,Write,NotebookEdit` the CLI still exposes `Task, CronCreate, CronDelete, CronList, DesignSync, EnterWorktree, ExitWorktree, ListAgents, LSP, PushNotification, RemoteTrigger, ReportFindings, ScheduleWakeup, SendMessage, Skill, TaskStop, ToolSearch, Workflow` besides `Glob, Grep, Read`. The user's hooks (SessionStart) and plugins also run. Fix: allow-list with `--tools Read,Grep,Glob` (verified: init then reports exactly those three). `--tools ""` gives no tools at all (verified).
+2. **Billing trap (A2) confirmed:** with `ANTHROPIC_API_KEY` set, `claude auth status` reports `authMethod: "api_key", apiKeySource: "ANTHROPIC_API_KEY"` and the run's `system/init` reports `apiKeySource: "ANTHROPIC_API_KEY"`. On the subscription, `system/init.apiKeySource` is `"none"` and `auth status` reports `authMethod: "claude.ai"`, `subscriptionType`, `planTier`. **`auth status` JSON also contains `email`, `orgId`, `orgName`: never display, store or log those.** Stderr warns "claude.ai connectors are disabled because ANTHROPIC_API_KEY … takes precedence".
+3. **Error shape (A10):** a bad key gives an `assistant` event with top-level `error: "authentication_failed"`, `message.model: "<synthetic>"`, text "Invalid API key · Fix external API key", then `result` with `is_error: true`, `subtype: "success"`, `api_error_status: 401`, `terminal_reason: "api_error"`, exit code 1. Today's parser prints that synthetic text as the reply.
+4. **Missing session (A7):** `--resume <unknown uuid>` exits 1, stderr "No conversation found with session ID: …", `result.subtype: "error_during_execution"`, `result.errors: ["No conversation found with session ID: …"]`.
+5. **Sessions (A7) work:** `--session-id <uuid>` on turn 1 then `--resume <uuid>` on turn 2 recalled turn 1. `--no-session-persistence` accepted. Sessions are stored per working directory (cwd = vault).
+6. **System prompt file (A16):** `--append-system-prompt-file <file>` works (a 0600 temp file). Note `--system-prompt-snapshot` defaults to on: the system prompt recorded on a session's first request is reused verbatim on every resume, so per-turn fresh context must travel in the user message, not the system prompt.
+7. **Read deny (A8):** permission rules `Read(./.obsidian/**)`, `Read(./Private/**)` block reads ("File is in a directory that is denied by your permission settings."). Reads outside the vault are refused in `-p` ("requested permissions … you haven't granted it yet"). Passing rules through a temp `--settings <file>` JSON (`{"permissions":{"deny":[…],"allow":[…]}}`) works together with `--setting-sources user`, including folder names with spaces, commas and parentheses; use the file, not argv.
+8. **Writes (A1) confirmed dangerous:** `--permission-mode acceptEdits` wrote `.obsidian/evil2.js` without any prompt. Safe design verified: `--permission-mode default --permission-prompts none --tools Read,Grep,Glob,Edit,Write` plus settings `allow: ["Edit(./Projects/**/*.md)","Write(./Projects/**/*.md)"]`, `deny: ["Edit(./.obsidian/**)","Write(./.obsidian/**)", …]` wrote only `Projects/new.md`; `Other/x.md` and `Projects/evil.js` were refused ("requires approval … no approval surface"), `.obsidian/evil.js` denied.
+9. **Denials and rate limits (A14):** `result.permission_denials[]` lists `{tool_name, tool_use_id, tool_input}`. A `rate_limit_event` arrives with `rate_limit_info: {status, resetsAt, rateLimitType, utilization…}`. Tool results come back as `user` events with `tool_result` blocks.
+10. **Codex (A8, A9):** `codex login status` prints "Logged in using ChatGPT" (exit 0). A vault-planted `.codex/config.toml` with an MCP server command did **not** run (untrusted project). `--sandbox read-only` **can read files outside the vault** (it ran `sed` on a file elsewhere on disk). Codex has `--ephemeral` (no session files) and `--ignore-user-config`; hooks need persisted trust. Event shapes: `thread.started{thread_id}`, `turn.started`, `item.started/completed` with `command_execution{command, aggregated_output, exit_code, status}`, `agent_message{text}`, `turn.completed{usage:{input_tokens, cached_input_tokens, output_tokens, reasoning_output_tokens}}`; stderr "Reading prompt from stdin...".
+11. Claude `--permission-mode` help lists `acceptEdits, auto, bypassPermissions, manual, dontAsk, plan`; `default` is still accepted (init reports `permissionMode: "default"`). `--restricted` exists (removes code-running tools, ignores user/project/local settings, confines file tools to working dirs).
+
+## Owner decisions taken on the audit's recommendation (reversible; reported at close-out)
+- A2: "Use the CLI's own login only" ships **on** by default.
+- A3: wording changes as recommended; asking Anthropic for clarity before a directory submission stays with the owner.
+- A12: stay on the raw CLI, no SDK, no runtime dependency.
+- A24: decided per surface in docs/architecture/decisions.md; the enhancements list asks for fork-from-message, tabs, images and inline edit, so those are built.
+
+## Blocked on owner / live (not dispatched)
+- Gemini CLI live checks (A9, A13, A18 version floor): Gemini CLI is not installed here.
+- Windows live checks (A19, A20): no Windows machine.
+- Inside-Obsidian end-to-end confirmation of each `[live]` item.
+- Community directory submission (outward action).
+
+## Waves
+- **W0 contracts** (serial, O, job worktree): split `src/providers/cli.ts` into `src/providers/cli/*` behind the same barrel; shared CLI types; settings keys; `LLMRequest` fields; `ProviderOverride.purpose`; new `CliProvider` run-options signature; one context-window table. No behaviour change.
+- **W1** (parallel, worktrees): T1 CLI launch & safety (O) · T2 CLI output, errors, fixtures (O) · T3 settings/onboarding/discovery/status (S) · T4 chat pipeline, sessions, activity rows (O) · T5 quality, CI, smoke script, decisions, security docs (S).
+- **W2**: i18n scaffold, fork + tabs, image attachments, inline edit with diff, Gemini structured-output wiring.
+- **Close-out**: full verification, acceptance re-run, docs index.
+
+## Entries
+Format: id · tier · wave · owns · status · strikes.
+
+### Wave 0
+| id | tier | owns | status |
+|---|---|---|---|
+| C1 CLI module split + contracts | O | `src/providers/cli.ts`, `src/providers/cli/**`, `src/providers/provider-interface.ts`, `src/providers/models.ts`, `src/chat/history.ts`, `src/settings.ts` (interface, defaults, migration only), `src/credentials.ts`, `src/__tests__/providers/cli*.test.ts`, `src/__tests__/settings-migration.test.ts`, `src/__tests__/credentials.test.ts`, `docs/api/cli-providers.md`, `docs/infra/environment.md` | pending |
