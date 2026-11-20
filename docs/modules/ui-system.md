@@ -3,14 +3,14 @@
 > Scope: Floating command overlays, sidebar panel views, chat window binding, turn lifecycle, and editor integrations.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-21 (CLI sessions, activity rows, billing badge)
+> Last updated: 2026-11-21 (CLI sessions, activity rows, billing badge; sidebar tabs, fork from a message)
 
 ## Overview
 The UI System governs how users interact with ogstack inside Obsidian: text input, live reply rendering, the ASK answer form, autocomplete popups, and inserting replies back into notes. The same `BarChat` class runs in the floating bar and inside the sidebar.
 
 ## Key UI Modules
 - BarChat (src/bar-chat.ts): the conversation surface. Owns DOM, input, suggestions, rendering and the send dispatcher. Holds no prompt or skill state.
-- OgstackSidebarView (src/sidebar-view.ts): the right-leaf view. Sessions list plus an embedded BarChat bound to one chat or draft.
+- OgstackSidebarView (src/sidebar-view.ts): the right-leaf view. Sessions list, a strip of open chat tabs (src/sidebar/tabs.ts) and one embedded BarChat bound to the selected chat or draft.
 - src/chat/: pure or window-independent chat logic.
   - asks.ts: ASK parsing, streaming-safe stripping, derived "waiting for answer".
   - ask-ui.ts: the ASK answer form.
@@ -28,12 +28,13 @@ The UI System governs how users interact with ogstack inside Obsidian: text inpu
   - write-approval.ts: diff-preview dialog for agent writes (A50).
   - note-writer.ts: Insert/Append without navigating, with undo (A78).
   - session-menu.ts: the floating bar's chat picker.
+  - fork.ts: "Fork from here" (A24): the pure fork plan and `forkSession` on ChatStore's public API.
   - geometry.ts: floating bar clamping (A79).
 
 ## Window binding (A1, A57)
 - A window is bound to an explicit session id, or to a draft (`{notePath, noteTitle}`, no file yet). A draft becomes a session on its first message (`onSessionBound` tells the host).
 - Floating bar (`followActiveLeaf` true): on note change while visible, and on every `show()`, it re-binds to the active note's latest chat or a draft for it. It never re-binds while busy.
-- Sidebar (`followActiveLeaf` false): bound only by `setSession(id)` or `startDraft(path, title)`. Sending never re-resolves the session from the open note.
+- Sidebar (`followActiveLeaf` false): bound only by `setSession(id)` or `startDraft(path, title)`. Sending never re-resolves the session from the open note. Switching tabs re-mounts the embedded window on the tab's session id; the window's "New chat" calls the host's `onNewChat` (a draft tab) and a fork calls `onFork` (a new tab). Unsent input text is not kept across a tab switch.
 - No note open = `SCRATCH_NOTE_PATH` (imported from chat-store.ts). "+ New chat" always starts a draft, so several scratch chats can exist.
 
 AGENT NOTE: never call `getSessionsForNote(...)[0]` on send. Binding happens on show/note change (floating) or by the host (sidebar).
@@ -67,6 +68,7 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
   - failed last reply: Retry; empty last reply: Regenerate;
   - latest reply with text: Insert at cursor / Append / Copy (+ Regenerate when it is the last message).
 - Retry/Regenerate drop the trailing assistant message and re-run from the stored user turn (`gstack-bar2-retry-btn`).
+- "Fork from here" (A24): every message's tail ends with a Fork button (hidden while a turn runs). `forkSession` creates a chat for the same note titled "<title> (fork)" holding the messages up to and including that one (deep copies: role, content, timestamp, tool calls, status, error text) plus `skillName`, `agentSkillName`, `boundNotePath`, `mentionedPaths` and `followNote`. It never copies `cliSession` (the fork starts a fresh CLI session with a full replay), the pin or the orphan flag. It refuses with a notice while the source chat has a turn in the registry. The floating bar switches to the fork; the sidebar opens it in a new tab.
 - Edit puts the last user message in the input with a banner; sending removes that message and everything after it (earlier turns, partial/failed included, stay) right before the new text is saved. Only typed sends apply an edit, never ASK answers. Escape or Cancel drops it.
 - The live reply is a `gstack-bar2-msg-streaming` bubble updated in place from the TurnJob snapshot. Markdown is rendered into its `gstack-bar2-live-body` at most every 250 ms (`LIVE_RENDER_MS`: first text immediately, then leading + trailing throttle) through the same defang/neutralize passes as stored replies; text that arrived since the last render shows as plain text in `gstack-bar2-live-tail`, so streaming never stalls. Only this bubble is re-rendered, and it becomes the saved message in place. Tools/warnings redraw only when they change, half-written `<ASK` tags are hidden (`stripAsksForStreaming`). `aria-busy` is true on the log meanwhile.
 - Tool calls render as `<details>` with full input, stored output, round, duration (kept in memory per tool id) and the snapshot path of a write.

@@ -3,7 +3,7 @@
 > Scope: Workspace leaves, the floating bar overlay (geometry, layering, visibility), and workspace event systems.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21 (sidebar chat tabs)
 
 ## Overview
 ogstack registers multiple view spaces inside Obsidian's workspace framework. It divides user interactions between a long-lived sidebar leaf panel, a globally accessible floating command bar, modal dialogs, and a settings tab.
@@ -15,6 +15,9 @@ ogstack registers multiple view spaces inside Obsidian's workspace framework. It
 - Class: OgstackSidebarView in sidebar-view.ts.
 - Location: the right sidebar. A sessions list plus an embedded BarChat (`host` set) bound to one chat or draft. Opened by the wand ribbon icon (toggles: a second click detaches the leaf), by clicking the status-bar indicator, or by the bar's Open in sidebar (`openSession(id)`).
 - Screens: `sessions` (history list with search, groups, orphan banner, first-run checklist), `chat` (session id) and `draft` (note path and title, no file until the first message). A chat running when you go back keeps running; the list shows it as writing a reply.
+- Tabs (A24, src/sidebar/tabs.ts): a strip above the screen lists the open chats (title, a running dot while a reply is written, an unread dot when a reply finished off screen, a close button) and "+" for a new chat. Opening a chat from the history, the floating bar, a fork or `openForNote` opens it in a tab or focuses its tab. "+" (strip, header or the chat's own New chat) opens the one draft tab, which becomes the chat's tab on its first message. Switching re-mounts the embedded BarChat on that session id; a turn keeps running in the background (it belongs to the turn registry). Closing the tab on screen shows its right neighbour (else left, else the list); closing never stops a reply; deleting a chat closes its tab. At most 8 tabs: opening a ninth closes the least recently used idle tab.
+- Tab keyboard: the strip is a `role="tablist"` ("Open chats") of `role="tab"` buttons with `aria-selected` and one tab stop (roving tabindex). Left/Right (wrapping), Home and End move focus; Enter or Space opens; Delete or Backspace closes the focused tab and focus moves to its neighbour. Close buttons are pointer-only (`tabindex=-1`) with an `aria-label` "Close tab: <title>". The embedded chat host is the `role="tabpanel"` labelled by the selected tab.
+- The open tab ids and the shown one are saved in the leaf's view state (`getState`/`setState`, see docs/state/app-state.md), so they come back after a restart.
 - The embedded card has no minimum width, no resize grip and icon-only toolbar buttons when narrow (A42), so a ~300 px sidebar shows Send/Stop and the whole toolbar.
 
 ### Floating Command Bar

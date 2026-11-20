@@ -6,6 +6,7 @@ import { testConnection } from "./settings";
 import { openPluginSettings } from "./welcome-modal";
 import { ConnectionState, onboardingSignature, renderOnboarding } from "./sidebar/onboarding";
 import { SessionListHost, renderSessionList } from "./sidebar/session-list";
+import { DRAFT_TAB, TAB_PANEL_ID, TabItem, TabSet, parseTabsState, renderTabStrip, tabDomId } from "./sidebar/tabs";
 import type GStackPlugin from "./main";
 
 export const SIDEBAR_VIEW_TYPE = "ogstack-sidebar";
@@ -21,6 +22,9 @@ export type Screen =
 export const NARROW_WIDTH_PX = 420;
 const SEARCH_DEBOUNCE_MS = 150;
 const TOAST_MS = 10_000;
+// Restored tabs wait for the chat history to load (it loads after the layout).
+const RESTORE_POLL_MS = 500;
+const RESTORE_POLL_TRIES = 120;
 
 interface Toast {
   id: number;
@@ -59,6 +63,17 @@ export class OgstackSidebarView extends ItemView {
   private toastSeq = 0;
   private shell: { dyn: HTMLElement; toastEl: HTMLElement; hadSessions: boolean } | null = null;
 
+  // Open chat tabs (A24). Only session ids (and one unsaved draft) live here;
+  // the embedded BarChat reads everything else from the stored session.
+  private tabs = new TabSet();
+  private draft: { notePath: string; noteTitle: string } | null = null;
+  // Tabs whose reply finished while they were not on screen (memory only).
+  private unread = new Set<string>();
+  private tabStripEl: HTMLElement | null = null;
+  // Restored active tab waiting for the chat history to load.
+  private pendingActive: string | null = null;
+  private restoreTimer: number | null = null;
+
   constructor(leaf: WorkspaceLeaf, private plugin: GStackPlugin) {
     super(leaf);
   }
@@ -68,14 +83,14 @@ export class OgstackSidebarView extends ItemView {
   getIcon(): string { return "wand-2"; }
 
   async onOpen(): Promise<void> {
-    this.storeUnsubscribe = this.plugin.chatStore.onChange(() => {
-      // Only re-render the sessions list — the embedded BarChat manages its
-      // own re-render via the same store subscription.
-      if (this.screen.name === "sessions") this.refreshSessions();
-    });
+    this.storeUnsubscribe = this.plugin.chatStore.onChange(() => this.onStoreChanged());
     // A reply finishing in the background (A17) changes the list's "replying…"
-    // marker and preview without a store change.
-    this.registryUnsubscribe = turnRegistryFor(this.plugin.chatStore).onChange(() => {
+    // marker, the tab's running dot and the preview without a store change.
+    this.registryUnsubscribe = turnRegistryFor(this.plugin.chatStore).onChange((sessionId) => {
+      if (!turnRegistryFor(this.plugin.chatStore).isBusy(sessionId) && this.tabs.has(sessionId) && !this.isShowing(sessionId)) {
+        this.unread.add(sessionId);
+      }
+      this.refreshTabStrip();
       if (this.screen.name === "sessions") this.refreshSessions();
     });
 
@@ -108,12 +123,22 @@ export class OgstackSidebarView extends ItemView {
     this.editingTitle = false;
     root.empty();
     root.className = "gstack-chat";
+    this.tabStripEl = root.createDiv({ cls: "gstack-chat-tabs" });
 
     if (this.screen.name === "sessions") {
       this.renderSessionsScreen(root);
     } else {
       this.renderChatScreen(root, this.screen);
     }
+    this.refreshTabStrip();
+  }
+
+  // Store changed: drop tabs of deleted chats, then refresh the strip and list.
+  // The embedded BarChat re-renders itself from the same subscription.
+  private onStoreChanged(): void {
+    this.syncTabsWithStore();
+    this.refreshTabStrip();
+    if (this.screen.name === "sessions") this.refreshSessions();
   }
 
   // Leaving the chat screen only detaches the window: a reply that is still
@@ -351,6 +376,7 @@ export class OgstackSidebarView extends ItemView {
     if (!session) return;
     const title = store.getDisplayTitle(session);
     turnRegistryFor(store).get(id)?.stop("user");
+    if (this.tabs.has(id)) this.closeTab(id);
     const token = await store.trashSession(id);
     if (!token) return;
     const toastId = ++this.toastSeq;
@@ -460,6 +486,10 @@ export class OgstackSidebarView extends ItemView {
     // Mount a BarChat in embedded mode. The host (this view) picks the session
     // explicitly; BarChat never re-binds it from the active note (A1).
     const hostEl = root.createDiv({ cls: "gstack-sidebar-bar-host gstack-embedded" });
+    // The embedded chat is the panel of the selected tab.
+    hostEl.id = TAB_PANEL_ID;
+    hostEl.setAttribute("role", "tabpanel");
+    hostEl.setAttribute("aria-labelledby", tabDomId(screen.name === "chat" ? screen.sessionId : DRAFT_TAB));
     this.observeWidth(hostEl);
 
     this.embeddedBar = new BarChat({
@@ -470,13 +500,14 @@ export class OgstackSidebarView extends ItemView {
       plugin: this.plugin,
       host: hostEl,
       followActiveLeaf: false,
-      onSessionBound: (id) => {
-        this.screen = { name: "chat", sessionId: id };
-      },
+      onSessionBound: (id) => this.onDraftBound(id),
       onClose: () => {
         this.screen = { name: "sessions" };
+        this.saveLayout();
         void this.render();
       },
+      onNewChat: () => void this.startNewChat(),
+      onFork: (id) => this.openSession(id),
     });
 
     if (screen.name === "chat") void this.embeddedBar.setSession(screen.sessionId);
@@ -504,29 +535,27 @@ export class OgstackSidebarView extends ItemView {
   // the floating bar uses (A1/A57).
   async startNewChat(): Promise<void> {
     const active = this.plugin.app.workspace.getActiveFile();
-    this.screen = active
-      ? { name: "draft", notePath: active.path, noteTitle: active.basename }
-      : { name: "draft", notePath: SCRATCH_NOTE_PATH, noteTitle: "Scratch" };
+    if (active) this.openDraftTab(active.path, active.basename);
+    else this.openDraftTab(SCRATCH_NOTE_PATH, "Scratch");
     await this.render();
   }
 
-  // Latest chat for the note, or a draft for it.
+  // Latest chat for the note (in a tab), or a draft for it.
   async openForNote(notePath: string, noteTitle: string): Promise<void> {
     const path = notePath || SCRATCH_NOTE_PATH;
     const session = this.plugin.chatStore.getSessionsForNote(path)[0];
-    this.screen = session
-      ? { name: "chat", sessionId: session.id }
-      : { name: "draft", notePath: path, noteTitle: notePath ? noteTitle : "Scratch" };
+    if (session) this.openTab(session.id);
+    else this.openDraftTab(path, notePath ? noteTitle : "Scratch");
     await this.render();
   }
 
   // Open one specific chat in this view (list click, "promote to sidebar" from
-  // the floating bar, deep links). Selects it and focuses the input (A44).
-  // An unknown id falls back to the list.
+  // the floating bar, a fork, deep links) in a tab, or focus its tab when it is
+  // already open. Selects it and focuses the input (A44). An unknown id falls
+  // back to the list.
   openSession(sessionId: string): void {
-    this.screen = this.plugin.chatStore.getSession(sessionId)
-      ? { name: "chat", sessionId }
-      : { name: "sessions" };
+    if (this.plugin.chatStore.getSession(sessionId)) this.openTab(sessionId);
+    else this.screen = { name: "sessions" };
     void this.render().then(() => this.embeddedBar?.focusInput());
   }
 
@@ -538,7 +567,255 @@ export class OgstackSidebarView extends ItemView {
     return this.embeddedBar;
   }
 
+  /** Open tabs in strip order (session ids; the unsaved draft is DRAFT_TAB). */
+  getOpenTabs(): string[] {
+    return this.tabs.list();
+  }
+
+  // ── Tabs (A24) ───────────────────────────────────────────────
+
+  private isShowing(sessionId: string): boolean {
+    return this.screen.name === "chat" && this.screen.sessionId === sessionId;
+  }
+
+  private isTabBusy = (id: string): boolean => id !== DRAFT_TAB && turnRegistryFor(this.plugin.chatStore).isBusy(id);
+
+  private forgetClosed(closed: string[]): void {
+    for (const id of closed) {
+      this.unread.delete(id);
+      if (id === DRAFT_TAB) this.draft = null;
+    }
+  }
+
+  // Put a stored chat in a tab and make it the screen; the caller renders.
+  private openTab(sessionId: string): void {
+    this.pendingActive = null;
+    this.forgetClosed(this.tabs.open(sessionId, this.isTabBusy));
+    this.unread.delete(sessionId);
+    this.screen = { name: "chat", sessionId };
+    this.saveLayout();
+  }
+
+  // The one unsaved "New chat" tab (reused when it is already open); the caller renders.
+  private openDraftTab(notePath: string, noteTitle: string): void {
+    this.pendingActive = null;
+    this.forgetClosed(this.tabs.open(DRAFT_TAB, this.isTabBusy));
+    this.draft = { notePath, noteTitle };
+    this.screen = { name: "draft", notePath, noteTitle };
+    this.saveLayout();
+  }
+
+  // The draft tab's first message created its session: the tab keeps its place.
+  private onDraftBound(sessionId: string): void {
+    if (this.screen.name === "draft" && this.tabs.has(DRAFT_TAB)) {
+      this.tabs.replace(DRAFT_TAB, sessionId);
+      this.draft = null;
+    } else {
+      this.forgetClosed(this.tabs.open(sessionId, this.isTabBusy));
+    }
+    this.screen = { name: "chat", sessionId };
+    this.saveLayout();
+    this.refreshTabStrip();
+  }
+
+  // A click or Enter on a tab: show it (a running reply elsewhere keeps going).
+  private activateTab(id: string): void {
+    if (id === DRAFT_TAB) {
+      const d = this.draft;
+      if (!d) return;
+      if (this.screen.name !== "draft") {
+        this.pendingActive = null;
+        this.tabs.touch(DRAFT_TAB);
+        this.screen = { name: "draft", notePath: d.notePath, noteTitle: d.noteTitle };
+        this.saveLayout();
+        void this.render().then(() => this.focusTab(id));
+      }
+      return;
+    }
+    if (!this.plugin.chatStore.getSession(id)) {
+      this.closeTab(id);
+      return;
+    }
+    if (this.isShowing(id)) return;
+    this.openTab(id);
+    void this.render().then(() => this.focusTab(id));
+  }
+
+  // Close a tab. A reply running in it keeps going and is saved (A17); closing
+  // the tab on screen shows its neighbour, or the chat list when none is left.
+  private closeTab(id: string): void {
+    const showing = id === DRAFT_TAB ? this.screen.name === "draft" : this.isShowing(id);
+    const hadFocus = this.stripHasFocus();
+    const next = this.tabs.close(id);
+    this.forgetClosed([id]);
+    this.saveLayout();
+    if (!showing) {
+      this.refreshTabStrip();
+      if (hadFocus && next) this.focusTab(next, true);
+      return;
+    }
+    if (next) {
+      this.activateTab(next);
+      return;
+    }
+    this.screen = { name: "sessions" };
+    void this.render();
+  }
+
+  // Drop tabs whose chat is gone. Skipped while the history is empty (it loads
+  // after the layout is restored, so restored ids would all look missing).
+  private syncTabsWithStore(): void {
+    const store = this.plugin.chatStore;
+    if (store.getSessions().length === 0) return;
+    this.resolvePendingRestore();
+    const dropped = this.tabs.retain((id) => id === DRAFT_TAB || !!store.getSession(id));
+    if (dropped.length === 0) return;
+    this.forgetClosed(dropped);
+    this.saveLayout();
+    if (this.screen.name === "chat" && dropped.includes(this.screen.sessionId) && !this.isTabBusy(this.screen.sessionId)) {
+      this.screen = { name: "sessions" };
+      void this.render();
+    }
+  }
+
+  // The restored active tab, once its chat has loaded, comes back on screen
+  // unless the user has gone somewhere else meanwhile.
+  private resolvePendingRestore(): void {
+    const id = this.pendingActive;
+    if (!id) return;
+    this.pendingActive = null;
+    if (this.screen.name !== "sessions" || !this.tabs.has(id) || !this.plugin.chatStore.getSession(id)) return;
+    this.tabs.touch(id);
+    this.screen = { name: "chat", sessionId: id };
+    void this.render();
+  }
+
+  private startRestorePoll(): void {
+    if (this.restoreTimer !== null) return;
+    let tries = 0;
+    this.restoreTimer = window.setInterval(() => {
+      tries++;
+      if (this.plugin.chatStore.getSessions().length > 0) {
+        this.stopRestorePoll();
+        this.onStoreChanged();
+      } else if (tries >= RESTORE_POLL_TRIES) {
+        this.stopRestorePoll();
+      }
+    }, RESTORE_POLL_MS);
+  }
+
+  private stopRestorePoll(): void {
+    if (this.restoreTimer !== null) window.clearInterval(this.restoreTimer);
+    this.restoreTimer = null;
+  }
+
+  /** The chat history finished loading (plugin startup): restore tabs and refresh the list. */
+  refreshFromStore(): void {
+    this.stopRestorePoll();
+    this.onStoreChanged();
+  }
+
+  private tabItems(): TabItem[] {
+    const store = this.plugin.chatStore;
+    const items: TabItem[] = [];
+    for (const id of this.tabs.list()) {
+      if (id === DRAFT_TAB) {
+        const d = this.draft;
+        if (!d) continue;
+        const where = d.notePath === SCRATCH_NOTE_PATH ? "no note" : d.noteTitle;
+        items.push({ id, title: "New chat", tooltip: `New chat (${where})`, selected: this.screen.name === "draft", running: false, unread: false });
+        continue;
+      }
+      const s = store.getSession(id);
+      if (!s) continue; // not loaded yet, or deleted
+      const title = store.getDisplayTitle(s);
+      const running = this.isTabBusy(id);
+      const where = s.notePath === SCRATCH_NOTE_PATH ? "no note" : s.noteTitle;
+      items.push({
+        id,
+        title,
+        tooltip: `${title} (${where})${running ? " · writing a reply" : ""}`,
+        selected: this.isShowing(id),
+        running,
+        unread: this.unread.has(id),
+      });
+    }
+    return items;
+  }
+
+  // Rebuild the strip in place, keeping keyboard focus on the same tab.
+  private refreshTabStrip(): void {
+    const el = this.tabStripEl;
+    if (!el || !el.isConnected) return;
+    const active = activeDocument.activeElement as HTMLElement | null;
+    const inStrip = active !== null && el.contains(active) ? active : null;
+    const focusId = inStrip?.closest(".gstack-chat-tab")?.getAttribute("data-tab-id") ?? null;
+    const onNew = !!inStrip?.classList.contains("gstack-chat-tab-new");
+    const items = this.tabItems();
+    el.classList.toggle("gstack-hidden", items.length === 0);
+    renderTabStrip(el, items, {
+      activate: (id) => this.activateTab(id),
+      close: (id) => this.closeTab(id),
+      newChat: () => void this.startNewChat(),
+    });
+    if (focusId) this.focusTab(focusId, true);
+    else if (onNew) el.querySelector<HTMLElement>(".gstack-chat-tab-new")?.focus();
+  }
+
+  private stripHasFocus(): boolean {
+    const active = activeDocument.activeElement;
+    return !!this.tabStripEl && !!active && this.tabStripEl.contains(active);
+  }
+
+  /** Focus a tab button; `rove` also makes it the strip's one tab stop. */
+  private focusTab(id: string, rove = false): void {
+    const el = this.tabStripEl;
+    if (!el) return;
+    const tabs = Array.from(el.querySelectorAll<HTMLElement>(".gstack-chat-tab"));
+    const wrap = tabs.find((t) => t.getAttribute("data-tab-id") === id);
+    const btn = wrap?.querySelector<HTMLButtonElement>(".gstack-chat-tab-btn");
+    if (!btn) return;
+    if (rove) {
+      for (const t of tabs) {
+        const b = t.querySelector<HTMLButtonElement>(".gstack-chat-tab-btn");
+        if (b) b.tabIndex = b === btn ? 0 : -1;
+      }
+    }
+    btn.focus();
+  }
+
+  // Ask Obsidian to save the workspace layout, which stores getState().
+  private saveLayout(): void {
+    (this.plugin.app.workspace as unknown as { requestSaveLayout?: () => void }).requestSaveLayout?.();
+  }
+
+  // ── View state: open tabs survive a restart ─────────────────
+
+  // Only session ids: never prompt or skill state (AGENTS.md).
+  getState(): Record<string, unknown> {
+    const tabs = this.tabs.list().filter((id) => id !== DRAFT_TAB);
+    const activeTab = this.screen.name === "chat" ? this.screen.sessionId : this.pendingActive;
+    return { tabs, activeTab: activeTab && tabs.includes(activeTab) ? activeTab : null };
+  }
+
+  async setState(state: unknown): Promise<void> {
+    const parsed = parseTabsState(state);
+    if (!parsed) return;
+    this.tabs.restore(parsed.tabs);
+    this.draft = null;
+    this.unread.clear();
+    this.pendingActive = parsed.activeTab;
+    this.screen = { name: "sessions" };
+    if (this.plugin.chatStore.getSessions().length > 0) {
+      this.syncTabsWithStore(); // may put the active tab on screen
+    } else {
+      this.startRestorePoll();
+    }
+    if (this.screen.name === "sessions") await this.render();
+  }
+
   async onClose(): Promise<void> {
+    this.stopRestorePoll();
     this.teardownEmbeddedBar();
     this.storeUnsubscribe?.();
     this.storeUnsubscribe = null;
