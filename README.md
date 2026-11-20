@@ -100,11 +100,11 @@ Each provider keeps its own API key and model in Settings → ogstack; switching
 | Gemini | gemini-2.0-flash | Yes | Key sent in a header, not the URL; agent skills |
 | Grok (xAI) | grok-2-latest | Yes | Agent skills |
 | Ollama | llama3.2 | No | Local; streams token by token; agent skills if the model supports tools |
-| Claude CLI / Codex CLI / Gemini CLI | the CLI's own | No (CLI login) | Desktop only; see below |
+| Claude Code CLI / Codex CLI / Gemini CLI | the CLI's own | No (the CLI's own sign-in) | Desktop only; see below |
 
 All HTTP providers stream, with timeouts that reset on every chunk, retries with backoff on rate limits and server errors, and plain-language errors (bad key, model not found, context too long). **Settings → Test connection** pings the provider; the Provider health panel shows which model ranks your notes and an estimate of request size against the model's context window. Ollama models you have pulled can be listed with Refresh.
 
-**CLI providers** run your installed `claude`, `codex` or `gemini` program, using its own login and subscription. ogstack starts them with read-only permission flags, a trimmed environment, no shell, and a kill on Stop or timeout. They are a separate agent program, so ogstack cannot see or veto what they do: if you turn on **Allow agent file writes**, the CLI is started in a mode that lets it edit files, and ogstack's folder allow-list, approval dialog and snapshots do **not** apply to it. Private-note exclusions do not apply to the CLI's own tools either. Details and limits: [docs/api/cli-providers.md](docs/api/cli-providers.md).
+**CLI providers** run the `claude`, `codex` or `gemini` program you already installed, using the account it is signed in to. The CLI's own terms and usage limits apply, and whatever account it uses is what gets billed (ogstack shows tokens only, no estimate). Nothing is sent to the model when you set one up: **Settings → Provider health** has a status card per CLI with **Check** (installed? version? signed in? who is billed?) and **Detect** (finds a CLI that Obsidian can't see when started from the Dock), both free, and a separate **Send a test message**. By default ogstack starts the CLI with read-only permission flags, a trimmed environment that hides API keys so it uses its own login, no shell, and a kill on Stop or timeout. A CLI is a separate agent program, so ogstack cannot see or veto everything it does. Notes you send through a CLI go to its company (Anthropic, OpenAI or Google), and you see that in the first-use notice. **Private-folder exclusions** are enforced only for Claude Code's read tools; Codex CLI and Gemini CLI can read any file in your vault (Codex also outside it). The separate switch **Let the CLI edit files directly** (off by default) lets Claude Code edit notes inside your allowed write folders without ogstack's approval dialog or snapshots. Troubleshooting: [docs/user/cli-troubleshooting.md](docs/user/cli-troubleshooting.md). Details and limits: [docs/api/cli-providers.md](docs/api/cli-providers.md).
 
 **API keys** are stored in the plugin's `data.json` as plain text by default. If your Obsidian offers secret storage, Settings → ogstack → Provider has "Keep API keys out of data.json", which moves them there (per device). Obsidian Sync does not sync plugin data by default, but Git, Dropbox, iCloud and similar will carry `data.json`: exclude it if you share a vault.
 
@@ -194,14 +194,14 @@ An optional **Agent token limit** stops a run once it has used that many tokens.
 
 Settings → ogstack, in order:
 
-- **Provider:** provider, API key, model, Ollama host, CLI path, Test connection, key-storage switch, Provider health.
+- **Provider:** provider, API key, model, Ollama host, CLI binary path (per CLI), login-only switch and environment box for a CLI, Test connection, key-storage switch, Provider health (with a status card for each CLI).
 - **Context:** Token budget, Max output tokens, Context decay.
 - **Smart note ranking:** on/off, ranking model, and optionally a different provider, key, CLI path or Ollama host for it.
 - **Privacy:** Excluded folders, private-note frontmatter key.
 - **Chat:** Send key, hotkey hint, Reset bar position.
 - **Where replies go:** Auto-insert replies.
 - **Skills:** Install gstack skills (optional).
-- **Agent safety:** Allow agent file writes, Agent token limit, Folders agents may write to.
+- **Agent safety:** Allow agent file writes, Agent token limit, Folders agents may write to, and (for a CLI provider) Let the CLI edit files directly.
 
 ---
 

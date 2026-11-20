@@ -3,19 +3,29 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("obsidian", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const fakes = await import("./obsidian-fakes");
+  // The shared fake has no textarea (the CLI environment box uses one): a chainable stub is enough here.
+  class TextAreaSetting extends fakes.FakeSetting {
+    addTextArea(cb: (t: Record<string, unknown>) => void): this {
+      const ta: Record<string, unknown> = {};
+      for (const m of ["setValue", "setPlaceholder", "setDisabled", "onChange"]) ta[m] = () => ta;
+      cb(ta);
+      return this;
+    }
+  }
   return {
     ...actual,
-    Setting: fakes.FakeSetting,
+    Setting: TextAreaSetting,
     PluginSettingTab: fakes.FakePluginSettingTab,
   };
 });
 
 vi.mock("../providers/provider-interface", () => ({
   getProvider: vi.fn(),
+  getProviderFor: vi.fn(),
   getScoutProvider: vi.fn(),
 }));
 
-import { getProvider, getScoutProvider } from "../providers/provider-interface";
+import { getProvider, getProviderFor, getScoutProvider } from "../providers/provider-interface";
 import {
   GStackSettingTab,
   formatFolderList,
@@ -104,6 +114,7 @@ describe("folder list helpers (A32)", () => {
 describe("testConnection (A81)", () => {
   beforeEach(() => {
     vi.mocked(getProvider).mockReset();
+    vi.mocked(getProviderFor).mockReset();
     vi.mocked(getScoutProvider).mockReset();
   });
 
@@ -118,8 +129,21 @@ describe("testConnection (A81)", () => {
 
   it("does not require a key for CLI or Ollama providers", async () => {
     vi.mocked(getProvider).mockReturnValue(tokens("pong") as never);
+    vi.mocked(getProviderFor).mockReturnValue(tokens("pong") as never);
     const r = await testConnection(migrateSettings({ provider: "claude-cli", scoutEnabled: false }), undefined);
     expect(r[0].level).toBe("ok");
+    const o = await testConnection(migrateSettings({ provider: "ollama", scoutEnabled: false }), undefined);
+    expect(o[0].level).toBe("ok");
+  });
+
+  it("tests a CLI main provider as a tool-free side run with no output cap", async () => {
+    const seen: Array<Record<string, unknown>> = [];
+    vi.mocked(getProviderFor).mockReturnValue({
+      stream: async function* (req: Record<string, unknown>) { seen.push(req); yield "pong"; },
+    } as never);
+    await testConnection(migrateSettings({ provider: "codex-cli", scoutEnabled: false }), "/vault");
+    expect(vi.mocked(getProviderFor).mock.calls.at(-1)).toEqual([expect.anything(), { provider: "codex-cli", purpose: "side" }, "/vault"]);
+    expect(seen[0]).not.toHaveProperty("maxOutputTokens");
   });
 
   it("checks both the main provider and the ranking provider", async () => {
@@ -163,7 +187,7 @@ describe("testConnection (A81)", () => {
   });
 
   it("reports a ranking provider without a key", async () => {
-    vi.mocked(getProvider).mockReturnValue(tokens("pong") as never);
+    vi.mocked(getProviderFor).mockReturnValue(tokens("pong") as never);
     const s = migrateSettings({
       provider: "claude-cli",
       scoutEnabled: true,

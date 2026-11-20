@@ -24,7 +24,8 @@ vi.mock("../providers/provider-interface", async (importOriginal) => {
 
 import { WorkspaceLeaf } from "obsidian";
 import { OgstackSidebarView } from "../sidebar-view";
-import { computeOnboarding } from "../sidebar/onboarding";
+import { computeOnboarding, onboardingSignature } from "../sidebar/onboarding";
+import { clearCliStatusCache, getCliStatusCached, type CliStatus } from "../providers/cli/status";
 import type { GStackSettings } from "../settings";
 import type { ChatStore } from "../chat-store";
 import { installDom, makeSettings, makeStore, makeVault, reply, flush, FakeVault } from "./chat/harness";
@@ -44,6 +45,64 @@ describe("computeOnboarding", () => {
     r = computeOnboarding({ settings: makeSettings(), connection: { state: "failed", message: "x" }, hasChats: true });
     expect(r.steps.map((s) => s.done)).toEqual([true, true, true]);
     expect(r.complete).toBe(true);
+  });
+});
+
+describe("computeOnboarding: CLI providers (A6)", () => {
+  const ready: CliStatus = { installed: true, path: "/usr/bin/claude", source: "path", version: "2.1.329", signedIn: true, billing: "subscription", detail: "Signed in with your Claude account." };
+  const input = (cliStatus: CliStatus | null | undefined, provider: GStackSettings["provider"] = "claude-cli") => ({
+    settings: makeSettings({ provider }),
+    connection: { state: "idle" as const },
+    hasChats: false,
+    cliStatus,
+  });
+
+  beforeEach(() => clearCliStatusCache());
+
+  it("is not ready until the CLI is known to be installed and not signed out", () => {
+    const unknown = computeOnboarding(input(null)).steps[0];
+    expect(unknown).toMatchObject({ id: "credentials", title: "Install and sign in to your CLI", done: false });
+    expect(unknown.hint).toMatch(/Checking/);
+
+    const missing = computeOnboarding(input({ installed: false, path: "", source: null, signedIn: null, billing: "unknown", detail: "Claude Code CLI wasn't found on this computer.", fix: "Install it with `npm install -g @anthropic-ai/claude-code`." })).steps[0];
+    expect(missing.done).toBe(false);
+    expect(missing.hint).toContain("wasn't found");
+    expect(missing.hint).toContain("npm install");
+
+    const signedOut = computeOnboarding(input({ ...ready, signedIn: false, billing: "none", detail: "Not signed in.", fix: "Run `claude auth login` in a terminal, then click Check." })).steps[0];
+    expect(signedOut.done).toBe(false);
+    expect(signedOut.hint).toContain("claude auth login");
+
+    const ok = computeOnboarding(input(ready)).steps[0];
+    expect(ok.done).toBe(true);
+    expect(ok.hint).toContain("Installed (2.1.329)");
+    expect(ok.detail).toBeUndefined();
+  });
+
+  it("treats an installed CLI whose sign-in can't be checked (Gemini) as ready, and warns about API-key billing", () => {
+    expect(computeOnboarding(input({ ...ready, signedIn: null, billing: "unknown", detail: "Send a test message." }, "gemini-cli")).steps[0].done).toBe(true);
+    const keyed = computeOnboarding(input({ ...ready, billing: "api-key" })).steps[0];
+    expect(keyed.done).toBe(true);
+    expect(keyed.detail).toMatch(/billing an API key/);
+  });
+
+  it("uses the cached status when none is passed, and API providers are unaffected", async () => {
+    const s = makeSettings({ provider: "claude-cli" });
+    expect(computeOnboarding({ settings: s, connection: { state: "idle" }, hasChats: false }).steps[0].done).toBe(false);
+    const cp = {
+      spawn: () => { throw new Error("no process in this test"); },
+    };
+    await getCliStatusCached("claude-cli", s, { childProcess: cp as never, platform: "darwin", env: {}, discovery: { home: "/h", isFile: () => false, readText: () => null, listDir: () => [], extraDirs: [] } });
+    const after = computeOnboarding({ settings: s, connection: { state: "idle" }, hasChats: false }).steps[0];
+    expect(after.hint).toMatch(/wasn't found/);
+    const api = computeOnboarding({ settings: makeSettings({ provider: "claude", apiKeys: {}, apiKey: "" }), connection: { state: "idle" }, hasChats: false }).steps[0];
+    expect(api.title).toBe("Add an API key or pick a local provider");
+  });
+
+  it("the signature changes when the status arrives, so the view re-renders", () => {
+    const a = onboardingSignature(input(null));
+    const b = onboardingSignature(input({ installed: false, path: "", source: null, signedIn: null, billing: "unknown", detail: "x", fix: "y" }));
+    expect(a).not.toBe(b);
   });
 });
 

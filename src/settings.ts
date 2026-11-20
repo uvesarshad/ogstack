@@ -1,7 +1,8 @@
-import { App, Plugin, PluginSettingTab, Setting } from "obsidian";
-import { getApiKey, getModel, hasCredentials, isCliProvider, isCloudProvider } from "./credentials";
-import { isSafeCliPath, isSafeModelName } from "./providers/cli";
+import { App, Plugin, PluginSettingTab, Setting, type ButtonComponent } from "obsidian";
+import { getApiKey, getCliPath, getModel, hasCredentials, isCliProvider, isCloudProvider } from "./credentials";
+import { CLI_LABELS, findCliBinary, isPathForOtherCli, isSafeCliPath, isSafeModelName, probeLoginShellPath } from "./providers/cli";
 import type { CliBilling, CliKind } from "./providers/cli";
+import { clearCliStatusCache, describeCliStatus, getCliStatusCached, type CliStatus } from "./providers/cli/status";
 import { DEFAULT_MODELS, defaultScoutModel, modelSuggestions } from "./providers/models";
 import { listOllamaModels } from "./providers/ollama";
 import { isDesktop } from "./providers/platform";
@@ -78,7 +79,7 @@ export interface GStackSettings {
   // Let CLI agent runs edit notes themselves (in the allowed write folders only).
   // Off by default; it needs an agent skill, Allowed write folders, and this switch.
   cliDirectEdits: boolean;
-  // Run CLIs on their own login (subscription) only: API keys in the environment
+  // Run CLIs on their own login only: API keys in the environment
   // are not passed to them. On by default; an absent value migrates to on.
   cliLoginOnly: boolean;
   // Extra environment per CLI, as KEY=VALUE lines (parseCliEnv in credentials.ts).
@@ -241,9 +242,9 @@ const PROVIDER_LABELS: Record<ProviderId, string> = {
   gemini: "Gemini (API key)",
   grok: "Grok / xAI (API key)",
   ollama: "Ollama (local)",
-  "claude-cli": "Claude Code CLI (subscription)",
-  "codex-cli": "Codex CLI (subscription)",
-  "gemini-cli": "Gemini CLI (subscription)",
+  "claude-cli": "Claude Code CLI",
+  "codex-cli": "Codex CLI",
+  "gemini-cli": "Gemini CLI",
 };
 
 const API_KEY_LINKS: Record<ProviderId, string> = {
@@ -252,21 +253,16 @@ const API_KEY_LINKS: Record<ProviderId, string> = {
   gemini: "Get your key at aistudio.google.com",
   grok: "Get your key at x.ai (xAI console)",
   ollama: "No API key needed for local models.",
-  "claude-cli": "Uses your Claude Code CLI auth (run `claude login` in terminal first).",
-  "codex-cli": "Uses your Codex CLI auth (run `codex login` in terminal first).",
-  "gemini-cli": "Uses your Gemini CLI auth (run `gemini auth` in terminal first).",
+  "claude-cli": "Uses your installed Claude Code CLI and the account it is signed in to (run `claude auth login` in a terminal first). The CLI's own terms and usage limits apply.",
+  "codex-cli": "Uses your installed Codex CLI and the account it is signed in to (run `codex login` in a terminal first). The CLI's own terms and usage limits apply.",
+  "gemini-cli": "Uses your installed Gemini CLI and the account it is signed in to (run `gemini` once in a terminal and sign in). The CLI's own terms and usage limits apply.",
 };
 
-// Display hints. API providers use the shared defaults (so a retired default is
-// fixed in one place, A68); the CLI providers pick their own model and take aliases.
-const CLI_PLACEHOLDERS: Partial<Record<ProviderId, string>> = {
-  "claude-cli": "sonnet",
-  "codex-cli": "gpt-5",
-  "gemini-cli": "gemini-2.5-pro",
-};
-
+// Display hint for the model field. API providers use the shared defaults (so a
+// retired default is fixed in one place, A68). The CLI providers pick their own
+// model: only Claude Code has a stable alias to show; the others show "CLI default" (A22).
 function modelPlaceholder(provider: ProviderId): string {
-  return DEFAULT_MODELS[provider] || CLI_PLACEHOLDERS[provider] || "";
+  return DEFAULT_MODELS[provider] || (provider === "claude-cli" ? "sonnet" : "");
 }
 
 function scoutModelHint(provider: ProviderId): string {
@@ -388,11 +384,15 @@ export interface ConnectionResult {
 }
 
 const TEST_TIMEOUT_MS = 15_000;
+// A CLI cold start (plugins, hooks, login check) can take far longer than an API round trip.
+export const CLI_TEST_TIMEOUT_MS = 60_000;
 
+// `capOutput: false` asks for no output limit: a CLI may reject a tiny cap (A17).
 async function pingProvider(
   makeProvider: () => ReturnType<typeof getProvider>,
   describeAs: Pick<GStackSettings, "provider" | "ollamaHost">,
-  timeoutMs: number
+  timeoutMs: number,
+  capOutput = true
 ): Promise<ConnectionResult> {
   const controller = new AbortController();
   let timedOut = false;
@@ -409,7 +409,7 @@ async function pingProvider(
       systemPrompt: "Reply with only the word 'pong'.",
       userMessage: "ping",
       signal: controller.signal,
-      maxOutputTokens: 16,
+      ...(capOutput ? { maxOutputTokens: 16 } : {}),
     });
     let sawAnything = false;
     // eslint-disable-next-line @typescript-eslint/no-unused-vars -- we only need the first token to arrive; break closes the stream
@@ -436,7 +436,7 @@ async function pingProvider(
 export async function testScoutConnection(
   settings: GStackSettings,
   cwd: string | undefined,
-  timeoutMs: number = TEST_TIMEOUT_MS
+  timeoutMs?: number
 ): Promise<ConnectionResult> {
   const inherit = settings.scoutProvider === "inherit" || !settings.scoutProvider;
   const scoutId = (inherit ? settings.provider : settings.scoutProvider) as ProviderId;
@@ -447,16 +447,23 @@ export async function testScoutConnection(
   if (!scoutHasKey) {
     return { ok: false, level: "err", message: "Note ranking: no API key set for the ranking provider." };
   }
-  const r = await pingProvider(() => getScoutProvider(settings, cwd), { provider: scoutId, ollamaHost: scoutHost }, timeoutMs);
+  const viaCli = isCliProvider(scoutId);
+  const r = await pingProvider(
+    () => getScoutProvider(settings, cwd),
+    { provider: scoutId, ollamaHost: scoutHost },
+    timeoutMs ?? (viaCli ? CLI_TEST_TIMEOUT_MS : TEST_TIMEOUT_MS),
+    !viaCli
+  );
   return { ...r, message: `Note ranking: ${r.message}` };
 }
 
 // Pings any one provider with its own key and saved model (provider health panel).
+// A CLI provider gets a tool-free "side" run with no output cap and a 60 second limit.
 export async function testProviderConnection(
   settings: GStackSettings,
   provider: ProviderId,
   cwd: string | undefined,
-  timeoutMs: number = TEST_TIMEOUT_MS
+  timeoutMs?: number
 ): Promise<ConnectionResult> {
   if (isCliProvider(provider) && !isDesktop()) {
     return { ok: false, level: "err", message: "needs Obsidian Desktop; command-line providers cannot run on mobile." };
@@ -464,14 +471,22 @@ export async function testProviderConnection(
   if (!hasCredentials(settings, provider)) {
     return { ok: false, level: "err", message: `no API key set for ${PROVIDER_LABELS[provider]} — paste one in its settings first.` };
   }
-  return pingProvider(() => getProviderFor(settings, { provider }, cwd), { provider, ollamaHost: settings.ollamaHost }, timeoutMs);
+  if (isCliProvider(provider)) {
+    return pingProvider(
+      () => getProviderFor(settings, { provider, purpose: "side" }, cwd),
+      { provider, ollamaHost: settings.ollamaHost },
+      timeoutMs ?? CLI_TEST_TIMEOUT_MS,
+      false
+    );
+  }
+  return pingProvider(() => getProviderFor(settings, { provider }, cwd), { provider, ollamaHost: settings.ollamaHost }, timeoutMs ?? TEST_TIMEOUT_MS);
 }
 
 // Pings the main provider and, when it is on, the ranking (Scout) provider.
 export async function testConnection(
   settings: GStackSettings,
   cwd: string | undefined,
-  timeoutMs: number = TEST_TIMEOUT_MS
+  timeoutMs?: number
 ): Promise<ConnectionResult[]> {
   const results: ConnectionResult[] = [];
 
@@ -482,7 +497,15 @@ export async function testConnection(
       message: `no API key set for ${PROVIDER_LABELS[settings.provider]} — paste one above first.`,
     });
   } else {
-    const r = await pingProvider(() => getProvider(settings, cwd), settings, timeoutMs);
+    const viaCli = isCliProvider(settings.provider);
+    const r = viaCli
+      ? await pingProvider(
+          () => getProviderFor(settings, { provider: settings.provider, purpose: "side" }, cwd),
+          settings,
+          timeoutMs ?? CLI_TEST_TIMEOUT_MS,
+          false
+        )
+      : await pingProvider(() => getProvider(settings, cwd), settings, timeoutMs ?? TEST_TIMEOUT_MS);
     results.push({ ...r, message: `Main provider: ${r.message}` });
   }
 
@@ -505,6 +528,14 @@ interface PluginWithSettings extends Plugin {
   // With secure storage on: keys that could not be stored and so remain in data.json.
   keysLeftInFile?(): number;
   installGstackSkills?(): Promise<void>;
+}
+
+// What ogstack can and cannot keep a CLI away from (A8). Shown under the CLI settings.
+export function cliPrivacyWarning(kind: CliKind): string {
+  if (kind === "claude-cli") {
+    return "Excluded folders, .obsidian and ogstack's chat and snapshot folders are blocked from the CLI's read tools; the per-note frontmatter exclusion can't be enforced inside the CLI.";
+  }
+  return `Private-folder exclusions can't be enforced inside ${CLI_LABELS[kind]}: it can read any file in your vault${kind === "codex-cli" ? " (Codex can also read outside it)" : ""}.`;
 }
 
 const CLI_DESKTOP_NOTE =
@@ -536,6 +567,8 @@ export class GStackSettingTab extends PluginSettingTab {
   // Installed Ollama models by host (filled by the Refresh buttons) so the
   // picker survives re-renders. Never fetched automatically.
   private ollamaListings = new Map<string, OllamaListing>();
+  // Last status check per CLI (free commands, run only on Check) so cards survive re-renders.
+  private cliStatuses = new Map<CliKind, CliStatus | "checking">();
 
   constructor(app: App, plugin: PluginWithSettings) {
     super(app, plugin);
@@ -545,7 +578,7 @@ export class GStackSettingTab extends PluginSettingTab {
   // Immediate write: dropdowns and toggles.
   // "Keep API keys out of data.json" (audit A70). Only offered when this Obsidian has
   // secret storage; otherwise it says so plainly. The status line is always shown.
-  private renderKeyStorage(containerEl: HTMLElement): void {
+  private renderKeyStorage(containerEl: HTMLElement, provider: ProviderId): void {
     const plugin = this.plugin;
     const available = plugin.secretStorageAvailable?.() === true;
     const inUse = plugin.usesSecretStorage?.() === true;
@@ -567,6 +600,15 @@ export class GStackSettingTab extends PluginSettingTab {
       return "Stored in data.json (synced with your vault by Git, Dropbox, iCloud and similar tools).";
     };
     setStatus(`Key storage: ${statusText()}`);
+
+    if (isCliProvider(provider) && isDesktop()) {
+      containerEl.createEl("p", {
+        cls: "setting-item-description gstack-key-storage-note",
+        text: available
+          ? "Using a CLI? Secret storage is recommended: environment lines you add for it can hold tokens, so they are only kept there, never in data.json."
+          : "Using a CLI? Environment lines for it can only be stored in Obsidian's secret storage, which this Obsidian does not offer, so that box stays off.",
+      });
+    }
 
     if (!available) {
       containerEl.createEl("p", {
@@ -685,6 +727,164 @@ export class GStackSettingTab extends PluginSettingTab {
     return typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
   }
 
+  // Status card for one CLI inside its health row (A6). Check and Detect cost no
+  // usage; "Send a test message" is a separate, explicit step that does.
+  private renderCliCard(row: Setting, kind: CliKind, baseDesc: () => string, settings: GStackSettings): void {
+    let note = "";
+    let noteBad = false;
+    let pendingPath: string | null = null;
+    let useBtn: ButtonComponent | null = null;
+
+    const statusText = (): string => {
+      const st = this.cliStatuses.get(kind);
+      if (st === "checking") return "Checking…";
+      if (!st) return "Not checked yet. Click Check: it is free and sends nothing to the model.";
+      return describeCliStatus(st);
+    };
+    const paint = (): void => {
+      const st = this.cliStatuses.get(kind);
+      const statusBad = st !== undefined && st !== "checking" && (!st.installed || st.signedIn === false || st.billing === "api-key");
+      row.setDesc([baseDesc(), statusText(), note].filter(Boolean).join(" "));
+      row.settingEl.classList.toggle("mod-warning", statusBad || noteBad);
+    };
+    // The "Use this path" button is created the first time Detect finds something, then reused.
+    const offerPath = (path: string | null): void => {
+      pendingPath = path;
+      if (useBtn) {
+        useBtn.setDisabled(path === null);
+        return;
+      }
+      if (path === null) return;
+      row.addButton((btn) => {
+        useBtn = btn;
+        btn.setButtonText("Use this path").onClick(() => {
+          if (!pendingPath) return;
+          const next: Partial<Record<CliKind, string>> = { ...settings.cliPaths };
+          next[kind] = pendingPath;
+          settings.cliPaths = next;
+          clearCliStatusCache();
+          this.cliStatuses.delete(kind);
+          this.saveNow();
+          this.display();
+        });
+      });
+    };
+
+    paint();
+
+    row.addButton((btn) => {
+      btn.setButtonText("Check").onClick(async () => {
+        btn.setDisabled(true);
+        this.cliStatuses.set(kind, "checking");
+        paint();
+        try {
+          const st = await getCliStatusCached(kind, settings, { force: true });
+          this.cliStatuses.set(kind, st);
+          if (st.billing !== "unknown") {
+            const next: Partial<Record<CliKind, CliBilling>> = { ...settings.cliLastBilling };
+            next[kind] = st.billing;
+            settings.cliLastBilling = next;
+            this.saveSoon();
+          }
+        } catch {
+          this.cliStatuses.delete(kind);
+          note = "✕ The check failed. Try again.";
+          noteBad = true;
+        } finally {
+          btn.setDisabled(false);
+        }
+        paint();
+      });
+    });
+
+    row.addButton((btn) => {
+      btn.setButtonText("Detect").onClick(async () => {
+        btn.setDisabled(true);
+        offerPath(null);
+        noteBad = false;
+        note = "Looking through your login shell and the usual install folders…";
+        paint();
+        try {
+          const dirs = await probeLoginShellPath();
+          const found = findCliBinary(kind, "");
+          if (!found) {
+            note = `✕ Not found in ${dirs.length > 0 ? "your login shell's folders or " : ""}the usual install folders. Install ${CLI_LABELS[kind]}, or paste the full path above.`;
+            noteBad = true;
+          } else if (found.source === "path") {
+            note = `Found on your PATH at ${found.path}. Nothing to set.`;
+          } else {
+            note = `Found at ${found.path}. Click “Use this path” to save it.`;
+            offerPath(found.path);
+          }
+        } catch {
+          note = "✕ Detect failed. Paste the full path above instead.";
+          noteBad = true;
+        } finally {
+          btn.setDisabled(false);
+        }
+        paint();
+      });
+    });
+
+    row.addButton((btn) => {
+      btn.setButtonText("Send a test message").onClick(async () => {
+        btn.setDisabled(true);
+        noteBad = false;
+        note = "Sending a test message… (up to 60 seconds; this uses a little of your CLI account's usage)";
+        paint();
+        try {
+          const r = await testProviderConnection(settings, kind, this.vaultCwd());
+          note = `${r.level === "ok" ? "✓" : r.level === "warn" ? "⚠" : "✕"} ${r.message}`;
+          noteBad = r.level !== "ok";
+        } finally {
+          btn.setDisabled(false);
+        }
+        paint();
+      });
+    });
+  }
+
+  // Settings that only matter for the selected CLI provider (A2, A8, environment box).
+  private renderCliOptions(containerEl: HTMLElement, settings: GStackSettings, kind: CliKind): void {
+    new Setting(containerEl)
+      .setName("Use the CLI's own login only (ignore API keys in the environment)")
+      .setDesc(
+        "Recommended. If an API key is set in your environment, the CLI would charge that key instead of the account you signed in with; with this on, ogstack hides API-key variables from the CLI."
+      )
+      .addToggle((toggle) => {
+        toggle.setValue(settings.cliLoginOnly !== false).onChange((value) => {
+          settings.cliLoginOnly = value;
+          clearCliStatusCache();
+          this.saveNow();
+        });
+      });
+
+    containerEl.createEl("p", { cls: "setting-item-description", text: cliPrivacyWarning(kind) });
+
+    const plugin = this.plugin;
+    const available = plugin.secretStorageAvailable?.() === true;
+    const inUse = plugin.usesSecretStorage?.() === true;
+    const reason = !available
+      ? "This box is off because your Obsidian does not offer secret storage, and these lines can hold secrets."
+      : !inUse
+        ? "This box is off until you turn on “Keep API keys out of data.json” above, because these lines can hold secrets."
+        : "";
+    new Setting(containerEl)
+      .setName(`Environment variables for ${CLI_LABELS[kind]} (advanced)`)
+      .setDesc(
+        `One KEY=VALUE per line, passed to the CLI when it runs (for example HTTPS_PROXY=http://proxy.example:3128). Kept in secret storage only, never in data.json. With the login-only switch on, names that would give the CLI an API key (such as ANTHROPIC_API_KEY) are removed from this box too.${reason ? ` ${reason}` : ""}`
+      )
+      .addTextArea((ta) => {
+        ta.setPlaceholder("HTTPS_PROXY=http://proxy.example:3128").setValue(settings.cliEnv?.[kind] ?? "").setDisabled(!(available && inUse));
+        ta.onChange((value) => {
+          const next: Partial<Record<CliKind, string>> = { ...settings.cliEnv };
+          next[kind] = value;
+          settings.cliEnv = next;
+          this.saveSoon();
+        });
+      });
+  }
+
   // Provider health: one row per provider that is in use or set up, a note on the
   // ranking model, and a size estimate against the context window.
   private renderHealth(containerEl: HTMLElement, settings: GStackSettings): void {
@@ -711,6 +911,10 @@ export class GStackSettingTab extends PluginSettingTab {
       };
       if (isCliProvider(id) && !isDesktop()) {
         row.setDesc(`${baseDesc()} Not available on mobile.`);
+        continue;
+      }
+      if (isCliProvider(id)) {
+        this.renderCliCard(row, id as CliKind, baseDesc, settings);
         continue;
       }
       const state = hasCredentials(settings, id) ? "Ready to test." : "No API key set yet.";
@@ -811,13 +1015,15 @@ export class GStackSettingTab extends PluginSettingTab {
     });
     disclaimerEl.classList.toggle("gstack-hidden", !isCloudProvider(provider));
 
-    this.renderKeyStorage(containerEl);
+    this.renderKeyStorage(containerEl, provider);
 
     if (!isDesktop()) {
       containerEl.createEl("p", { cls: "setting-item-description gstack-cli-mobile-note", text: CLI_DESKTOP_NOTE });
     }
 
-    const modelHelp = `Leave blank for the provider default (${modelPlaceholder(provider)}). Pick from the list below or type any model name.`;
+    const modelHelp = modelPlaceholder(provider)
+      ? `Leave blank for the provider default (${modelPlaceholder(provider)}). Pick from the list below or type any model name.`
+      : "Leave blank to use the CLI's own default model. You can type any model name the CLI accepts.";
     const modelSetting = new Setting(containerEl).setName("Model").setDesc(modelHelp);
     let modelText: { setValue(v: string): unknown } | undefined;
     // Shared by typing and picking, so both get the same validation and warning.
@@ -836,7 +1042,7 @@ export class GStackSettingTab extends PluginSettingTab {
     };
     modelSetting.addText((text) => {
       modelText = text;
-      text.setPlaceholder(`Default (${modelPlaceholder(provider)})`).setValue(getModel(settings, provider));
+      text.setPlaceholder(modelPlaceholder(provider) ? `Default (${modelPlaceholder(provider)})` : "CLI default").setValue(getModel(settings, provider));
       text.onChange(applyModel);
     });
     const initialWarning = modelMismatchWarning(provider, getModel(settings, provider));
@@ -877,7 +1083,11 @@ export class GStackSettingTab extends PluginSettingTab {
     // Test connection: pings the main provider and, when on, the ranking model.
     const testSetting = new Setting(containerEl)
       .setName("Test connection")
-      .setDesc("Send a short ping to verify your key, model and network (gives up after 15 seconds). Also checks the note-ranking model when it is on.");
+      .setDesc(
+        isCliProvider(provider)
+          ? "Sends one short test message through your CLI (gives up after 60 seconds). It uses a little of the account the CLI is signed in to. For a free check that sends nothing, click Check in Provider health below. Also checks the note-ranking model when it is on."
+          : "Send a short ping to verify your key, model and network (gives up after 15 seconds). Also checks the note-ranking model when it is on."
+      );
     const testResult = containerEl.createEl("p", { cls: "gstack-test-connection-result" });
     testSetting.addButton((btn) => {
       btn.setButtonText("Test").onClick(async () => {
@@ -898,23 +1108,38 @@ export class GStackSettingTab extends PluginSettingTab {
     });
 
     const cliHelp =
-      "Optional. Leave blank to use the system PATH (recommended). Override only if the CLI is installed in a non-standard location. The path must be a single line (max 1024 characters).";
+      "Optional. Leave blank and ogstack looks on your PATH, then in the usual install folders. Paste a full path only if the CLI lives somewhere else, or click Detect in Provider health below. One path per CLI; the path must be a single line (max 1024 characters).";
     const cliPathSetting = new Setting(containerEl).setName("CLI binary path").setDesc(cliHelp);
+    const cliKind = isCliProvider(provider) ? (provider as CliKind) : null;
     cliPathSetting.addText((text) => {
-      text.setPlaceholder("auto-detect from PATH").setValue(settings.cliPath).onChange((value) => {
+      text.setPlaceholder("auto-detect").setValue(cliKind ? getCliPath(settings, cliKind) : "").onChange((value) => {
+        if (!cliKind) return;
         const trimmed = value.trim();
         if (!isSafeCliPath(trimmed)) {
-          cliPathSetting.setDesc("Path rejected — it must be a single line (max 1024 characters). Use PATH instead.");
+          cliPathSetting.setDesc("Path rejected — it must be a single line (max 1024 characters). Leave it blank to auto-detect.");
+          cliPathSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        if (trimmed && isPathForOtherCli(cliKind, trimmed)) {
+          cliPathSetting.setDesc(
+            `That looks like a different CLI's program, not ${CLI_LABELS[cliKind]}. Paste the path to the ${CLI_LABELS[cliKind]} program, or leave it blank to auto-detect. (not saved)`
+          );
           cliPathSetting.settingEl.classList.add("mod-warning");
           return;
         }
         cliPathSetting.setDesc(cliHelp);
         cliPathSetting.settingEl.classList.remove("mod-warning");
-        settings.cliPath = trimmed;
+        const next = { ...settings.cliPaths };
+        if (trimmed) next[cliKind] = trimmed;
+        else delete next[cliKind];
+        settings.cliPaths = next;
+        clearCliStatusCache();
         this.saveSoon();
       });
     });
-    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !isCliProvider(provider) || !isDesktop());
+    cliPathSetting.settingEl.classList.toggle("gstack-hidden", !cliKind || !isDesktop());
+
+    if (cliKind && isDesktop()) this.renderCliOptions(containerEl, settings, cliKind);
 
     this.renderHealth(containerEl, settings);
 
@@ -1021,12 +1246,23 @@ export class GStackSettingTab extends PluginSettingTab {
         dd.setValue(settings.scoutProvider);
         dd.onChange(async (value) => {
           settings.scoutProvider = value as ProviderId | "inherit";
+          // A ranking path saved for another CLI would start the wrong program: drop it.
+          if (isCliProvider(value) && settings.scoutCliPath && isPathForOtherCli(value as CliKind, settings.scoutCliPath)) {
+            settings.scoutCliPath = "";
+          }
           await this.plugin.saveSettings();
           this.display();
         });
       });
 
     const sp = settings.scoutProvider;
+    // A CLI as the ranking provider (chosen, or inherited from a CLI main provider) is slow and spends usage (A15).
+    if (settings.scoutEnabled && isDesktop() && isCliProvider(effectiveScout)) {
+      containerEl.createEl("p", {
+        cls: "setting-item-description",
+        text: `Ranking would run through ${CLI_LABELS[effectiveScout as CliKind]}, which starts a full agent for every ranking request: it is slow and uses your CLI account's usage. Pick an API provider (for example a cheap Gemini key) or Ollama as the ranking provider instead.`,
+      });
+    }
     const scoutKeySetting = new Setting(containerEl)
       .setName("Ranking API key")
       .setDesc("API key for the ranking provider (only needed when it differs from your main provider).")
@@ -1040,18 +1276,26 @@ export class GStackSettingTab extends PluginSettingTab {
       });
     scoutKeySetting.settingEl.classList.toggle("gstack-hidden", sp === "inherit" || !isCloudProvider(sp));
 
-    const scoutCliSetting = new Setting(containerEl)
-      .setName("Ranking CLI path")
-      .setDesc("Optional CLI binary path for ranking. Leave blank to use PATH. The path must be a single line (max 1024 characters).");
+    const scoutCliHelp =
+      "Optional program path for ranking. Leave blank to use the path set for that CLI above, or auto-detect. The path must be a single line (max 1024 characters).";
+    const scoutCliSetting = new Setting(containerEl).setName("Ranking CLI path").setDesc(scoutCliHelp);
     scoutCliSetting.addText((text) => {
-      text.setPlaceholder("auto-detect from PATH").setValue(settings.scoutCliPath).onChange((value) => {
+      text.setPlaceholder("auto-detect").setValue(settings.scoutCliPath).onChange((value) => {
         const trimmed = value.trim();
         if (!isSafeCliPath(trimmed)) {
+          scoutCliSetting.setDesc("Path rejected — it must be a single line (max 1024 characters). (not saved)");
           scoutCliSetting.settingEl.classList.add("mod-warning");
           return;
         }
+        if (trimmed && isCliProvider(sp) && isPathForOtherCli(sp as CliKind, trimmed)) {
+          scoutCliSetting.setDesc(`That looks like a different CLI's program, not ${CLI_LABELS[sp as CliKind]}. Paste the right path or leave it blank. (not saved)`);
+          scoutCliSetting.settingEl.classList.add("mod-warning");
+          return;
+        }
+        scoutCliSetting.setDesc(scoutCliHelp);
         scoutCliSetting.settingEl.classList.remove("mod-warning");
         settings.scoutCliPath = trimmed;
+        clearCliStatusCache();
         this.saveSoon();
       });
     });
@@ -1168,15 +1412,31 @@ export class GStackSettingTab extends PluginSettingTab {
     // --- Agent safety ---
     new Setting(containerEl).setName("Agent safety").setHeading();
 
+    // Direct CLI edits need this switch, a folder, and their own toggle (A1). The toggle's
+    // description says what is still missing, and is refreshed when either input changes.
+    const directEditsHelp =
+      "Off by default. Only Claude Code can edit files this way, and only inside the folders listed under “Folders agents may write to”; it never edits .obsidian, _agent or excluded folders. There is no diff approval and no snapshot, so ogstack cannot undo these edits. Needs “Allow agent file writes” on and at least one allowed folder. Codex CLI and Gemini CLI always stay read-only.";
+    let directEdits: Setting | null = null;
+    const refreshDirectEdits = (): void => {
+      if (!directEdits) return;
+      const missing: string[] = [];
+      if (!settings.allowAgentWrites) missing.push("turn on “Allow agent file writes”");
+      if (settings.allowedWriteFolders.length === 0) missing.push("add at least one folder below");
+      const inactive = settings.cliDirectEdits && missing.length > 0;
+      directEdits.setDesc(inactive ? `${directEditsHelp} ⚠ Not active yet: ${missing.join(" and ")}.` : directEditsHelp);
+      directEdits.settingEl.classList.toggle("mod-warning", inactive);
+    };
+
     new Setting(containerEl)
       .setName("Allow agent file writes")
       .setDesc(
-        "When ON, agent skills (agent: true in SKILL.md) can call write_note and append_note to create or overwrite notes. When OFF (default), those tools return an error and the agent reports back without writing. Recommended OFF — a prompt-injected agent should not silently modify your vault."
+        "Lets agent skills (agent: true in SKILL.md) create and change notes with ogstack's own write tools when you use an API provider or Ollama. Every write needs your approval, stays inside the folders below, and is saved to a snapshot first so you can undo it. Off by default, so a prompt-injected agent cannot silently change your vault. CLI providers use their own tools: see “Let the CLI edit files directly”."
       )
       .addToggle((toggle) => {
         toggle.setValue(settings.allowAgentWrites).onChange((value) => {
           settings.allowAgentWrites = value;
           this.saveNow();
+          refreshDirectEdits();
         });
       });
 
@@ -1208,7 +1468,22 @@ export class GStackSettingTab extends PluginSettingTab {
         text.onChange((value) => {
           settings.allowedWriteFolders = parseFolderList(value);
           this.saveSoon();
+          refreshDirectEdits();
         });
       });
+
+    if (isDesktop() && (isCliProvider(provider) || settings.cliDirectEdits)) {
+      directEdits = new Setting(containerEl)
+        .setName("Let the CLI edit files directly (not protected by ogstack's write gate)")
+        .setDesc(directEditsHelp);
+      directEdits.addToggle((toggle) => {
+        toggle.setValue(settings.cliDirectEdits === true).onChange((value) => {
+          settings.cliDirectEdits = value;
+          this.saveNow();
+          refreshDirectEdits();
+        });
+      });
+      refreshDirectEdits();
+    }
   }
 }

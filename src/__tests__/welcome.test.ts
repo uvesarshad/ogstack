@@ -120,12 +120,56 @@ describe("hotkey helpers (A81, A82)", () => {
 });
 
 describe("ensureCloudDisclosure (A32)", () => {
-  it("needs no dialog for local and CLI providers", async () => {
-    for (const provider of ["ollama", "claude-cli", "codex-cli"] as const) {
-      const p = plugin({ provider, scoutEnabled: false });
-      await expect(ensureCloudDisclosure(p)).resolves.toBe(true);
-    }
+  it("needs no dialog for Ollama", async () => {
+    const p = plugin({ provider: "ollama", scoutEnabled: false });
+    await expect(ensureCloudDisclosure(p)).resolves.toBe(true);
     expect(FakeModal.instances).toHaveLength(0);
+  });
+
+  it("asks for CLI providers too, naming the company that receives the notes (A8)", async () => {
+    const vendors: Array<["claude-cli" | "codex-cli" | "gemini-cli", string]> = [
+      ["claude-cli", "Anthropic"],
+      ["codex-cli", "OpenAI"],
+      ["gemini-cli", "Google"],
+    ];
+    for (const [provider, vendor] of vendors) {
+      FakeModal.instances.length = 0;
+      const p = plugin({ provider, scoutEnabled: false });
+      const pending = ensureCloudDisclosure(p);
+      expect(FakeModal.instances).toHaveLength(1);
+      const text = FakeModal.instances[0].contentEl.textContent ?? "";
+      expect(text).toContain(vendor);
+      expect(text).toContain("installed on your computer");
+      expect(text).toContain("terms and usage limits");
+      expect(text).not.toContain("using your own API key");
+      FakeModal.instances[0].button("I understand, continue").click();
+      await expect(pending).resolves.toBe(true);
+    }
+  });
+
+  it("explains what privacy exclusions can and cannot do per CLI", async () => {
+    const textFor = async (provider: "claude-cli" | "codex-cli" | "gemini-cli"): Promise<string> => {
+      FakeModal.instances.length = 0;
+      const pending = ensureCloudDisclosure(plugin({ provider, scoutEnabled: false }));
+      const t = FakeModal.instances[0].contentEl.textContent ?? "";
+      FakeModal.instances[0].button("Cancel").click();
+      await pending;
+      return t;
+    };
+    expect(await textFor("claude-cli")).toContain("Claude Code is blocked from reading them itself");
+    const codex = await textFor("codex-cli");
+    expect(codex).toContain("can't stop it reading any file in your vault");
+    expect(codex).toContain("Codex can also read outside it");
+    expect(await textFor("gemini-cli")).not.toContain("outside it");
+  });
+
+  it("asks when only the ranking provider is a CLI", async () => {
+    const p = plugin({ provider: "ollama", scoutEnabled: true, scoutProvider: "gemini-cli" });
+    const pending = ensureCloudDisclosure(p);
+    expect(FakeModal.instances).toHaveLength(1);
+    expect(FakeModal.instances[0].contentEl.textContent).toContain("Google");
+    FakeModal.instances[0].button("Cancel").click();
+    await pending;
   });
 
   it("needs no dialog once accepted", async () => {
@@ -140,7 +184,8 @@ describe("ensureCloudDisclosure (A32)", () => {
     expect(FakeModal.instances).toHaveLength(1);
     const modal = FakeModal.instances[0];
     expect(modal).toBeInstanceOf(CloudDisclosureModal);
-    expect(modal.contentEl.textContent).toContain("openai");
+    expect(modal.contentEl.textContent).toContain("OpenAI");
+    expect(modal.contentEl.textContent).toContain("using your own API key");
     modal.button("I understand, continue").click();
     await expect(pending).resolves.toBe(true);
     expect(p.settings.cloudDisclosureAccepted).toBe(true);

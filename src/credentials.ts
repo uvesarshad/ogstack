@@ -26,6 +26,28 @@ export function isCloudProvider(p: string): boolean {
   return p === "claude" || p === "openai" || p === "gemini" || p === "grok";
 }
 
+// The company that receives your notes when this provider runs: the API vendor
+// for the cloud providers, and the CLI's own vendor for the CLI providers (the
+// CLI sends the notes on, using the account it is signed in to). Null for Ollama,
+// which stays on your network. Used by the cloud disclosure (A8).
+export function cloudVendorFor(provider: string): string | null {
+  switch (provider) {
+    case "claude":
+    case "claude-cli":
+      return "Anthropic";
+    case "openai":
+    case "codex-cli":
+      return "OpenAI";
+    case "gemini":
+    case "gemini-cli":
+      return "Google";
+    case "grok":
+      return "xAI";
+    default:
+      return null;
+  }
+}
+
 // Providers with a native tool-calling adapter in src/agent/run-agent.ts
 // (kept in step with supportsNativeTools; a test asserts they agree).
 const NATIVE_TOOL_PROVIDERS: readonly string[] = ["claude", "openai", "gemini", "grok", "ollama"];

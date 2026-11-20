@@ -31,12 +31,14 @@ export function defaultScoutModel(provider: ProviderId): string {
   return SCOUT_MODELS[provider] ?? "";
 }
 
-// CLI aliases/names a user may type for the CLI providers, which pick their own
-// default model. They are not API model ids.
+// Aliases a user may type for the CLI providers, which pick their own default
+// model. They are not API model ids. Only Claude Code documents stable aliases;
+// Codex and Gemini CLI model names go stale within months, so they are left to
+// the CLI's own default and free text (A22).
 export const CLI_MODEL_HINTS: Record<"claude-cli" | "codex-cli" | "gemini-cli", string[]> = {
   "claude-cli": ["sonnet", "opus", "haiku"],
-  "codex-cli": ["gpt-5"],
-  "gemini-cli": ["gemini-2.5-pro", "gemini-2.5-flash"],
+  "codex-cli": [],
+  "gemini-cli": [],
 };
 
 /**

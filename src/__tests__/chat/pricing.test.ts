@@ -64,6 +64,8 @@ describe("estimateCostUsd and labels", () => {
   it("tooltips explain free, subscription and unknown cases", () => {
     expect(priceTooltip("ollama", "x")).toMatch(/free/i);
     expect(priceTooltip("codex-cli", "")).toMatch(/tokens only/);
+    expect(priceTooltip("codex-cli", "")).toBe("Billed to whatever account your CLI uses: tokens only, no estimate.");
+    expect(priceTooltip("claude-cli", "")).not.toMatch(/subscription/i);
     expect(priceTooltip("openai", "mystery")).toMatch(/tokens only/);
     expect(priceTooltip("openai", "gpt-4o")).toMatch(/Estimate only/);
   });

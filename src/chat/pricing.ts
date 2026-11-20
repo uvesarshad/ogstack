@@ -6,7 +6,7 @@ import { isCliProvider } from "../credentials";
 // by model-id prefix (longest prefix wins). It only covers the default models in
 // src/providers/models.ts DEFAULT_MODELS (plus their obvious siblings) and goes
 // stale; the UI always labels the figure "estimate". Unknown model => no dollar
-// figure (tokens only). Ollama and the CLI providers are never priced.
+// figure (tokens only). Ollama and the CLI providers are never priced (a CLI bills whatever account it is signed in to).
 // AGENT NOTE: update this table when DEFAULT_MODELS changes.
 
 export interface ModelPrice {
@@ -76,7 +76,7 @@ export function costLabel(provider: string, model: string, usage: UsageInfo | nu
 /** Tooltip text: the per-million prices behind the estimate, or why there is none. */
 export function priceTooltip(provider: string, model: string): string {
   if (provider === "ollama") return "Runs locally: free, tokens only.";
-  if (isCliProvider(provider)) return "Billed by your CLI subscription: tokens only, no estimate.";
+  if (isCliProvider(provider)) return "Billed to whatever account your CLI uses: tokens only, no estimate.";
   const p = priceFor(provider, model);
   if (!p) return "No price on file for this model: tokens only.";
   return `Estimate only: ~$${p.input}/M input, ~$${p.output}/M output tokens (list prices, may be out of date).`;
