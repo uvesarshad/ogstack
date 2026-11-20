@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // The shared fakes have no textarea, so this file extends FakeSetting with one.
 vi.mock("obsidian", async (importOriginal) => {
@@ -47,6 +47,7 @@ import { getCliStatusCached, type CliStatus } from "../providers/cli/status";
 import { findCliBinary, probeLoginShellPath } from "../providers/cli/binary";
 import { GStackSettingTab, GStackSettings, cliPrivacyWarning, migrateSettings } from "../settings";
 import { FakeSetting } from "./obsidian-fakes";
+import { setLocale } from "../i18n";
 
 interface AreaLike { inputEl: HTMLTextAreaElement; placeholder: string; disabled: boolean; type(v: string): Promise<void> }
 const areaOf = (s: FakeSetting): AreaLike => (s as unknown as { areas: AreaLike[] }).areas[0];
@@ -521,5 +522,54 @@ describe("per-CLI environment box", () => {
     expect(areaOf(FakeSetting.byName("Environment variables for Codex CLI (advanced)")).inputEl.value).toBe("B=2");
     render(makePlugin({ provider: "claude" }, { available: true, inUse: true }));
     expect(() => FakeSetting.byName(NAME)).toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Translated text (src/i18n): English stays the default, German swaps the copy
+// ---------------------------------------------------------------------------
+
+describe("CLI settings in German", () => {
+  beforeEach(() => setLocale("de"));
+  afterEach(() => setLocale("en"));
+
+  it("translates the CLI path row, switches, privacy text and environment box", () => {
+    render(makePlugin({ provider: "claude-cli" }, { available: true, inUse: true }));
+    expect(FakeSetting.byName("Pfad zur CLI").desc).toContain("Leer lassen: ogstack sucht im PATH");
+    expect(FakeSetting.byName("Pfad zur CLI").text[0].placeholder).toBe("automatisch erkennen");
+    const loginOnly = FakeSetting.byName("Nur die eigene Anmeldung der CLI verwenden (API-Schlüssel in der Umgebung ignorieren)");
+    expect(loginOnly.desc).toContain("Empfohlen.");
+    expect(FakeSetting.byName("Umgebungsvariablen für Claude Code CLI (erweitert)").desc).toContain("Ein KEY=VALUE pro Zeile");
+    expect(FakeSetting.byName("CLI darf Dateien direkt bearbeiten (nicht durch das Schreib-Gate von ogstack geschützt)").desc).toContain("Standardmäßig aus");
+    expect(FakeSetting.byName("API key").desc).toContain("Nutzt die installierte Claude Code CLI");
+    expect(cliPrivacyWarning("codex-cli")).toBe(
+      "Ausschlüsse privater Ordner lassen sich innerhalb von Codex CLI nicht durchsetzen: Sie kann jede Datei im Tresor lesen (Codex kann auch außerhalb lesen)."
+    );
+  });
+
+  it("translates the status card and its notes, and keeps the buttons working", async () => {
+    vi.mocked(probeLoginShellPath).mockResolvedValue(["/Users/me/.local/bin"]);
+    vi.mocked(findCliBinary).mockReturnValue({ path: "/Users/me/.local/bin/claude", source: "known-folder" });
+    const plugin = makePlugin({ provider: "claude-cli" });
+    render(plugin);
+    const row = FakeSetting.byName("Claude Code CLI");
+    expect(row.buttons.map((b) => b.text)).toEqual(["Prüfen", "Erkennen", "Testnachricht senden"]);
+    expect(row.desc).toContain("Hauptanbieter.");
+    expect(row.desc).toContain("Noch nicht geprüft");
+
+    await button(row, "Erkennen").click();
+    expect(row.desc).toContain("Gefunden unter /Users/me/.local/bin/claude");
+    await button(row, "Diesen Pfad verwenden").click();
+    expect(plugin.settings.cliPaths).toEqual({ "claude-cli": "/Users/me/.local/bin/claude" });
+  });
+
+  it("says in German when nothing was found", async () => {
+    vi.mocked(probeLoginShellPath).mockResolvedValue([]);
+    vi.mocked(findCliBinary).mockReturnValue(null);
+    render(makePlugin({ provider: "codex-cli" }));
+    const row = FakeSetting.byName("Codex CLI");
+    await button(row, "Erkennen").click();
+    expect(row.desc).toContain("✕ In den üblichen Installationsordnern nicht gefunden. Codex CLI installieren");
+    expect(row.settingEl.classList.contains("mod-warning")).toBe(true);
   });
 });

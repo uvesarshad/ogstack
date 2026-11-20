@@ -1,4 +1,5 @@
 import { hasCredentials, isCliProvider } from "../credentials";
+import { t } from "../i18n";
 import { getCliStatusCached, peekCliStatus, type CliStatus } from "../providers/cli/status";
 import type { CliKind } from "../providers/cli/types";
 import type { GStackSettings } from "../settings";
@@ -37,22 +38,25 @@ export interface OnboardingInput {
 // The first step for a CLI provider: installed and not known to be signed out.
 // hasCredentials stays true for CLIs so sending is never blocked; this is guidance only.
 function cliStep(status: CliStatus | null): Pick<OnboardingStep, "title" | "hint" | "done" | "actionLabel" | "detail"> {
-  const title = "Install and sign in to your CLI";
+  const title = t("onboarding.cli.title");
+  const actionLabel = t("common.openSettings");
+  const installed = (): string =>
+    status?.version ? t("onboarding.cli.installedVersion", { version: status.version }) : t("onboarding.cli.installed");
   if (!status) {
-    return { title, hint: "Checking whether your CLI is installed and signed in…", done: false, actionLabel: "Open settings" };
+    return { title, hint: t("onboarding.cli.checking"), done: false, actionLabel };
   }
   if (!status.installed) {
-    return { title, hint: `${status.detail}${status.fix ? ` ${status.fix}` : ""}`, done: false, actionLabel: "Open settings" };
+    return { title, hint: `${status.detail}${status.fix ? ` ${status.fix}` : ""}`, done: false, actionLabel };
   }
   if (status.signedIn === false) {
-    return { title, hint: `Installed${status.version ? ` (${status.version})` : ""}. ${status.detail}${status.fix ? ` ${status.fix}` : ""}`, done: false, actionLabel: "Open settings" };
+    return { title, hint: `${installed()} ${status.detail}${status.fix ? ` ${status.fix}` : ""}`, done: false, actionLabel };
   }
   return {
     title,
-    hint: `Installed${status.version ? ` (${status.version})` : ""}. ${status.detail}`,
+    hint: `${installed()} ${status.detail}`,
     done: true,
-    actionLabel: "Open settings",
-    detail: status.billing === "api-key" ? "Heads up: this CLI is billing an API key, not a subscription plan." : undefined,
+    actionLabel,
+    detail: status.billing === "api-key" ? t("onboarding.cli.billingApiKey") : undefined,
   };
 }
 
@@ -68,25 +72,25 @@ export function computeOnboarding(input: OnboardingInput): { steps: OnboardingSt
       ? { id: "credentials", ...cliStep(cliStatus) }
       : {
           id: "credentials",
-          title: "Add an API key or pick a local provider",
-          hint: "Paste a key for Claude, OpenAI, Gemini or Grok, or choose Ollama or a CLI provider, in the plugin settings.",
+          title: t("onboarding.api.title"),
+          hint: t("onboarding.api.hint"),
           done: credentials,
-          actionLabel: "Open settings",
+          actionLabel: t("common.openSettings"),
         },
     {
       id: "connection",
-      title: "Test the connection",
-      hint: "Sends a short ping to check your key, model and network.",
+      title: t("onboarding.connection.title"),
+      hint: t("onboarding.connection.hint"),
       done: connected,
-      actionLabel: connection.state === "testing" ? "Testing…" : "Test connection",
+      actionLabel: connection.state === "testing" ? t("common.testing") : t("onboarding.connection.action"),
       detail: connection.state === "ok" || connection.state === "failed" ? connection.message : undefined,
     },
     {
       id: "chat",
-      title: "Start your first chat",
-      hint: "Open a note, then start a chat about it.",
+      title: t("onboarding.chat.title"),
+      hint: t("onboarding.chat.hint"),
       done: hasChats,
-      actionLabel: "New chat",
+      actionLabel: t("onboarding.chat.action"),
     },
   ];
   return { steps, complete: steps.every((s) => s.done) };
@@ -115,10 +119,10 @@ export function renderOnboarding(container: HTMLElement, input: OnboardingInput,
 
   const box = container.createDiv({ cls: "gstack-onboarding" });
   box.setAttribute("role", "region");
-  box.setAttribute("aria-label", "Getting started");
-  box.createDiv({ text: "Get started with ogstack", cls: "gstack-onboarding-title" });
+  box.setAttribute("aria-label", t("onboarding.region"));
+  box.createDiv({ text: t("onboarding.title"), cls: "gstack-onboarding-title" });
   const doneCount = steps.filter((s) => s.done).length;
-  box.createDiv({ text: `${doneCount} of ${steps.length} done`, cls: "gstack-onboarding-progress" });
+  box.createDiv({ text: t("onboarding.progress", { done: doneCount, total: steps.length }), cls: "gstack-onboarding-progress" });
 
   const list = box.createEl("ol", { cls: "gstack-onboarding-steps" });
   list.setAttribute("role", "list");
@@ -128,7 +132,7 @@ export function renderOnboarding(container: HTMLElement, input: OnboardingInput,
     li.setAttribute("data-step", step.id);
     li.createSpan({ text: step.done ? "✓" : String(i + 1), cls: "gstack-onboarding-mark" }).setAttribute(
       "aria-label",
-      step.done ? "Done" : "Not done yet",
+      step.done ? t("onboarding.markDone") : t("onboarding.markTodo"),
     );
     const body = li.createDiv({ cls: "gstack-onboarding-body" });
     body.createDiv({ text: step.title, cls: "gstack-onboarding-step-title" });
@@ -139,7 +143,7 @@ export function renderOnboarding(container: HTMLElement, input: OnboardingInput,
     }
     if (!step.done) {
       const btn = body.createEl("button", { text: step.actionLabel, cls: "gstack-onboarding-btn" });
-      btn.setAttribute("aria-label", `${step.actionLabel}: ${step.title}`);
+      btn.setAttribute("aria-label", t("onboarding.buttonLabel", { action: step.actionLabel, title: step.title }));
       if (step.id === "connection" && input.connection.state === "testing") btn.disabled = true;
       btn.addEventListener("click", () => {
         if (step.id === "credentials") actions.openSettings();

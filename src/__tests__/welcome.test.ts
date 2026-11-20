@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("obsidian", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -17,6 +17,7 @@ import {
 } from "../welcome-modal";
 import { migrateSettings, GStackSettings } from "../settings";
 import { FakeModal } from "./obsidian-fakes";
+import { setLocale } from "../i18n";
 
 function plugin(over: Partial<GStackSettings> = {}) {
   return {
@@ -264,5 +265,70 @@ describe("InstallSkillsModal (A48)", () => {
     esc.open();
     esc.close();
     expect(results).toEqual([true, false, false]);
+  });
+});
+
+describe("German text", () => {
+  beforeEach(() => setLocale("de"));
+  afterEach(() => setLocale("en"));
+
+  it("shows the welcome screen in German with working buttons and the real hotkey", () => {
+    const p = plugin();
+    const m = new WelcomeModal(p.app, p as never) as unknown as FakeModal;
+    m.open();
+    const text = m.contentEl.textContent ?? "";
+    expect(text).toContain("Willkommen bei ogstack");
+    expect(text).toContain("Ctrl/Cmd+Shift+Space");
+    expect(text).toContain("ogstack: Show AI bar");
+    expect(text).not.toContain("Welcome to ogstack");
+    m.button("gstack-Skills installieren (optional)").click();
+    expect(p.installGstackSkills).toHaveBeenCalledTimes(1);
+    m.button("Einstellungen öffnen");
+    m.button("Los geht’s").click();
+    expect(p.settings.hasSeenWelcome).toBe(true);
+  });
+
+  it("translates the hotkey hint and keeps product names", () => {
+    const app = { hotkeyManager: { getHotkeys: () => [] } };
+    expect(getBarHotkeyLabel(app as never, "ogstack")).toContain("nicht belegt");
+  });
+
+  it("translates the install confirmation, including singular and plural", () => {
+    const m = new InstallSkillsModal(
+      {} as never,
+      { source: "garrytan/gstack @ f0cd9f8", folder: "_agent/gstack", names: ["a", "b"], skippedCount: 1 },
+      () => undefined,
+    ) as unknown as FakeModal;
+    m.open();
+    expect(m.contentEl.textContent).toContain("Lädt 2 Skill-Datei(en) von garrytan/gstack @ f0cd9f8 nach _agent/gstack/ herunter");
+    expect(m.contentEl.textContent).toContain("1 Eintrag wurde ausgelassen");
+    m.button("Abbrechen");
+    m.button("Installieren");
+
+    const many = new InstallSkillsModal(
+      {} as never,
+      { source: "x", folder: "y", names: ["a"], skippedCount: 3 },
+      () => undefined,
+    ) as unknown as FakeModal;
+    many.open();
+    expect(many.contentEl.textContent).toContain("3 Einträge wurden ausgelassen");
+  });
+
+  it("translates the cloud disclosure and still names the vendor", async () => {
+    const pending = ensureCloudDisclosure(plugin({ provider: "codex-cli", scoutEnabled: false }));
+    const modal = FakeModal.instances[0];
+    const text = modal.contentEl.textContent ?? "";
+    expect(text).toContain("Notizen werden an einen Cloud-Anbieter gesendet");
+    expect(text).toContain("OpenAI");
+    expect(text).toContain("Codex CLI");
+    expect(text).toContain("Codex kann auch außerhalb lesen");
+    modal.button("Verstanden, weiter").click();
+    await expect(pending).resolves.toBe(true);
+
+    FakeModal.instances.length = 0;
+    const api = ensureCloudDisclosure(plugin({ provider: "openai" }));
+    expect(FakeModal.instances[0].contentEl.textContent).toContain("mit dem eigenen API-Schlüssel an OpenAI");
+    FakeModal.instances[0].button("Abbrechen").click();
+    await expect(api).resolves.toBe(false);
   });
 });

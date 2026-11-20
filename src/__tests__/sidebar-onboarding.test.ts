@@ -29,6 +29,7 @@ vi.mock("../providers/provider-interface", async (importOriginal) => {
 import { WorkspaceLeaf } from "obsidian";
 import { OgstackSidebarView } from "../sidebar-view";
 import { computeOnboarding, onboardingSignature } from "../sidebar/onboarding";
+import { setLocale } from "../i18n";
 import { clearCliStatusCache, getCliStatusCached, type CliStatus } from "../providers/cli/status";
 import type { GStackSettings } from "../settings";
 import type { ChatStore } from "../chat-store";
@@ -220,5 +221,46 @@ describe("sidebar first-run checklist", () => {
     await store.createSession("A.md", "A");
     await view.onOpen();
     expect(root.querySelector(".gstack-onboarding")).toBeNull();
+  });
+});
+
+describe("first-run checklist text follows the language", () => {
+  const input = (provider: GStackSettings["provider"], cliStatus?: CliStatus | null) => ({
+    settings: makeSettings({ provider, apiKeys: {}, apiKey: "" }),
+    connection: { state: "idle" as const },
+    hasChats: false,
+    ...(cliStatus !== undefined ? { cliStatus } : {}),
+  });
+
+  afterEach(() => setLocale("en"));
+
+  it("is English by default and German after setLocale('de')", () => {
+    setLocale("en");
+    const en = computeOnboarding(input("claude")).steps;
+    expect(en.map((s) => s.title)).toEqual(["Add an API key or pick a local provider", "Test the connection", "Start your first chat"]);
+    expect(en[0].actionLabel).toBe("Open settings");
+
+    setLocale("de");
+    const de = computeOnboarding(input("claude")).steps;
+    expect(de.map((s) => s.title)).toEqual(["API-Schlüssel hinzufügen oder lokalen Anbieter wählen", "Verbindung testen", "Ersten Chat starten"]);
+    expect(de[0].actionLabel).toBe("Einstellungen öffnen");
+    expect(de[2].actionLabel).toBe("Neuer Chat");
+  });
+
+  it("translates the CLI step but keeps the status text the CLI check supplies", () => {
+    setLocale("de");
+    const ready: CliStatus = { installed: true, path: "/usr/bin/claude", source: "path", version: "2.1.329", signedIn: true, billing: "api-key", detail: "Signed in with your Claude account." };
+    const step = computeOnboarding(input("claude-cli", ready)).steps[0];
+    expect(step.title).toBe("CLI installieren und anmelden");
+    expect(step.hint).toBe("Installiert (2.1.329). Signed in with your Claude account.");
+    expect(step.detail).toMatch(/API-Schlüssel/);
+    expect(computeOnboarding(input("claude-cli", null)).steps[0].hint).toMatch(/^Es wird geprüft/);
+  });
+
+  it("the signature still tracks step state in German", () => {
+    setLocale("de");
+    const a = onboardingSignature(input("claude"));
+    const b = onboardingSignature({ ...input("claude"), hasChats: true });
+    expect(a).not.toBe(b);
   });
 });
