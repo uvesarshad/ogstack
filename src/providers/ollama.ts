@@ -1,7 +1,15 @@
 import type { LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
 import { ProviderAbortError, ProviderHttpError, ProviderNetworkError, ProviderTimeoutError } from "./errors";
 import { fetchWithRetry } from "./retry";
-import { ParsedChunk, ProviderOptions, chatMessages, runTextStream } from "./stream-core";
+import {
+  IMAGE_TOKEN_ESTIMATE,
+  ParsedChunk,
+  ProviderOptions,
+  chatMessages,
+  chatMessagesWithImages,
+  runTextStream,
+  userImagesOf,
+} from "./stream-core";
 
 // A local model can take a long time to load before the first byte, so Ollama gets
 // a longer idle window than the cloud providers.
@@ -20,11 +28,26 @@ const CHARS_PER_TOKEN = 3; // conservative: code and non-English text tokenise d
 const OUTPUT_RESERVE_TOKENS = 2048;
 const CTX_STEP = 1024;
 
-/** Estimated prompt tokens for a request (system + all turns). */
+/** Estimated prompt tokens for a request (system + all turns, plus a fixed cost per attached image). */
 export function estimatePromptTokens(request: LLMRequest): number {
   let chars = request.systemPrompt.length;
   for (const m of chatMessages(request)) chars += m.content.length;
-  return Math.ceil(chars / CHARS_PER_TOKEN);
+  let images = 0;
+  for (const m of request.messages ?? []) images += userImagesOf(m).length;
+  return Math.ceil(chars / CHARS_PER_TOKEN) + images * IMAGE_TOKEN_ESTIMATE;
+}
+
+/**
+ * The request's turns as Ollama chat messages. A user turn with images gets an
+ * `images` array of base64 strings (vision models read it). Without images a
+ * message is `{ role, content }` exactly as before.
+ */
+export function ollamaChatMessages(request: LLMRequest): Array<Record<string, unknown>> {
+  return chatMessagesWithImages(request).map((m) =>
+    m.images.length > 0
+      ? { role: m.role, content: m.content, images: m.images.map((img) => img.data) }
+      : { role: m.role, content: m.content }
+  );
 }
 
 /**
@@ -94,7 +117,7 @@ export class OllamaProvider implements LLMProvider {
         headers: { "Content-Type": "application/json" },
         body: {
           model: this.model,
-          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
+          messages: [{ role: "system", content: request.systemPrompt }, ...ollamaChatMessages(request)],
           stream: true,
           options,
         },

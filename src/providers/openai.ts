@@ -1,5 +1,30 @@
-import type { LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
-import { ParsedChunk, ProviderOptions, chatMessages, runTextStream } from "./stream-core";
+import type { LLMImage, LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
+import { ParsedChunk, ProviderOptions, chatMessagesWithImages, imageDataUrl, runTextStream } from "./stream-core";
+
+/**
+ * Content of a chat-completions user turn. Plain text stays a string (exactly
+ * as before); with images it becomes the content-part array: the text part
+ * (when there is text) then one `image_url` part per image, as a data URL.
+ * Shared by OpenAI and Grok (x.ai accepts the same shape).
+ */
+export function openAIUserContent(text: string, images: LLMImage[]): string | Array<Record<string, unknown>> {
+  if (images.length === 0) return text;
+  return [
+    ...(text ? [{ type: "text", text }] : []),
+    ...images.map((img) => ({ type: "image_url", image_url: { url: imageDataUrl(img) } })),
+  ];
+}
+
+/** System prompt plus the conversation in the chat-completions `messages` shape. */
+export function openAIChatMessages(request: LLMRequest): Array<Record<string, unknown>> {
+  return [
+    { role: "system", content: request.systemPrompt },
+    ...chatMessagesWithImages(request).map((m) => ({
+      role: m.role,
+      content: m.role === "user" ? openAIUserContent(m.content, m.images) : m.content,
+    })),
+  ];
+}
 
 // Map an OpenAI-style finish_reason to the provider-neutral StopInfo.
 export function openAIStop(finish: string): StopInfo {
@@ -66,7 +91,7 @@ export class OpenAIProvider implements LLMProvider {
         },
         body: {
           model: this.model,
-          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
+          messages: openAIChatMessages(request),
           stream: true,
           stream_options: { include_usage: true },
         },

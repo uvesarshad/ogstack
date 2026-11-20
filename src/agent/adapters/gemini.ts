@@ -35,6 +35,8 @@ export function toGeminiContents(messages: ClaudeMessage[]): Array<{ role: "user
     for (const b of blocks) {
       if (b.type === "text") {
         if (b.text) parts.push({ text: b.text });
+      } else if (b.type === "image") {
+        parts.push({ inline_data: { mime_type: b.source.media_type, data: b.source.data } });
       } else if (b.type === "tool_use") {
         nameById.set(b.id, b.name);
         const part: Part = { functionCall: { name: b.name, args: b.input ?? {} } };

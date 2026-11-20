@@ -1,3 +1,4 @@
+import { claudeUserContent } from "../providers/claude";
 import type { ClaudeContentBlock, ClaudeMessage, ClaudeStreamEvent, ClaudeToolDef } from "../providers/claude";
 import type { UsageInfo } from "../providers/provider-interface";
 import { resolveTools } from "../tools/vault-tools";
@@ -79,7 +80,8 @@ export async function* runAgentLoop(
   };
 
   const messages = buildPriorMessages(priorMessages ?? [], { toolNames });
-  pushMessage(messages, { role: "user", content: userMessage });
+  // Attached images ride on the latest user turn as image blocks (adapters convert them).
+  pushMessage(messages, { role: "user", content: claudeUserContent(userMessage, args.userImages ?? []) });
 
   const totalUsage: UsageInfo = {};
   let anyTextEmitted = false;

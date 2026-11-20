@@ -1,10 +1,10 @@
-import type { LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
+import type { LLMImage, LLMImageMediaType, LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
 import { ProviderHttpError } from "./errors";
 import { fetchWithRetry } from "./retry";
 import {
   ParsedChunk,
   StreamTimeouts,
-  chatMessages,
+  chatMessagesWithImages,
   mergeUsage,
   newFrameStats,
   openStream,
@@ -17,15 +17,44 @@ export type ClaudeContentBlock =
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; providerData?: unknown };
 
+/** An Anthropic image content block (base64 source). Only ever on user turns. */
+export interface ClaudeImageBlock {
+  type: "image";
+  source: { type: "base64"; media_type: LLMImageMediaType; data: string };
+}
+
 export interface ClaudeMessage {
   role: "user" | "assistant";
   // Strings are auto-wrapped into a single text block by the API. We keep
-  // structured arrays for tool_use / tool_result rounds.
+  // structured arrays for tool_use / tool_result rounds and image attachments.
   content: string | Array<
     | { type: "text"; text: string }
+    | ClaudeImageBlock
     | { type: "tool_use"; id: string; name: string; input: Record<string, unknown>; providerData?: unknown }
     | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean }
   >;
+}
+
+export function claudeImageBlock(img: LLMImage): ClaudeImageBlock {
+  return { type: "image", source: { type: "base64", media_type: img.mediaType, data: img.data } };
+}
+
+/**
+ * Content of a user turn with images: the image blocks first (Anthropic's
+ * advice), then the text. An empty text block is left out (the API rejects it).
+ * Without images the plain string is returned, exactly as before.
+ */
+export function claudeUserContent(text: string, images: LLMImage[]): ClaudeMessage["content"] {
+  if (images.length === 0) return text;
+  return [...images.map(claudeImageBlock), ...(text ? [{ type: "text" as const, text }] : [])];
+}
+
+/** Chat messages for the Messages API, with image blocks on user turns that carry images. */
+export function claudeChatMessages(request: LLMRequest): ClaudeMessage[] {
+  return chatMessagesWithImages(request).map((m) => ({
+    role: m.role,
+    content: m.role === "user" ? claudeUserContent(m.content, m.images) : m.content,
+  }));
 }
 
 export interface ClaudeToolDef {
@@ -318,7 +347,7 @@ export class ClaudeProvider implements LLMProvider {
         headers: this.headers(),
         body: this.body(
           request.systemPrompt,
-          chatMessages(request),
+          claudeChatMessages(request),
           this.maxTokens(request.maxOutputTokens),
           undefined,
           true

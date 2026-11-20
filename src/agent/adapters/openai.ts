@@ -1,5 +1,6 @@
 import type { ClaudeMessage, ClaudeStreamEvent, ClaudeToolDef } from "../../providers/claude";
 import type { UsageInfo } from "../../providers/provider-interface";
+import { imageDataUrl } from "../../providers/stream-core";
 import type { ProviderOptions } from "../../providers/stream-core";
 import { toBlocks } from "../shared";
 import type { AgentAdapter } from "../loop";
@@ -47,7 +48,22 @@ export function toOpenAIMessages(systemPrompt: string, messages: ClaudeMessage[]
         if (b.type === "tool_result") out.push({ role: "tool", tool_call_id: b.tool_use_id, content: b.content });
       }
       const text = blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n\n");
-      if (text) out.push({ role: "user", content: text });
+      const images = blocks.flatMap((b) => (b.type === "image" ? [b] : []));
+      if (images.length > 0) {
+        // Attached images: the content-part array, text first, then data URLs.
+        out.push({
+          role: "user",
+          content: [
+            ...(text ? [{ type: "text", text }] : []),
+            ...images.map((b) => ({
+              type: "image_url",
+              image_url: { url: imageDataUrl({ mediaType: b.source.media_type, data: b.source.data }) },
+            })),
+          ],
+        });
+      } else if (text) {
+        out.push({ role: "user", content: text });
+      }
     }
   }
   return out;

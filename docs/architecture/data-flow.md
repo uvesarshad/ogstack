@@ -11,7 +11,7 @@ A request flows from the chat input (or a gs: command), through note-context ass
 ## Chat turn pipeline (src/chat/turn-runner.ts `executeTurn`)
 
 ### Stage 1: Invocation
-The user types in BarChat (floating bar or sidebar), runs a skill (`/name` or a gs: command), answers an ASK form, or presses Retry/Regenerate. All paths go through one dispatcher. Before the turn starts, the provider that will really run is resolved (`turnRuntime`: the skill's `provider`/`model`/`max_output_tokens` over the settings, that provider's own key), credentials and the cloud disclosure are checked, `[[mentions]]` in the text are resolved and their paths remembered on the session, and the user message is saved. For the binding and locking rules, see docs/modules/ui-system.md.
+The user types in BarChat (floating bar or sidebar), runs a skill (`/name` or a gs: command), answers an ASK form, or presses Retry/Regenerate. All paths go through one dispatcher. Images attached in the composer (src/chat/attachments-ui.ts: button, paste, drop; 4 per message, 5 MB each) are saved as vault files and referenced on the user message (docs/api/storage.md). Before the turn starts, the provider that will really run is resolved (`turnRuntime`: the skill's `provider`/`model`/`max_output_tokens` over the settings, that provider's own key), credentials and the cloud disclosure are checked, `[[mentions]]` in the text are resolved and their paths remembered on the session, and the user message is saved. For the binding and locking rules, see docs/modules/ui-system.md.
 
 ### Stage 2: Mode from the session (A2, A26)
 `resolveTurnMode(session, skills, provider)` reads `agentSkillName ?? skillName`:
@@ -50,6 +50,7 @@ The user types in BarChat (floating bar or sidebar), runs a skill (`/name` or a 
 - `normaliseTurnOrder` merges consecutive same-role turns and drops leading assistant turns.
 - `fitHistoryToBudget(history, window − output − systemPrompt − 512)` keeps the newest turns. The final user turn is always kept. If anything was dropped, the first kept user turn gets an "N earlier messages were left out" marker, and the user sees a warning suggesting Compact.
 - Agent turns: `toAgentInput` makes the final user turn the `userMessage` and earlier turns `priorMessages`, with their stored `toolCalls` (rebuilt into tool blocks by the agent loop). A stored `/skill rest` turn becomes `Run skill: /skill` plus the rest.
+- Images (src/chat/attachments.ts): each stored attachment counts as `IMAGE_TOKEN_ESTIMATE` (1,600 tokens) in the budget, and merged user turns keep both turns' attachments. Before the window budget (so before the Scout or any provider call), a final user turn with images on a provider that can't take them (`supportsImages` false for every CLI, or a type the provider refuses, `imageProblemFor`) throws a plain error: "Image attachments work with the API providers; <provider> can't receive them." Nothing is sent or stored. On such a provider earlier images are stripped with a one-line warning. After budgeting, `loadMessageImages` reads the kept turns' files (local, no network) and `toLLMMessages(messages, imagesFor)` / `toAgentInput(messages, imagesFor)` attach them as `LLMMessage.images` / `userImages`. Images are user-provided, so the note privacy gate does not apply; the cloud disclosure does.
 
 ### Stage 5b: Claude CLI sessions (src/chat/cli-session.ts, A7, A17)
 Only for `claude-cli` turns (chat and agent purpose; never side calls). `prior` = the replayed history before the new user message.
@@ -66,6 +67,7 @@ Only for `claude-cli` turns (chat and agent purpose; never side calls). `prior` 
   - CLI only: `cliSession` (Stage 5b), `onRunInfo` (merged into `snapshot.runInfo`) and `onActivity` (`snapshot.activity`, last 50; a `retry` sets `snapshot.retry`).
   Text accumulates in a local buffer that is pushed to the job snapshot.
 - CLI billing (A2): after the stream, when `runInfo.billing` (subscription, api-key, helper, cloud) differs from `settings.cliLastBilling[kind]`, the new value is stored through `TurnDeps.saveSettings` (the plugin's settings writer) and a one-line notice is added to the turn's warnings. The first value ever seen is silent unless it is an API key.
+- CLI model: when the reported `runInfo.model` is a usable name (the settings loader's pattern) that differs from `settings.cliLastModel[kind]`, it is stored the same way (one save covers both changes); model suggestions offer it first.
 - Agent: `runAgent` (src/agent/run-agent.ts) with these arguments:
   - `provider`, `apiKey`, `ollamaHost`, `model` from the turn runtime;
   - `signal`, `maxOutputTokens`, `maxRunTokens` (settings.agentMaxRunTokens);

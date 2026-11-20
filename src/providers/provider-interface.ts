@@ -14,9 +14,24 @@ import type { CliActivity, CliKind, CliPurpose, CliRunInfo, CliRunOptions, CliSe
 
 export { DEFAULT_MODELS, defaultScoutModel };
 
+/** Image types the vision-capable API providers accept. */
+export type LLMImageMediaType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+
+/** One image sent with a message: base64 bytes, without any `data:` prefix. */
+export interface LLMImage {
+  mediaType: LLMImageMediaType;
+  data: string;
+}
+
 export interface LLMMessage {
   role: "user" | "assistant";
   content: string;
+  /**
+   * Images attached to a user message (API providers with vision only; CLI
+   * providers never receive them). Absent or empty = a plain text message,
+   * serialised exactly as before. Providers ignore images on assistant turns.
+   */
+  images?: LLMImage[];
 }
 
 export interface LLMRequest {

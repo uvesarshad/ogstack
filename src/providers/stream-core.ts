@@ -6,7 +6,7 @@
 // unterminated line flushed), in-stream error events, usage, and stop reasons.
 // Providers are thin request builders plus a `parse(json)` function.
 
-import type { LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
+import type { LLMImage, LLMMessage, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
 import {
   ProviderAbortError,
   ProviderHttpError,
@@ -417,9 +417,35 @@ export async function* runTextStream(spec: TextStreamSpec): AsyncGenerator<strin
   }
 }
 
-/** Plain messages (no tool blocks) in the {role, content} shape most APIs use. */
+/** Plain messages (no tool blocks) in the {role, content} shape most APIs use. Images are left out. */
 export function chatMessages(request: LLMRequest): Array<{ role: "user" | "assistant"; content: string }> {
   return request.messages
     ? request.messages.map((m) => ({ role: m.role, content: m.content }))
     : [{ role: "user", content: request.userMessage ?? "" }];
+}
+
+/**
+ * Rough prompt cost of one attached image, in tokens. Providers size images
+ * differently (Claude up to ~1,600 for a large one, OpenAI and Gemini less), so
+ * one fixed, slightly high figure keeps history budgets and Ollama's num_ctx safe.
+ */
+export const IMAGE_TOKEN_ESTIMATE = 1_600;
+
+/** Images on a user message, or [] (assistant turns never carry images to a provider). */
+export function userImagesOf(m: LLMMessage): LLMImage[] {
+  return m.role === "user" && Array.isArray(m.images) ? m.images : [];
+}
+
+/** The request's messages with each one's user images ([] when none), for providers that send images. */
+export function chatMessagesWithImages(
+  request: LLMRequest
+): Array<{ role: "user" | "assistant"; content: string; images: LLMImage[] }> {
+  return request.messages
+    ? request.messages.map((m) => ({ role: m.role, content: m.content, images: userImagesOf(m) }))
+    : [{ role: "user", content: request.userMessage ?? "", images: [] }];
+}
+
+/** `data:` URL of an image (OpenAI / x.ai `image_url`). */
+export function imageDataUrl(img: LLMImage): string {
+  return `data:${img.mediaType};base64,${img.data}`;
 }

@@ -4,14 +4,16 @@ import { estimateTokens } from "../context-builder";
 import { isAgentCapableProvider } from "../credentials";
 import { runAgent, supportsNativeTools } from "../agent/run-agent";
 import { resolveSkillRuntime, SkillRuntime } from "../agent/runtime";
-import { getProviderFor, StopInfo, UsageInfo } from "../providers/provider-interface";
+import { getProviderFor, LLMImage, StopInfo, UsageInfo } from "../providers/provider-interface";
 import type { CliBilling, CliKind, CliPurpose, CliSessionRequest } from "../providers/cli/types";
 import { describeProviderError, isAbortError } from "../providers/errors";
 import type { GStackSettings } from "../settings";
 import type { Skill } from "../skill-loader";
+import { attachmentCount, imageProblemFor, loadMessageImages, supportsImages, withoutAttachments } from "./attachments";
 import {
   fitHistoryToBudget,
   historyTokens,
+  ImagesFor,
   modelWindowFor,
   outputReserveFor,
   replayMessages,
@@ -261,8 +263,22 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
     job.warn(`The note this chat is about (${wantedPath}) was not found, so it is answered without that note.`);
   }
 
+  // Image attachments: a provider that can't take the new message's images
+  // fails the turn here, before any network call (the Scout included). Earlier
+  // images are simply not sent to such a provider.
+  let history = replayMessages(session);
+  const latest = history[history.length - 1];
+  if (latest?.role === "user" && latest.attachments && latest.attachments.length > 0) {
+    const problem = imageProblemFor(runtime.provider, latest.attachments);
+    if (problem) throw new Error(problem);
+  }
+  const imagesOk = supportsImages(runtime.provider);
+  if (!imagesOk && attachmentCount(history) > 0) {
+    job.warn(`Images from earlier messages aren't sent to ${runtime.provider}; only the text is.`);
+    history = withoutAttachments(history);
+  }
+
   // Window budget: output reserve, base prompt and the newest turns come first.
-  const history = replayMessages(session);
   const window = modelWindowFor(runtime.provider, runtime.model);
   const outReserve = outputReserveFor(window, runtime.maxOutputTokens);
   const baseTokens = estimateTokens(basePromptFor(skill) + ASK_PROTOCOL_PROMPT);
@@ -319,6 +335,9 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
     }
     messages = fit.messages;
   }
+  // Read the kept turns' images back from the vault (local files, no network).
+  const loaded = imagesOk ? await loadMessageImages(app.vault, messages, (w) => job.warn(w)) : new Map<ChatMessage, LLMImage[]>();
+  const imagesFor: ImagesFor = (m) => loaded.get(m);
   // Stopped before anything was sent: the CLI never saw this message, so a
   // stored session still matches the history and is kept.
   if (signal.aborted) return finish(deps, job, req.sessionId, { kind: "stopped", text: "" });
@@ -329,10 +348,10 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
   const purpose: CliPurpose = mode === "cli-agent" ? "agent" : "chat";
   const result =
     mode === "agent-loop"
-      ? await streamAgent(deps, job, runtime, skill as Skill, prompt.systemPrompt, messages, req.kickoff)
-      : await streamChat(deps, job, runtime, skill, prompt.systemPrompt, messages, purpose, plan?.request);
+      ? await streamAgent(deps, job, runtime, skill as Skill, prompt.systemPrompt, messages, req.kickoff, imagesFor)
+      : await streamChat(deps, job, runtime, skill, prompt.systemPrompt, messages, purpose, plan?.request, imagesFor);
   const cliKind = cliKindOf(runtime.provider);
-  if (cliKind) noteBilling(deps, job, cliKind);
+  if (cliKind) noteCliRun(deps, job, cliKind);
   const outcome = await finish(deps, job, req.sessionId, result, cli);
   return { ...outcome, provider: runtime.provider, model: runtime.model || "default" };
 }
@@ -350,26 +369,56 @@ function promptKeyFor(skill: Skill | null, mode: TurnMode): string {
 }
 
 /**
- * Billing memory (A2): when the CLI reports how this run was paid for and it
- * differs from the last run on that CLI, say so in the chat and remember the
- * new value. The first value ever seen is stored silently unless it is an API key.
+ * After a CLI turn: remember how it was billed and which model it ran, through
+ * the plugin's settings writer (one save when either changed).
  */
-function noteBilling(deps: TurnDeps, job: TurnJob, kind: CliKind): void {
-  const billing = job.snapshot.runInfo?.billing;
-  if (!isTrackedBilling(billing)) return;
-  const settings = deps.settings;
-  const previous = settings.cliLastBilling?.[kind];
-  if (previous === billing) return;
-  const notice = billingNotice(previous, billing);
-  const remembered: Partial<Record<CliKind, CliBilling>> = { ...(settings.cliLastBilling ?? {}) };
-  remembered[kind] = billing;
-  settings.cliLastBilling = remembered;
+function noteCliRun(deps: TurnDeps, job: TurnJob, kind: CliKind): void {
+  const billingChanged = noteBilling(deps, job, kind);
+  const modelChanged = noteModel(deps, job, kind);
+  if (!billingChanged && !modelChanged) return;
   try {
     deps.saveSettings?.();
   } catch {
     /* saving settings must never fail the turn */
   }
+}
+
+/**
+ * Billing memory (A2): when the CLI reports how this run was paid for and it
+ * differs from the last run on that CLI, say so in the chat and remember the
+ * new value. The first value ever seen is stored silently unless it is an API key.
+ * Returns true when the stored value changed (the caller saves).
+ */
+function noteBilling(deps: TurnDeps, job: TurnJob, kind: CliKind): boolean {
+  const billing = job.snapshot.runInfo?.billing;
+  if (!isTrackedBilling(billing)) return false;
+  const settings = deps.settings;
+  const previous = settings.cliLastBilling?.[kind];
+  if (previous === billing) return false;
+  const notice = billingNotice(previous, billing);
+  const remembered: Partial<Record<CliKind, CliBilling>> = { ...(settings.cliLastBilling ?? {}) };
+  remembered[kind] = billing;
+  settings.cliLastBilling = remembered;
   if (notice) job.warn(notice);
+  return true;
+}
+
+// Same shape the settings loader keeps (anything else is dropped on load).
+const CLI_MODEL_NAME_RX = /^[a-zA-Z0-9._:/-]{1,80}$/;
+
+/**
+ * Model memory: the model the CLI last reported (settings.cliLastModel, offered
+ * first in model suggestions). Stored when it is a usable name that differs
+ * from the remembered one. Returns true when the stored value changed.
+ */
+function noteModel(deps: TurnDeps, job: TurnJob, kind: CliKind): boolean {
+  const model = job.snapshot.runInfo?.model?.trim();
+  if (!model || !CLI_MODEL_NAME_RX.test(model)) return false;
+  const settings = deps.settings;
+  if (settings.cliLastModel?.[kind] === model) return false;
+  // A fresh object: never mutate the shared default.
+  settings.cliLastModel = { ...(settings.cliLastModel ?? {}), [kind]: model };
+  return true;
 }
 
 async function streamChat(
@@ -380,7 +429,8 @@ async function streamChat(
   systemPrompt: string,
   messages: ReturnType<typeof replayMessages>,
   purpose: CliPurpose,
-  cliSession?: CliSessionRequest
+  cliSession?: CliSessionRequest,
+  imagesFor?: ImagesFor
 ): Promise<StreamResult> {
   const { app, settings } = deps;
   const signal = job.signal;
@@ -392,7 +442,7 @@ async function streamChat(
     const provider = getProviderFor(settings, override, vaultBasePath(app), app.vault.configDir);
     const stream = provider.stream({
       systemPrompt,
-      messages: toLLMMessages(messages),
+      messages: toLLMMessages(messages, imagesFor),
       signal,
       maxOutputTokens: runtime.maxOutputTokens,
       onStop: (info) => {
@@ -426,11 +476,12 @@ async function streamAgent(
   skill: Skill,
   systemPrompt: string,
   messages: ReturnType<typeof replayMessages>,
-  kickoff: string | undefined
+  kickoff: string | undefined,
+  imagesFor?: ImagesFor
 ): Promise<StreamResult> {
   const { app, settings } = deps;
   const signal = job.signal;
-  const { prior, userMessage } = toAgentInput(messages);
+  const { prior, userMessage, userImages } = toAgentInput(messages, imagesFor);
   const calls: Array<ToolCall & { done: boolean; round?: number; durationMs?: number }> = [];
   let text = "";
   let done = false;
@@ -449,6 +500,7 @@ async function streamAgent(
       model: runtime.model,
       systemPrompt,
       userMessage: kickoff ?? kickoffFor(skill, userMessage),
+      ...(userImages ? { userImages } : {}),
       priorMessages: prior,
       allowedTools: skill.allowedTools,
       signal,

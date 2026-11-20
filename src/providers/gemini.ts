@@ -1,5 +1,5 @@
-import type { LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
-import { ParsedChunk, ProviderOptions, runTextStream } from "./stream-core";
+import type { LLMImage, LLMProvider, LLMRequest, StopInfo, UsageInfo } from "./provider-interface";
+import { ParsedChunk, ProviderOptions, chatMessagesWithImages, runTextStream } from "./stream-core";
 
 const BLOCKED_FINISH = new Set([
   "SAFETY",
@@ -64,6 +64,29 @@ export function parseGeminiChunk(json: unknown): ParsedChunk | undefined {
   return out.text || out.usage || out.stop ? out : undefined;
 }
 
+/**
+ * Parts of one turn. Plain text is `[{ text }]` exactly as before; with images
+ * each image becomes an `inline_data` part (base64), ahead of the text, and an
+ * empty text part is left out.
+ */
+export function geminiParts(text: string, images: LLMImage[]): Array<Record<string, unknown>> {
+  if (images.length === 0) return [{ text }];
+  return [
+    ...images.map((img) => ({ inline_data: { mime_type: img.mediaType, data: img.data } })),
+    ...(text ? [{ text }] : []),
+  ];
+}
+
+/** The request's turns as Gemini `contents` (assistant turns use the "model" role). */
+export function geminiChatContents(
+  request: LLMRequest
+): Array<{ role: "user" | "model"; parts: Array<Record<string, unknown>> }> {
+  return chatMessagesWithImages(request).map((m) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: geminiParts(m.content, m.images),
+  }));
+}
+
 export class GeminiProvider implements LLMProvider {
   constructor(
     private apiKey: string,
@@ -82,12 +105,7 @@ export class GeminiProvider implements LLMProvider {
         headers: { "Content-Type": "application/json", "x-goog-api-key": this.apiKey },
         body: {
           system_instruction: { parts: [{ text: request.systemPrompt }] },
-          contents: request.messages
-            ? request.messages.map((m) => ({
-                role: m.role === "assistant" ? "model" : "user",
-                parts: [{ text: m.content }],
-              }))
-            : [{ role: "user", parts: [{ text: request.userMessage ?? "" }] }],
+          contents: geminiChatContents(request),
         },
         signal: request.signal,
         timeouts: this.opts.timeouts,
