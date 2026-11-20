@@ -681,7 +681,7 @@ export class GStackSettingTab extends PluginSettingTab {
     const options: Array<[string, string]> = [
       ["", fallback ? `Default (${fallback})` : "Default (the command-line tool picks its own)"],
     ];
-    const names = isOllama && listing && !listing.error ? listing.models : modelSuggestions(provider, settings);
+    const names = isOllama && listing && !listing.error ? listing.models : modelSuggestions(provider, this.plugin.settings);
     for (const m of names) options.push([m, m]);
     const current = opts.current();
     if (current && !names.includes(current)) options.push([current, `${current} (custom)`]);

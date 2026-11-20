@@ -354,16 +354,18 @@ describe("inline edit: accept, reject, retry, stale, cancel", () => {
 
   it("discards a reply that arrives after Cancel even if the provider ignores the signal", async () => {
     let cancel: (() => void) | undefined;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
     const provider: LLMProvider = {
       async *stream() {
-        await new Promise((r) => setTimeout(r, 5));
+        await gate; // the reply arrives only after the user pressed Cancel
         yield "Late reply";
       },
     };
     const ui = makeUi({
       providerFor: vi.fn(() => provider),
       showProgress: vi.fn((_app: App, onCancel: () => void) => {
-        cancel = onCancel;
+        cancel = () => { onCancel(); release(); };
         return { close: vi.fn() };
       }),
     });
