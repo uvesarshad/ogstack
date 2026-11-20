@@ -47,11 +47,13 @@ export const CLI_MODEL_HINTS: Record<"claude-cli" | "codex-cli" | "gemini-cli", 
  * default is fixed in one place (A68). Free text is still accepted everywhere;
  * for Ollama the picker adds the models actually installed (listOllamaModels).
  */
-export function modelSuggestions(provider: ProviderId): string[] {
+/** Model names to offer for a provider. For a CLI, the model it last reported using (settings.cliLastModel) comes first. */
+export function modelSuggestions(provider: ProviderId, settings?: { cliLastModel?: Partial<Record<string, string>> }): string[] {
   const out: string[] = [];
   const add = (m: string | undefined) => {
     if (m && !out.includes(m)) out.push(m);
   };
+  add(settings?.cliLastModel?.[provider]);
   add(DEFAULT_MODELS[provider]);
   add(defaultScoutModel(provider));
   if (provider === "claude-cli" || provider === "codex-cli" || provider === "gemini-cli") {

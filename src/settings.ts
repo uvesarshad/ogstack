@@ -86,6 +86,8 @@ export interface GStackSettings {
   cliEnv: Partial<Record<CliKind, string>>;
   // How each CLI was last seen to be paid for (subscription, API key, ...), for the status line.
   cliLastBilling: Partial<Record<CliKind, CliBilling>>;
+  // The model each CLI last reported using (system/init or the reply), offered as a model suggestion.
+  cliLastModel: Partial<Record<CliKind, string>>;
   // Agent skills (mode: agent in SKILL.md) can be granted write_note / append_note
   // tools. Off by default — a prompt-injected agent should not silently overwrite
   // vault files. When off, write tools return an error the agent reports back.
@@ -116,6 +118,7 @@ export const DEFAULT_SETTINGS: GStackSettings = {
   cliLoginOnly: true,
   cliEnv: {},
   cliLastBilling: {},
+  cliLastModel: {},
   allowAgentWrites: false,
   apiKeys: {},
   models: {},
@@ -199,6 +202,11 @@ export function migrateSettings(raw: Partial<GStackSettings> | null | undefined)
   merged.cliPaths = cliStringMap(src.cliPaths);
   merged.cliEnv = cliStringMap(src.cliEnv);
   merged.cliLastBilling = cliBillingMap(src.cliLastBilling);
+  merged.cliLastModel = cliStringMap(src.cliLastModel);
+  for (const kind of CLI_KINDS) {
+    const m = merged.cliLastModel[kind];
+    if (m !== undefined && !/^[a-zA-Z0-9._:\-/]{1,80}$/.test(m)) delete merged.cliLastModel[kind];
+  }
   merged.cliDirectEdits = src.cliDirectEdits === true;
   merged.cliLoginOnly = src.cliLoginOnly !== false;
   // Seed per-CLI paths once from the legacy single cliPath: the saved provider
@@ -671,7 +679,7 @@ export class GStackSettingTab extends PluginSettingTab {
     const options: Array<[string, string]> = [
       ["", fallback ? `Default (${fallback})` : "Default (the command-line tool picks its own)"],
     ];
-    const names = isOllama && listing && !listing.error ? listing.models : modelSuggestions(provider);
+    const names = isOllama && listing && !listing.error ? listing.models : modelSuggestions(provider, settings);
     for (const m of names) options.push([m, m]);
     const current = opts.current();
     if (current && !names.includes(current)) options.push([current, `${current} (custom)`]);

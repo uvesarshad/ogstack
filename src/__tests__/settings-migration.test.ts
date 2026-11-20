@@ -131,6 +131,7 @@ describe("CLI settings keys (wave 0)", () => {
       cliLoginOnly: true,
       cliEnv: {},
       cliLastBilling: {},
+      cliLastModel: {},
     });
   });
 
@@ -185,5 +186,13 @@ describe("CLI settings keys (wave 0)", () => {
     expect(cliKindFromPath("/x/y/codex.exe")).toBe("codex-cli");
     expect(cliKindFromPath("C:\\a\\gemini.bat")).toBe("gemini-cli");
     expect(cliKindFromPath("/x/claude-wrapper")).toBeNull();
+  });
+});
+
+describe("cliLastModel (wave 2 contract)", () => {
+  it("defaults to empty and keeps only safe model names per known CLI", () => {
+    expect(migrateSettings({}).cliLastModel).toEqual({});
+    const m = migrateSettings({ cliLastModel: { "claude-cli": "claude-haiku-5-5", "codex-cli": "bad name; rm", nope: "x" } as unknown as Record<string, string> });
+    expect(m.cliLastModel).toEqual({ "claude-cli": "claude-haiku-5-5" });
   });
 });

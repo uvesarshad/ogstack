@@ -17,7 +17,9 @@ import {
   type ChildProcessModule,
   type CliKind,
   type CliRunInfo,
+  getCliStatus,
 } from "../../providers/cli";
+import { DEFAULT_SETTINGS } from "../../settings";
 import type { LLMRequest, StopInfo } from "../../providers/provider-interface";
 
 const ENABLED = typeof process !== "undefined" && process.env.OGSTACK_SMOKE === "1";
@@ -178,10 +180,17 @@ describe.skipIf(!ENABLED || !node)("CLI smoke (real CLIs, opt-in: OGSTACK_SMOKE=
         if (merged.version) row.version = merged.version;
         row.model = merged.model ?? model;
         row.billing = merged.billing ?? "unknown";
+        let billingSource = "run";
+        if (row.billing === "unknown") {
+          // Codex and Gemini don't say in their event stream which account a run
+          // bills; ask the free login-status check instead (same as the settings card).
+          const st = await getCliStatus(kind, { ...DEFAULT_SETTINGS, cliPaths: { [kind]: bin as string } }, { childProcess: N.cp as unknown as ChildProcessModule });
+          if (st.billing !== "unknown") { row.billing = st.billing; billingSource = "status"; }
+        }
         if (!merged.version && !version) row.warnings.push("no version reported");
         if (row.billing !== "subscription") {
           row.warnings.push(
-            `BILLING IS NOT THE SUBSCRIPTION (reported: ${row.billing}${merged.apiKeySource ? `, source ${merged.apiKeySource}` : ""}). ` +
+            `BILLING IS NOT THE SUBSCRIPTION (reported by ${billingSource}: ${row.billing}${merged.apiKeySource ? `, source ${merged.apiKeySource}` : ""}). ` +
             `Turns would be charged to an API account. Check for an API key in the environment.`
           );
         }
