@@ -200,6 +200,10 @@ export default class GStackPlugin extends Plugin {
   private async onStartupReady(): Promise<void> {
     try {
       await this.chatStore.load();
+      // Restore the sidebar tabs now that history is loaded (load does not notify listeners).
+      for (const l of this.app.workspace.getLeavesOfType(SIDEBAR_VIEW_TYPE)) {
+        if (l.view instanceof OgstackSidebarView) l.view.refreshFromStore();
+      }
     } catch (err) {
       console.warn("ogstack: could not load chat history", err);
     }
