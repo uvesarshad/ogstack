@@ -1,6 +1,6 @@
 import type { App } from "obsidian";
 import type { ChatMessage, ChatStore } from "../chat-store";
-import { getProvider } from "../providers/provider-interface";
+import { getProviderFor } from "../providers/provider-interface";
 import { describeProviderError } from "../providers/errors";
 import type { GStackSettings } from "../settings";
 import { vaultBasePath } from "./turn-runner";
@@ -102,7 +102,8 @@ export async function compactSession(deps: CompactionDeps, job: TurnJob, session
 
   let summary = "";
   try {
-    const provider = getProvider(settings, vaultBasePath(app));
+    // A side call (A1, A7): on a CLI no tools, no writes and no saved CLI session.
+    const provider = getProviderFor(settings, { purpose: "side" }, vaultBasePath(app), app.vault.configDir);
     const stream = provider.stream({
       systemPrompt: "You compress conversations losslessly into concise bullet points.",
       userMessage: prompt,

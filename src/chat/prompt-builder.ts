@@ -91,6 +91,12 @@ export interface PromptInput {
 
 export interface PromptResult {
   systemPrompt: string;
+  /**
+   * The context part of the system prompt on its own (note context, or the
+   * no-note line, plus the mention block). Resumed CLI sessions send it as a
+   * <context_update> when it changed (Claude keeps a session's first system prompt).
+   */
+  contextText: string;
   context: VaultContext | null;
   mentions: MentionResult | null;
   warnings: string[];
@@ -181,8 +187,11 @@ export async function buildTurnPrompt(input: PromptInput): Promise<PromptResult>
   if (mentions?.block) systemPrompt += `\n\n${mentions.block}`;
   systemPrompt = systemPrompt.trimEnd();
   if (!systemPrompt.trim()) systemPrompt = FREE_CHAT_BASE; // never send an empty prompt
+  const contextText = [vaultStr || (contextFile ? "" : NO_NOTE_LINE), mentions?.block ?? ""]
+    .filter((s) => s.trim())
+    .join("\n\n");
 
-  return { systemPrompt, context, mentions, warnings };
+  return { systemPrompt, contextText, context, mentions, warnings };
 }
 
 async function applyScout(input: PromptInput, ctx: VaultContext, warnings: string[]): Promise<VaultContext> {

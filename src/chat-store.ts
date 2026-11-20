@@ -2,6 +2,7 @@ import { TFile, TFolder } from "obsidian";
 import type { EventRef, TAbstractFile, Vault } from "obsidian";
 import type GStackPlugin from "./main";
 import { parseYamlFrontmatter } from "./yaml-mini";
+import type { CliKind } from "./providers/cli/types";
 
 export interface ToolCall {
   // Anthropic tool_use_id (e.g. "toolu_01ABC…"). Optional for back-compat with
@@ -25,6 +26,22 @@ export interface ChatMessage {
 }
 
 export type MessageStatus = "ok" | "error" | "partial" | "stopped";
+
+/**
+ * The Claude CLI session a chat continues (audit A7). `count` and `hash`
+ * describe the replayed history (roles + content) the session already holds;
+ * a turn resumes only when they still match, so any edit, regenerate, retry
+ * or compaction starts a fresh session with a full replay. `ctxHash` is the
+ * hash of the note context the session last saw.
+ */
+export interface CliSessionState {
+  kind: CliKind;
+  id: string;
+  count: number;
+  hash: string;
+  ctxHash?: string;
+}
+const CLI_KINDS: readonly string[] = ["claude-cli", "codex-cli", "gemini-cli"];
 const MESSAGE_STATUSES: readonly string[] = ["ok", "error", "partial", "stopped"];
 
 export interface ChatSession {
@@ -52,6 +69,9 @@ export interface ChatSession {
   // Set when the note this chat is attached to was deleted (never auto-removed;
   // the UI offers cleanup through ChatStore.getOrphanedSessions/deleteOrphans).
   orphaned?: boolean;
+  // Agent CLI session this chat continues (claude-cli only today). Optional;
+  // older files without it start a fresh CLI session on the next turn.
+  cliSession?: CliSessionState;
 }
 
 const CHATS_FOLDER = "_agent/chats";
@@ -172,14 +192,17 @@ export class ChatStore {
     role: "user" | "assistant",
     content: string,
     toolCalls?: ToolCall[],
-    extra?: { status?: MessageStatus; errorText?: string }
+    extra?: { status?: MessageStatus; errorText?: string; cliSession?: CliSessionState | null; timestamp?: number }
   ): Promise<ChatMessage> {
     const session = this.sessions.find((s) => s.id === sessionId);
     if (!session) throw new Error(`Session ${sessionId} not found`);
+    // The CLI session state rides on the same write (null clears it).
+    if (extra?.cliSession) session.cliSession = { ...extra.cliSession };
+    else if (extra?.cliSession === null) delete session.cliSession;
     const msg: ChatMessage = {
       role,
       content,
-      timestamp: Date.now(),
+      timestamp: extra?.timestamp ?? Date.now(),
       ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
       ...(extra?.status && extra.status !== "ok" ? { status: extra.status } : {}),
       ...(extra?.errorText ? { errorText: extra.errorText } : {}),
@@ -219,6 +242,19 @@ export class ChatStore {
     if (skillName) session.agentSkillName = skillName;
     else delete session.agentSkillName;
     session.updatedAt = Date.now();
+    await this.writeSessionFile(session);
+    this.notify();
+  }
+
+  // Record (or clear, with undefined) the CLI session a chat continues. A normal
+  // write: outside changes are merged, never replaced. updatedAt is not bumped
+  // (bookkeeping, not a new message), so the chat list order stays put.
+  async setCliSession(sessionId: string, value: CliSessionState | undefined): Promise<void> {
+    const session = this.sessions.find((s) => s.id === sessionId);
+    if (!session) return;
+    if (sameCliSession(session.cliSession, value)) return;
+    if (value) session.cliSession = { ...value };
+    else delete session.cliSession;
     await this.writeSessionFile(session);
     this.notify();
   }
@@ -799,12 +835,38 @@ export function mergeSessions(local: ChatSession, remote: ChatSession): ChatSess
     .sort((a, b) => a.m.timestamp - b.m.timestamp || a.i - b.i)
     .map((x) => x.m);
   const base = remote.updatedAt > local.updatedAt ? remote : local;
-  return {
+  const out: ChatSession = {
     ...base,
     messages,
     createdAt: Math.min(local.createdAt, remote.createdAt),
     updatedAt: Math.max(local.updatedAt, remote.updatedAt),
   };
+  // A CLI session describes one exact history. When the merge brought in
+  // messages the newer side did not have, it no longer does: drop it so the
+  // next turn starts a fresh CLI session with a full replay.
+  if (out.cliSession && messages.length !== base.messages.length) delete out.cliSession;
+  return out;
+}
+
+export function sameCliSession(a: CliSessionState | undefined, b: CliSessionState | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.kind === b.kind && a.id === b.id && a.count === b.count && a.hash === b.hash && a.ctxHash === b.ctxHash;
+}
+
+// Frontmatter value of cliSession: validated, unknown keys dropped. Undefined when unusable.
+function parseCliSession(raw: string | undefined): CliSessionState | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    if (!v || typeof v !== "object") return undefined;
+    const { kind, id, count, hash, ctxHash } = v;
+    if (typeof kind !== "string" || !CLI_KINDS.includes(kind)) return undefined;
+    if (typeof id !== "string" || !id || typeof hash !== "string" || !hash) return undefined;
+    if (typeof count !== "number" || !Number.isInteger(count) || count < 0) return undefined;
+    return { kind: kind as CliKind, id, count, hash, ...(typeof ctxHash === "string" && ctxHash ? { ctxHash } : {}) };
+  } catch {
+    return undefined;
+  }
 }
 
 // Overwrite `target` with `src` in place so UI references to the object stay valid.
@@ -929,6 +991,7 @@ export function serializeChat(session: ChatSession): string {
     ...(session.pinned ? ["pinned: true"] : []),
     ...(session.followNote !== undefined ? [`followNote: ${session.followNote ? "true" : "false"}`] : []),
     ...(session.orphaned ? ["orphaned: true"] : []),
+    ...(session.cliSession ? [`cliSession: ${yamlScalar(JSON.stringify(session.cliSession))}`] : []),
     "---",
     "",
   ];
@@ -1019,6 +1082,8 @@ export function parseChatFile(content: string): ChatSession | null {
     }
   }
 
+  const cliSession = parseCliSession(fm.cliSession);
+
   return {
     id: fm.id,
     notePath: fm.notePath ?? "",
@@ -1034,6 +1099,7 @@ export function parseChatFile(content: string): ChatSession | null {
     ...(fm.pinned === "true" ? { pinned: true } : {}),
     ...(fm.followNote === "true" || fm.followNote === "false" ? { followNote: fm.followNote === "true" } : {}),
     ...(fm.orphaned === "true" ? { orphaned: true } : {}),
+    ...(cliSession ? { cliSession } : {}),
   };
 }
 

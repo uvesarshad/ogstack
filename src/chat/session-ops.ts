@@ -1,7 +1,7 @@
 import type { App } from "obsidian";
 import { TFile } from "obsidian";
 import { SCRATCH_NOTE_PATH } from "../chat-store";
-import type { ChatMessage, ChatSession, ChatStore, MessageStatus, ToolCall } from "../chat-store";
+import type { ChatMessage, ChatSession, ChatStore, CliSessionState, MessageStatus, ToolCall } from "../chat-store";
 
 // Session-level writes the chat flow needs, built only on ChatStore's public
 // API (getSession / addMessage / replaceSessionMessages / setAgentSkill).
@@ -75,6 +75,10 @@ export interface AssistantRecord {
   status?: MessageStatus;
   errorText?: string;
   toolCalls?: ToolCall[];
+  /** CLI session to store with this message (null clears it, absent leaves it). Saved in the same write. */
+  cliSession?: CliSessionState | null;
+  /** Message time; defaults to now. */
+  timestamp?: number;
 }
 
 // Append an assistant message with its outcome (A6/A14). An "ok" status is not
@@ -85,6 +89,8 @@ export async function appendAssistantMessage(store: ChatStore, sessionId: string
   return store.addMessage(sessionId, "assistant", rec.content, rec.toolCalls, {
     status: rec.status,
     errorText: rec.errorText,
+    ...(rec.cliSession !== undefined ? { cliSession: rec.cliSession } : {}),
+    ...(rec.timestamp !== undefined ? { timestamp: rec.timestamp } : {}),
   });
 }
 

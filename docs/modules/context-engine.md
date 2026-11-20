@@ -3,7 +3,7 @@
 > Scope: Vault note graph traversal, scoring, budget filling, Scout re-ranking, @mentions, privacy gate and XML framing.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 The Context Engine gathers knowledge from the user's vault relative to their open note, scores candidates, fills a token budget lazily (truncating, never silently dropping), optionally re-ranks with a cheap "scout" LLM, and renders everything as defanged XML for the system prompt.
@@ -45,8 +45,9 @@ Files: `src/context-builder.ts` (graph, scoring, budget, format), `src/context-s
 
 ## Scout (A20, A21)
 - Candidates: top 50 by metadata score. Previews are the first 200 chars of the body (YAML frontmatter skipped, whitespace flattened, framing tags defanged). Candidates not in context are read through the same cache. An excluded open note is never sent (Scout returns null).
-- Provider: `getScoutProvider(settings, cwd)`. A null/undefined provider means "no usable scout model" and skips silently (no call, no failure). A throw while creating it is reported via `onFailure`.
-- Cancellation: one `AbortController` covers the 8 s timeout and the caller's `signal`; its signal is passed to `provider.stream({signal, onStop})`. The race also resolves on abort, so a provider that ignores the signal cannot hang the build, and the stream promise has a no-op catch so a late rejection is never unhandled.
+- Provider: `getScoutProvider(settings, cwd, app.vault.configDir)`. A null/undefined provider means "no usable scout model" and skips silently (no call, no failure). A throw while creating it is reported via `onFailure`.
+- CLI scouts (A15): they run as a side call (purpose `side`: no tools, no saved CLI session). A scout that only inherits a CLI main provider runs only when `scoutModel` is set; an explicitly chosen CLI `scoutProvider` runs even with a blank model (the model `resolveScoutTarget` picks, else the CLI's own default).
+- Cancellation: one `AbortController` covers the timeout (8 s; 30 s for a CLI scout, `CLI_SCOUT_TIMEOUT_MS`, since a CLI cold start can take longer) and the caller's `signal`; its signal is passed to `provider.stream({signal, onStop})`. The race also resolves on abort, so a provider that ignores the signal cannot hang the build, and the stream promise has a no-op catch so a late rejection is never unhandled.
 - `onFailure(reason)` is called at most once (timeout, provider error, empty or unparseable output). A caller abort is silent. Returns null on any failure (caller falls back to metadata scores).
 - Parsing: scores are coerced from numeric strings, non-finite dropped, clamped to [0,1]; paths are matched on a normalised key (NFC, `\` to `/`, leading `./` and `/` stripped, lowercase).
 - Applying: `applyScoutResults` keeps content for contexts built by `buildVaultContext` (nothing to free) and only re-scores/annotates/sorts. `refillWithScoutResults` re-runs the budget fill by final score: Scout score where present, else metadata score; notes scoring below the threshold (0.5) are low priority and keep full content if it fits, otherwise collapse to their one-line annotation (`summary-only`), otherwise are dropped. Legacy contexts without a budget keep the old threshold behaviour.

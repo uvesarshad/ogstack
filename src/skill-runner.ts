@@ -242,7 +242,14 @@ export async function runSkill(
 
     const adapter = app.vault.adapter as { getBasePath?: () => string; basePath?: string };
     const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-    const provider = getProviderFor(settings, { provider: runtime.provider, model: skill.model }, cwd);
+    // A1: only an agent skill may ask a CLI for its write tools (and only when
+    // the user's direct-edit setting allows it); everything else runs as chat.
+    const provider = getProviderFor(
+      settings,
+      { provider: runtime.provider, model: skill.model, purpose: skill.agent ? "agent" : "chat" },
+      cwd,
+      app.vault.configDir
+    );
     const tokenStream = provider.stream({
       systemPrompt,
       userMessage: "Execute this skill now.",

@@ -732,6 +732,34 @@
   font-size: 0.6875rem;
 }
 .gstack-bar2-agent-tool-snapshot { margin-top: 4px; color: var(--text-muted); }
+/* CLI activity rows (A14): read-only steps an agent CLI reported; same look as tool-call lines. */
+div.gstack-bar2-activity-row {
+  min-height: 1.5rem;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gstack-bar2-activity-retry {
+  color: var(--text-warning, var(--color-orange));
+  border-left-color: var(--color-orange);
+}
+/* Billing badge inside the provider · model chip (A2): "subscription" or "API key". */
+.gstack-bar2-billing-badge {
+  margin-left: 0.4rem;
+  padding: 0 0.35rem;
+  border-radius: 999px;
+  font-family: var(--font-interface);
+  font-size: 0.625rem;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+.gstack-bar2-billing-badge[data-billing="api-key"],
+.gstack-bar2-billing-badge[data-billing="helper"] {
+  color: var(--text-warning, var(--color-orange));
+  background: color-mix(in srgb, var(--color-orange) 15%, transparent);
+}
 /* Streaming reply: throttled markdown (live-body) plus a plain-text tail for what arrived since the last render. */
 .gstack-bar2-live-body { white-space: normal; }
 .gstack-bar2-live-tail { white-space: pre-wrap; }
@@ -1396,7 +1424,9 @@ span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
   html .gstack-bar2-action-btn,
   html .gstack-bar2-toolbar-btn,
   html .gstack-session-del,
-  html .gstack-session-item {
+  html .gstack-session-item,
+  html .gstack-bar2-activity-row,
+  html .gstack-bar2-billing-badge {
     animation: none;
     transition: none;
   }

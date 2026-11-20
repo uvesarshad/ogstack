@@ -3,7 +3,7 @@
 > Scope: Custom CSS layouts, global themes variable mapping, focus, hit targets and animation safety.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 ogstack styles its interface through a single global styles.css file at the root. It uses Obsidian's CSS custom properties only, so colours, borders and type follow the active theme in light and dark mode. styles.css starts with a section index; search the `── header ──` text to jump.
@@ -22,6 +22,7 @@ ogstack styles its interface through a single global styles.css file at the root
 - gstack-bar2-msg-tail / -actions / -retry-btn / -edit-btn: controls of the newest turn only.
 - gstack-bar2-chips, gstack-bar2-chip (+ -context-chip, -model-chip, -skill-chip, -run-chip, -chip-warning), gstack-bar2-context-panel: the context and model chips (A31).
 - gstack-bar2-agent-tool-*: the `<details>` tool-call inspector.
+- gstack-bar2-cli-activity, gstack-bar2-activity-row, gstack-bar2-activity-${type} (tool, denied, retry, command, file, thinking; only -retry is styled): read-only CLI activity rows inside the tool inspector (A14); refused actions also carry gstack-bar2-agent-tool-error. gstack-bar2-billing-badge (with data-billing): the "subscription" / "API key" badge inside the model chip (A2).
 - gstack-bar2-blocked-media, gstack-bar2-ext-link, gstack-bar2-ext-url, gstack-bar2-ext-open: neutralized remote images/links in replies (A49).
 - gstack-bar2-code-copy: copy button on reply code blocks.
 - gstack-bar2-session-menu / -session-item: floating chat picker.
@@ -45,10 +46,10 @@ ogstack styles its interface through a single global styles.css file at the root
 The card is a size container (`container-type: inline-size; container-name: gstack-bar`). Inside `@container gstack-bar (max-width: 460px)` the toolbar buttons hide their text label (`.gstack-bar2-toolbar-label`) and show only the icon; the accessible name stays in aria-label. The sidebar adds `gstack-narrow` to its host below 420 px (set from a ResizeObserver in sidebar-view.ts); the embedded card has no minimum width and no resize grip.
 
 ## Motion and Animation Safety
-`@media (prefers-reduced-motion: reduce)` at the end of styles.css turns off animations and transitions for the bar container, popups, buttons, the status-bar dots, the progress spinner and the streaming cursor (`.gstack-bar2-msg-streaming::after`).
+`@media (prefers-reduced-motion: reduce)` at the end of styles.css turns off animations and transitions for the bar container, popups, buttons, the status-bar dots, the progress spinner and the streaming cursor (`.gstack-bar2-msg-streaming::after`). CLI activity rows and the billing badge are listed there too (they do not animate today).
 
 AGENT NOTE: add any new animated selector to the reduced-motion block.
-AGENT AVOID: class names in CSS that nothing in src/ uses. Check with a grep before adding or after removing UI (A83). Dynamic names (`gstack-statusbar-${state}`, `gstack-test-connection-${worst}`, `gstack-write-approval-${kind}`, `gstack-bar2-ask-${type}`) count as used.
+AGENT AVOID: class names in CSS that nothing in src/ uses. Check with a grep before adding or after removing UI (A83). Dynamic names (`gstack-statusbar-${state}`, `gstack-test-connection-${worst}`, `gstack-write-approval-${kind}`, `gstack-bar2-ask-${type}`, `gstack-bar2-activity-${type}`) count as used.
 
 ## Update Triggers
 - When new CSS classes are introduced to the UI in styles.css.

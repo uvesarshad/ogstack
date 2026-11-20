@@ -3,7 +3,7 @@
 > Scope: Full lifecycle of an AI execution turn from command invocation to final output.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 A request flows from the chat input (or a gs: command), through note-context assembly, out to the LLM, and back into the chat history or the editor. Chat turns are rebuilt from the stored session every time: nothing about the prompt is kept on the window. A turn is one `TurnJob` in the turn registry (src/chat/turn-registry.ts): it holds the session lock, its own abort controller and the live buffers, and keeps running if its window closes.
@@ -51,12 +51,21 @@ The user types in BarChat (floating bar or sidebar), runs a skill (`/name` or a 
 - `fitHistoryToBudget(history, window − output − systemPrompt − 512)` keeps the newest turns. The final user turn is always kept. If anything was dropped, the first kept user turn gets an "N earlier messages were left out" marker, and the user sees a warning suggesting Compact.
 - Agent turns: `toAgentInput` makes the final user turn the `userMessage` and earlier turns `priorMessages`, with their stored `toolCalls` (rebuilt into tool blocks by the agent loop). A stored `/skill rest` turn becomes `Run skill: /skill` plus the rest.
 
+### Stage 5b: Claude CLI sessions (src/chat/cli-session.ts, A7, A17)
+Only for `claude-cli` turns (chat and agent purpose; never side calls). `prior` = the replayed history before the new user message.
+- Resume when `session.cliSession` has the same kind, `count === prior.length` and `hash === hash(prompt key + roles/content of prior)` (prompt key = turn mode + the skill's own prompt, so running another skill starts fresh). The request gets `cliSession: {id, resume: true}` and only the new user message. That message is prefixed with `<context_update>…</context_update>` (the prompt builder's `contextText`) only when the context hash differs from `ctxHash`: Claude keeps a session's first system prompt, so fresh context must ride in the user message. Dropped history is not re-budgeted and no "left out" warning appears.
+- Otherwise start a new session: `crypto.randomUUID()`, `{id, resume: false}`, full system prompt and budgeted history (Stage 5).
+- After an ok/partial reply, `{kind, id: runInfo.sessionId ?? id, count: prior + 2, hash, ctxHash}` is saved with the assistant message (one write). An error, a stop mid-stream or a turn on another provider clears it. A stop before streaming keeps it (the CLI never saw that message).
+- Edit-last, Regenerate, Retry, Compact and merges from another device need no special code: they change the history, so the hash no longer matches and the next turn starts a fresh session with a full replay. Windows still hold no state.
+
 ### Stage 6: Streaming (A9, A13, A30, A32, A34, A50)
-- Plain chat: `getProvider(settings).stream` (`getProviderFor` when the skill overrides provider or model) with these options:
+- Plain chat: `getProviderFor(settings, {purpose, provider?, model?}, vaultPath, app.vault.configDir).stream` (provider/model only when the skill overrides them). `purpose` is `agent` for an agent skill on a CLI (mode `cli-agent`), else `chat`; compaction uses `side`. Options:
   - `signal`: the TurnJob's own controller;
   - `maxOutputTokens: settings.maxOutputTokens`;
-  - `onStop` (stop reason) and `onUsage` (token counts for the run chip).
+  - `onStop` (stop reason) and `onUsage` (token counts for the run chip);
+  - CLI only: `cliSession` (Stage 5b), `onRunInfo` (merged into `snapshot.runInfo`) and `onActivity` (`snapshot.activity`, last 50; a `retry` sets `snapshot.retry`).
   Text accumulates in a local buffer that is pushed to the job snapshot.
+- CLI billing (A2): after the stream, when `runInfo.billing` (subscription, api-key, helper, cloud) differs from `settings.cliLastBilling[kind]`, the new value is stored through `TurnDeps.saveSettings` (the plugin's settings writer) and a one-line notice is added to the turn's warnings. The first value ever seen is silent unless it is an API key.
 - Agent: `runAgent` (src/agent/run-agent.ts) with these arguments:
   - `provider`, `apiKey`, `ollamaHost`, `model` from the turn runtime;
   - `signal`, `maxOutputTokens`, `maxRunTokens` (settings.agentMaxRunTokens);
@@ -82,11 +91,11 @@ The user types in BarChat (floating bar or sidebar), runs a skill (`/name` or a 
 - Stop: `stopped` when text arrived, otherwise nothing is stored. Plugin unload adds an "Interrupted" note;
 - agent text empty but tools used: an italic "used tools but wrote no reply" line, so the tool calls stay in replay.
 - `plugin.setActivity` reports streaming → done / error / idle (status bar indicator).
-- The turn's `ContextReport` (what was sent) and run info (provider, model, usage, rounds, duration, estimated cost) are kept in memory per session for the chips; they are never written to the chat file.
+- The turn's `ContextReport` (what was sent) and run info (provider, model, usage, rounds, duration, estimated cost, and for CLIs the reported `CliRunInfo`) are kept in memory per session for the chips; they are never written to the chat file. CLI activity rows are kept in memory per reply (`rememberMessageActivity`, keyed by the message time), also never written.
 - After the turn, the window may auto-insert the reply (`autoInsertReplies`), and offers Compact when the chat is long.
 
 ## Skill runner path (auto-insert)
-`skill-runner.ts` serves `auto_insert` one-shot skills run from the command palette (see `runSkillFromCommand` in main.ts; interactive skills and everything else go to the chat). It resolves the skill's runtime (`resolveSkillRuntime`), checks credentials and the cloud disclosure, builds context from the live editor text and selection, optionally runs Scout, streams through `output-router.ts` into the editor (inline at the cursor, or a new note, per the skill's `output:` with `settings.outputMode` as fallback), and reports progress via the progress panel or BarChat's `setRunning/setDone/setError` (status lines only; they never lock the chat). It has no agent loop and no mention handling. A per-note mutex stops two inline runs on one note.
+`skill-runner.ts` serves `auto_insert` one-shot skills run from the command palette (see `runSkillFromCommand` in main.ts; interactive skills and everything else go to the chat). It resolves the skill's runtime (`resolveSkillRuntime`), checks credentials and the cloud disclosure, builds context from the live editor text and selection, optionally runs Scout, streams (provider purpose `agent` for agent skills, else `chat`; `app.vault.configDir` passed) through `output-router.ts` into the editor (inline at the cursor, or a new note, per the skill's `output:` with `settings.outputMode` as fallback), and reports progress via the progress panel or BarChat's `setRunning/setDone/setError` (status lines only; they never lock the chat). It has no agent loop and no mention handling. A per-note mutex stops two inline runs on one note.
 
 ## Error Propagation
 - Scout failures fall back to metadata scoring and appear as a warning.

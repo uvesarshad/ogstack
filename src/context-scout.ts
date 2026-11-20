@@ -27,6 +27,8 @@ export interface ScoutResult {
 const SCOUT_CANDIDATE_CAP = 50;
 const SCOUT_PREVIEW_CHARS = 200;
 const SCOUT_TIMEOUT_MS = 8_000;
+// A CLI scout starts a whole agent CLI (cold start, login check), so it gets longer (A15).
+export const CLI_SCOUT_TIMEOUT_MS = 30_000;
 const MAX_PREVIEW_BYTES = 1_000_000;
 
 // Wave-1 contract (audit A20): callers may pass a cancel signal and a failure
@@ -98,13 +100,18 @@ export async function scoutContext(
 
   const adapter = app.vault.adapter as { getBasePath?: () => string; basePath?: string };
   const cwd = typeof adapter.getBasePath === "function" ? adapter.getBasePath() : adapter.basePath;
-  // CLI providers would spawn an extra process per run for ranking: only scout
-  // on a CLI when the user explicitly configured a scout model or provider.
-  const scoutProviderId = !settings.scoutProvider || settings.scoutProvider === "inherit" ? settings.provider : settings.scoutProvider;
-  if (isCliProvider(scoutProviderId) && !(settings.scoutModel ?? "").trim()) return null;
+  // A CLI scout spawns an extra CLI run per skill (a side run: no tools, no
+  // saved session). When the scout just inherits a CLI main provider, it runs
+  // only if the user set a ranking model. A CLI the user picked as the scout
+  // provider runs even with a blank model (the CLI's own default then).
+  const inherited = !settings.scoutProvider || settings.scoutProvider === "inherit";
+  const scoutProviderId = inherited ? settings.provider : settings.scoutProvider;
+  const cliScout = isCliProvider(scoutProviderId);
+  if (cliScout && inherited && !(settings.scoutModel ?? "").trim()) return null;
+  const timeoutMs = cliScout ? CLI_SCOUT_TIMEOUT_MS : SCOUT_TIMEOUT_MS;
   let provider: LLMProvider | null | undefined;
   try {
-    provider = getScoutProvider(settings, cwd);
+    provider = getScoutProvider(settings, cwd, app.vault.configDir);
   } catch (err: unknown) {
     return fail(`scout provider unavailable: ${(err as Error)?.message ?? String(err)}`);
   }
@@ -135,7 +142,7 @@ ${candidateList}
 Paths for reference:
 ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
 
-  // One controller covers both the 8 s timeout and the caller's own signal, and
+  // One controller covers both the timeout and the caller's own signal, and
   // is handed to the provider so the in-flight request is actually cancelled.
   const ac = new AbortController();
   let timedOut = false;
@@ -144,7 +151,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
   const timer = window.setTimeout(() => {
     timedOut = true;
     ac.abort();
-  }, SCOUT_TIMEOUT_MS);
+  }, timeoutMs);
 
   const stop: { reason?: string; message?: string } = {};
   const collecting = collectStream(provider, systemPrompt, ac.signal, stop);
@@ -166,7 +173,7 @@ ${topCandidates.map((c, i) => `${i + 1}. ${c.file.path}`).join("\n")}`;
 
   if (output === "aborted") {
     // Caller cancelled: not a failure. Timeout: report once.
-    return timedOut ? fail(`scout timed out after ${SCOUT_TIMEOUT_MS / 1000}s`) : null;
+    return timedOut ? fail(`scout timed out after ${timeoutMs / 1000}s`) : null;
   }
   if (!output.trim()) {
     return fail(stop.reason === "error" ? `scout request failed: ${stop.message ?? "provider error"}` : "scout returned an empty response");
