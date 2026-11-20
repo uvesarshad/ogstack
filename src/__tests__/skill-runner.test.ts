@@ -401,8 +401,17 @@ describe("runSkill per-skill overrides", () => {
   it("runs on the skill's provider and model with its own key, and its own output cap", async () => {
     const { app, settings, captured } = setup({ apiKeys: { claude: "ck", openai: "ok" } });
     await runSkill({ ...skill, provider: "openai", model: "gpt-4.1", maxOutputTokens: 777 }, app, settings, reporter());
-    expect(vi.mocked(getProviderFor).mock.calls[0][1]).toEqual({ provider: "openai", model: "gpt-4.1" });
+    expect(vi.mocked(getProviderFor).mock.calls[0][1]).toEqual({ provider: "openai", model: "gpt-4.1", purpose: "chat" });
     expect(captured.request?.maxOutputTokens).toBe(777);
+  });
+
+  it("passes purpose agent for an agent skill and chat otherwise (A1)", async () => {
+    const { app, settings } = setup({ provider: "claude-cli" });
+    await runSkill({ ...skill, agent: true }, app, settings, reporter());
+    expect(vi.mocked(getProviderFor).mock.calls[0][1]).toMatchObject({ purpose: "agent" });
+    vi.mocked(getProviderFor).mockClear();
+    await runSkill({ ...skill, agent: false }, app, settings, reporter());
+    expect(vi.mocked(getProviderFor).mock.calls[0][1]).toMatchObject({ purpose: "chat" });
   });
 
   it("asks for the skill provider's key, not the main provider's", async () => {

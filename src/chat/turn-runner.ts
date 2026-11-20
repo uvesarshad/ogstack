@@ -1,10 +1,11 @@
 import { App, MarkdownView, TFile } from "obsidian";
-import type { ChatSession, ChatStore, MessageStatus, ToolCall } from "../chat-store";
+import type { ChatMessage, ChatSession, ChatStore, CliSessionState, MessageStatus, ToolCall } from "../chat-store";
 import { estimateTokens } from "../context-builder";
 import { isAgentCapableProvider } from "../credentials";
 import { runAgent, supportsNativeTools } from "../agent/run-agent";
 import { resolveSkillRuntime, SkillRuntime } from "../agent/runtime";
-import { getProvider, getProviderFor, StopInfo, UsageInfo } from "../providers/provider-interface";
+import { getProviderFor, StopInfo, UsageInfo } from "../providers/provider-interface";
+import type { CliBilling, CliKind, CliPurpose, CliSessionRequest } from "../providers/cli/types";
 import { describeProviderError, isAbortError } from "../providers/errors";
 import type { GStackSettings } from "../settings";
 import type { Skill } from "../skill-loader";
@@ -24,7 +25,17 @@ import { appendAssistantMessage, contextFileFor, contextPathFor } from "./sessio
 import type { TurnJob } from "./turn-registry";
 import type { WriteConfirmInfo } from "../tools/vault-tools";
 import { addUsage, buildContextReport, ContextReport, rememberContextReport, rememberRunInfo } from "./context-report";
-import { rememberToolMeta } from "./tool-details";
+import { rememberMessageActivity, rememberToolMeta } from "./tool-details";
+import {
+  billingNotice,
+  cliKindOf,
+  CliSessionPlan,
+  isResumableCli,
+  isTrackedBilling,
+  nextCliSession,
+  planCliSession,
+  withContextUpdate,
+} from "./cli-session";
 
 // One chat turn, start to finish, independent of any window (A9/A17): resolve
 // the skill/agent mode from the session (A2/A26), rebuild the prompt (A3-A5),
@@ -43,6 +54,8 @@ export interface TurnDeps {
   setActivity?: (state: ActivityState, label?: string) => void;
   /** Asked before every agent write (diff preview, A50). Missing = no extra confirmation. */
   confirmWrite?: (info: WriteConfirmInfo, signal: AbortSignal) => Promise<boolean>;
+  /** Persist `settings` after a turn changed it (CLI billing memory); the plugin's settings writer. */
+  saveSettings?: () => void;
 }
 
 export interface TurnRequest {
@@ -211,6 +224,7 @@ export async function executeTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest
       totalTokens: outcome.totalTokens,
       runCap: outcome.totalTokens !== undefined ? deps.settings.agentMaxRunTokens : undefined,
       capHit: outcome.capHit,
+      ...(job.snapshot.runInfo ? { cli: { ...job.snapshot.runInfo } } : {}),
     });
   } catch (err) {
     // Preparation failed (or the session vanished). Nothing assistant-side is saved.
@@ -282,20 +296,78 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
     job.warn(`Some mentioned notes didn't fit the token budget: ${prompt.mentions.skipped.join(", ")}`);
   }
 
-  const historyBudget = window - outReserve - estimateTokens(prompt.systemPrompt) - WINDOW_SAFETY_TOKENS;
-  const fit = fitHistoryToBudget(history, historyBudget);
-  if (fit.dropped > 0) {
-    job.warn(`${EARLIER_OMITTED_MARKER(fit.dropped)} Use Compact to summarize them.`);
+  // Claude CLI (A7): continue the chat's own CLI session when it still holds
+  // exactly the replayed history; otherwise start a new one with a full replay.
+  const plan =
+    mode !== "agent-loop" && isResumableCli(runtime.provider)
+      ? planCliSession(session.cliSession, runtime.provider, history, prompt.contextText, promptKeyFor(skill, mode))
+      : null;
+  let messages: ChatMessage[];
+  if (plan?.request.resume) {
+    // The CLI session already holds the earlier turns, so they are neither sent
+    // nor re-budgeted (A17). Changed note context rides in the user message,
+    // because Claude keeps a session's first system prompt.
+    const content = plan.contextChanged ? withContextUpdate(plan.user.content, prompt.contextText) : plan.user.content;
+    messages = [{ ...plan.user, content }];
+  } else {
+    const historyBudget = window - outReserve - estimateTokens(prompt.systemPrompt) - WINDOW_SAFETY_TOKENS;
+    const fit = fitHistoryToBudget(history, historyBudget);
+    if (fit.dropped > 0) {
+      job.warn(`${EARLIER_OMITTED_MARKER(fit.dropped)} Use Compact to summarize them.`);
+    }
+    messages = fit.messages;
   }
+  // Stopped before anything was sent: the CLI never saw this message, so a
+  // stored session still matches the history and is kept.
   if (signal.aborted) return finish(deps, job, req.sessionId, { kind: "stopped", text: "" });
+  const cli: CliTurn = { plan, hadSession: !!session.cliSession };
 
   job.update({ phase: "streaming", agent: mode === "agent-loop" });
+  // A1: an agent skill on a CLI is the only chat turn that may get CLI write tools.
+  const purpose: CliPurpose = mode === "cli-agent" ? "agent" : "chat";
   const result =
     mode === "agent-loop"
-      ? await streamAgent(deps, job, runtime, skill as Skill, prompt.systemPrompt, fit.messages, req.kickoff)
-      : await streamChat(deps, job, runtime, skill, prompt.systemPrompt, fit.messages);
-  const outcome = await finish(deps, job, req.sessionId, result);
+      ? await streamAgent(deps, job, runtime, skill as Skill, prompt.systemPrompt, messages, req.kickoff)
+      : await streamChat(deps, job, runtime, skill, prompt.systemPrompt, messages, purpose, plan?.request);
+  const cliKind = cliKindOf(runtime.provider);
+  if (cliKind) noteBilling(deps, job, cliKind);
+  const outcome = await finish(deps, job, req.sessionId, result, cli);
   return { ...outcome, provider: runtime.provider, model: runtime.model || "default" };
+}
+
+interface CliTurn {
+  plan: CliSessionPlan | null;
+  /** The chat had a stored CLI session before this turn. */
+  hadSession: boolean;
+}
+
+// What a CLI session was started with besides the history: the skill's own
+// prompt and the turn mode. Running another skill in the chat starts a new one.
+function promptKeyFor(skill: Skill | null, mode: TurnMode): string {
+  return `${mode}\u0000${basePromptFor(skill)}`;
+}
+
+/**
+ * Billing memory (A2): when the CLI reports how this run was paid for and it
+ * differs from the last run on that CLI, say so in the chat and remember the
+ * new value. The first value ever seen is stored silently unless it is an API key.
+ */
+function noteBilling(deps: TurnDeps, job: TurnJob, kind: CliKind): void {
+  const billing = job.snapshot.runInfo?.billing;
+  if (!isTrackedBilling(billing)) return;
+  const settings = deps.settings;
+  const previous = settings.cliLastBilling?.[kind];
+  if (previous === billing) return;
+  const notice = billingNotice(previous, billing);
+  const remembered: Partial<Record<CliKind, CliBilling>> = { ...(settings.cliLastBilling ?? {}) };
+  remembered[kind] = billing;
+  settings.cliLastBilling = remembered;
+  try {
+    deps.saveSettings?.();
+  } catch {
+    /* saving settings must never fail the turn */
+  }
+  if (notice) job.warn(notice);
 }
 
 async function streamChat(
@@ -304,17 +376,18 @@ async function streamChat(
   runtime: SkillRuntime,
   skill: Skill | null,
   systemPrompt: string,
-  messages: ReturnType<typeof replayMessages>
+  messages: ReturnType<typeof replayMessages>,
+  purpose: CliPurpose,
+  cliSession?: CliSessionRequest
 ): Promise<StreamResult> {
   const { app, settings } = deps;
   const signal = job.signal;
   let text = "";
   let stop: StopInfo | null = null;
   try {
-    // Only a skill that switches provider or model needs the override path.
-    const provider = runtime.overridden
-      ? getProviderFor(settings, { provider: runtime.provider, model: skill?.model }, vaultBasePath(app))
-      : getProvider(settings, vaultBasePath(app));
+    // A skill that switches provider or model passes it in the override (A26).
+    const override = runtime.overridden ? { provider: runtime.provider, model: skill?.model, purpose } : { purpose };
+    const provider = getProviderFor(settings, override, vaultBasePath(app), app.vault.configDir);
     const stream = provider.stream({
       systemPrompt,
       messages: toLLMMessages(messages),
@@ -326,6 +399,9 @@ async function streamChat(
       onUsage: (u) => {
         job.update({ usage: { ...u } });
       },
+      ...(cliSession ? { cliSession } : {}),
+      onRunInfo: (info) => job.addRunInfo(info),
+      onActivity: (a) => job.addActivity(a),
     });
     for await (const token of stream) {
       if (signal.aborted) break;
@@ -451,7 +527,7 @@ async function streamAgent(
   return { kind: "ok", text: content, toolCalls, rounds, totalTokens };
 }
 
-async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: StreamResult): Promise<TurnOutcome> {
+async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: StreamResult, cli?: CliTurn): Promise<TurnOutcome> {
   const warnings = [...job.snapshot.warnings];
   let status: TurnStatus;
   let stored: { content: string; status: MessageStatus; errorText?: string } | null;
@@ -470,15 +546,40 @@ async function finish(deps: TurnDeps, job: TurnJob, sessionId: string, r: Stream
     stored = { content: r.text, status: "ok" };
   }
 
+  // CLI session to keep (A7): after an ok / partial reply the CLI session holds
+  // this turn too. An error, a stop or another provider clears a stored one.
+  // undefined = nothing stored and nothing to store.
+  let cliNext: CliSessionState | null | undefined;
+  if (cli?.plan && (r.kind === "ok" || r.kind === "partial")) {
+    cliNext = nextCliSession(cli.plan, r.text, job.snapshot.runInfo?.sessionId);
+  } else if (cli?.hadSession) {
+    cliNext = null;
+  }
+
   let persisted = false;
   let errorText = r.errorText;
   if (stored) {
     try {
-      await appendAssistantMessage(deps.store, sessionId, { ...stored, toolCalls: r.toolCalls });
+      // Activity rows are keyed by the message time, set before the write so the
+      // first render of the saved reply already finds them.
+      const timestamp = Date.now();
+      rememberMessageActivity(sessionId, timestamp, job.snapshot.activity);
+      await appendAssistantMessage(deps.store, sessionId, {
+        ...stored,
+        toolCalls: r.toolCalls,
+        timestamp,
+        ...(cliNext !== undefined ? { cliSession: cliNext } : {}),
+      });
       persisted = true;
     } catch (err) {
       errorText = `Couldn't save the reply: ${(err as Error)?.message ?? "unknown error"}`;
       status = "error";
+    }
+  } else if (cliNext === null) {
+    try {
+      await deps.store.setCliSession(sessionId, undefined);
+    } catch {
+      /* a stale session is still caught by the history hash next turn */
     }
   }
   return {

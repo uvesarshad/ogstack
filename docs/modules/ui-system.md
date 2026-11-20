@@ -3,7 +3,7 @@
 > Scope: Floating command overlays, sidebar panel views, chat window binding, turn lifecycle, and editor integrations.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11 (wave 4 chat flow)
+> Last updated: 2026-11-21 (CLI sessions, activity rows, billing badge)
 
 ## Overview
 The UI System governs how users interact with ogstack inside Obsidian: text input, live reply rendering, the ASK answer form, autocomplete popups, and inserting replies back into notes. The same `BarChat` class runs in the floating bar and inside the sidebar.
@@ -23,7 +23,8 @@ The UI System governs how users interact with ogstack inside Obsidian: text inpu
   - render-safety.ts: defang + neutralize model output before/after markdown rendering (A49).
   - context-report.ts: what a turn sent (Context chip), per-session last report and run usage (A31).
   - pricing.ts: approximate USD-per-million-tokens table by model-id prefix; always labelled "estimate".
-  - tool-details.ts: expandable tool-call inspector.
+  - tool-details.ts: expandable tool-call inspector, plus read-only CLI activity rows and the retry status text.
+  - cli-session.ts: resumable Claude CLI sessions (resume-or-fresh decision, history hash, context_update) and billing badge / notice text.
   - write-approval.ts: diff-preview dialog for agent writes (A50).
   - note-writer.ts: Insert/Append without navigating, with undo (A78).
   - session-menu.ts: the floating bar's chat picker.
@@ -69,6 +70,7 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
 - Edit puts the last user message in the input with a banner; sending removes that message and everything after it (earlier turns, partial/failed included, stay) right before the new text is saved. Only typed sends apply an edit, never ASK answers. Escape or Cancel drops it.
 - The live reply is a `gstack-bar2-msg-streaming` bubble updated in place from the TurnJob snapshot. Markdown is rendered into its `gstack-bar2-live-body` at most every 250 ms (`LIVE_RENDER_MS`: first text immediately, then leading + trailing throttle) through the same defang/neutralize passes as stored replies; text that arrived since the last render shows as plain text in `gstack-bar2-live-tail`, so streaming never stalls. Only this bubble is re-rendered, and it becomes the saved message in place. Tools/warnings redraw only when they change, half-written `<ASK` tags are hidden (`stripAsksForStreaming`). `aria-busy` is true on the log meanwhile.
 - Tool calls render as `<details>` with full input, stored output, round, duration (kept in memory per tool id) and the snapshot path of a write.
+- CLI activity rows (A14): what an agent CLI reports (tool calls, refused actions as "Refused: …", API retries, commands, file changes, thinking) renders as read-only rows in the same inspector, text only. Live from `snapshot.activity` (last 50) while the turn runs, then under the finished reply from memory (`messageActivityFor(session, message time)`); never written to the chat file, gone after a reload. An API retry shows "Retrying… (attempt n)" in the live status line until new reply text arrives (A10).
 - The ASK form shows when the last stored assistant message has ASK tags and nothing is running. This works after reloads and in agent chats. Answers go through the normal dispatcher.
 - Re-renders are coalesced (one in flight) and skipped when the session's signature (id, message count, updatedAt, busy) is unchanged, so an open ASK form isn't wiped by unrelated store writes.
 - After a turn, warnings that weren't saved with the message are shown as status lines under the chat. Examples: history trimmed, agent fallback, skill missing, Scout failure.
@@ -77,7 +79,7 @@ AGENT AVOID: storing streaming buffers or AbortControllers on the window; they b
 - A chip row under the toolbar: "Context: A + N linked, M dropped, K truncated, J mentions, selection", Refresh (↻), provider · model, the session's skill, mention warnings, and "Last run: tokens in/out · rounds · seconds" from provider usage events.
 - The chip shows the newer of the last sent report (built by turn-runner from the prompt builder's result) and a dry-run preview (`previewTurnContext`, no model call, no Scout). A preview runs 250 ms after a bind/show/note change and on Refresh.
 - Clicking it opens a panel: the notes sent (truncated/summary/backlink markers), dropped and omitted notes, failed mentions, privacy-withheld count, selection size and remaining budget, plus three toggles: backlinks, "Tag-related notes" and "Same-folder notes" (window state, passed to the turn and the preview as `includeBacklinks` / `includeTags` / `includeFolderSiblings`; src/context-builder.ts implements them).
-- The provider · model chip shows the provider the next message will really use (a skill's override wins). Its tooltip, and the run chip's, state the per-million-token prices behind the estimate, or that Ollama is free / CLI providers and unknown models are tokens only.
+- The provider · model chip shows the provider the next message will really use (a skill's override wins). For a CLI, when the last run used the same provider and model setting, it shows the model the CLI reported and a badge: "subscription" or "API key" (nothing when unknown). A billing change shows a one-line notice after the reply and is remembered in `settings.cliLastBilling` through the plugin's settings writer (`ChatHostPlugin.scheduleSaveSettings`, else `saveSettings`). Its tooltip, and the run chip's, state the per-million-token prices behind the estimate, or that Ollama is free / CLI providers and unknown models are tokens only.
 - Agent runs add "run total X of CAP" (from `done.totalTokens`) when a per-run cap is set; a run stopped by the cap ("run_cap") keeps its partial reply and the spend so far.
 - When the chat's note is the active editor, the turn sends its unsaved text and the current selection (a `<selection>` block), so "rewrite this" works on the selected text.
 - The run chip reads "tokens · ~$x (estimate)" for priced API models (src/chat/pricing.ts, hand-kept list prices; update it with DEFAULT_MODELS). Unknown models, Ollama and CLI providers show tokens only.

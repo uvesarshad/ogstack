@@ -26,7 +26,8 @@ import { turnRegistryFor, TurnJob, TurnRegistry, TurnSnapshot } from "./chat/tur
 import { ActivityState, AGENT_NO_TEXT, executeTurn, previewTurnContext, sessionSkill, TurnDeps, TurnOutcome, turnRuntime } from "./chat/turn-runner";
 import { priceTooltip } from "./chat/pricing";
 import { defangMarkdown, neutralizeRendered } from "./chat/render-safety";
-import { renderToolCallDetails } from "./chat/tool-details";
+import { messageActivityFor, renderActivityRows, renderToolCallDetails, retryStatus } from "./chat/tool-details";
+import { billingBadge } from "./chat/cli-session";
 import { autosizeTextarea } from "./chat/autosize";
 import {
   contextChipLabel,
@@ -62,6 +63,8 @@ type BarState = "idle" | "streaming" | "waiting-ask" | "done" | "error";
 /** What the chat needs from the plugin: disclosure memory (A32) and status-bar activity (A86). */
 export interface ChatHostPlugin extends CloudDisclosurePlugin {
   setActivity?(state: ActivityState, label?: string): void;
+  /** Debounced settings write (preferred over saveSettings for background updates). */
+  scheduleSaveSettings?(): void;
 }
 
 interface Draft {
@@ -787,6 +790,13 @@ export class BarChat extends Component implements ProgressReporter {
       getSkills: this.config.getSkills,
       setActivity: plugin?.setActivity ? (s, l) => plugin.setActivity?.(s, l) : undefined,
       confirmWrite: this.config.confirmWrite ?? ((info, signal) => modalWriteConfirmer(app, signal)(info)),
+      // Settings changed by a turn (CLI billing memory) go through the plugin's writer.
+      saveSettings: plugin
+        ? () => {
+            if (plugin.scheduleSaveSettings) plugin.scheduleSaveSettings();
+            else void plugin.saveSettings();
+          }
+        : undefined,
     };
   }
 
@@ -1200,14 +1210,18 @@ export class BarChat extends Component implements ProgressReporter {
       return;
     }
     const tools = (msg.toolCalls ?? []).map((t) => ({ ...t, done: true }));
+    // CLI activity of this reply (in memory only, this Obsidian session).
+    const activity = messageActivityFor(session.id, msg.timestamp);
     if (msg.status === "error") {
       el.className = "gstack-bar2-msg gstack-bar2-msg-assistant gstack-bar2-msg-failed";
       if (tools.length > 0) renderToolCallDetails(el, tools);
+      renderActivityRows(el, activity);
       el.createSpan({ cls: "gstack-bar2-msg-error", text: `✕ ${msg.errorText || "The reply failed."}` });
       return;
     }
     el.className = "gstack-bar2-msg gstack-bar2-msg-assistant";
     if (tools.length > 0) renderToolCallDetails(el, tools);
+    renderActivityRows(el, activity);
     const visible = stripAsks(msg.content);
     const contentEl = el.createDiv({ cls: "gstack-bar2-msg-content" });
     if (visible) await this.renderSafeMarkdown(visible, contentEl, this.sourcePathFor(session), comp);
@@ -1321,15 +1335,21 @@ export class BarChat extends Component implements ProgressReporter {
       for (const w of s.warnings) live.warnings.createDiv({ cls: "gstack-bar2-msg-status gstack-bar2-msg-warning", text: `⚠ ${w}` });
       live.warnCount = s.warnings.length;
     }
-    const toolSig = s.toolCalls.map((t) => `${t.id}:${t.done ? 1 : 0}`).join(",");
+    // Tool calls and CLI activity rows (A14) redraw only when they change.
+    const lastActivity = s.activity[s.activity.length - 1];
+    const toolSig =
+      s.toolCalls.map((t) => `${t.id}:${t.done ? 1 : 0}`).join(",") + `|${s.activity.length}:${lastActivity?.time ?? 0}`;
     if (toolSig !== live.toolSig) {
       live.tools.empty();
       if (s.toolCalls.length > 0) renderToolCallDetails(live.tools, s.toolCalls);
+      renderActivityRows(live.tools, s.activity);
       live.toolSig = toolSig;
     }
     const visible = stripAsksForStreaming(s.text);
     live.text.classList.toggle("gstack-bar2-agent-text", s.agent);
     if (s.label === COMPACT_LABEL) live.status.textContent = "Compacting older messages…";
+    // A10: an API retry shows until new reply text arrives.
+    else if (s.retry && s.text.length === s.retry.textLength) live.status.textContent = retryStatus(s.retry.attempt);
     else if (s.phase === "preparing" && !visible) live.status.textContent = s.label.startsWith("/") ? `Preparing ${s.label}…` : "Gathering note context…";
     else live.status.textContent = "";
     live.status.classList.toggle("gstack-hidden", !live.status.textContent);
@@ -1536,9 +1556,21 @@ export class BarChat extends Component implements ProgressReporter {
     refresh.addEventListener("click", () => void this.refreshPreview());
 
     const rt = this.chipRuntime();
-    const model = rt.model || "default model";
-    el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-model-chip", text: `${rt.provider} · ${model}` }).title =
-      `Provider and model for the next message${rt.overridden ? " (set by the skill)" : ""}\n${priceTooltip(rt.provider, rt.model)}`;
+    // A CLI reports the model it really used and how the run was billed (A2,
+    // A22). Shown when the last run used the same provider and model setting.
+    const lastRun = runInfoFor(this.currentSessionId);
+    const cli = lastRun?.cli && lastRun.provider === rt.provider && lastRun.model === (rt.model || "default") ? lastRun.cli : undefined;
+    const model = cli?.model || rt.model || "default model";
+    const modelChip = el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-model-chip", text: `${rt.provider} · ${model}` });
+    const badge = billingBadge(cli?.billing);
+    if (badge) {
+      modelChip.createSpan({ cls: "gstack-bar2-billing-badge", text: badge }).setAttribute("data-billing", cli?.billing ?? "");
+    }
+    modelChip.title =
+      `Provider and model for the next message${rt.overridden ? " (set by the skill)" : ""}` +
+      (cli?.model && cli.model !== rt.model ? `\nThe CLI reported using ${cli.model}.` : "") +
+      (badge ? `\nThe last reply was billed to ${badge === "subscription" ? "your CLI login (subscription)" : "an API key"}.` : "") +
+      `\n${priceTooltip(rt.provider, rt.model)}`;
 
     const session = this.currentSession();
     if (session?.agentSkillName) el.createSpan({ cls: "gstack-bar2-chip gstack-bar2-skill-chip", text: `agent /${session.agentSkillName}` });

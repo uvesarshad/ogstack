@@ -1,5 +1,6 @@
 import type { ToolCall } from "../chat-store";
 import type { UsageInfo } from "../providers/provider-interface";
+import type { CliActivity, CliRunInfo } from "../providers/cli/types";
 import type { ContextReport } from "./context-report";
 import type { ToolMeta } from "./tool-details";
 
@@ -24,7 +25,16 @@ export interface TurnSnapshot {
   context?: ContextReport;
   /** Token usage reported so far. */
   usage?: UsageInfo | null;
+  /** CLI providers: visible steps so far (tool calls, refusals, retries…), newest last, capped. Never saved to the chat file. */
+  activity: CliActivity[];
+  /** CLI providers: what the CLI reported about the run (model, billing, session id…), merged across reports. */
+  runInfo?: CliRunInfo;
+  /** CLI providers: the latest API retry, and how much reply text existed when it happened (the status line shows it until new text arrives). */
+  retry?: { attempt: number; textLength: number };
 }
+
+/** Most activity rows a turn keeps (oldest dropped first). */
+export const MAX_TURN_ACTIVITY = 50;
 
 export type StopReason = "user" | "unload";
 
@@ -36,7 +46,7 @@ export class TurnJob {
   private listeners = new Set<(s: TurnSnapshot) => void>();
 
   constructor(sessionId: string, label: string) {
-    this.snapshot = { sessionId, label, phase: "preparing", text: "", toolCalls: [], warnings: [], agent: false };
+    this.snapshot = { sessionId, label, phase: "preparing", text: "", toolCalls: [], warnings: [], agent: false, activity: [] };
   }
 
   get signal(): AbortSignal {
@@ -59,6 +69,23 @@ export class TurnJob {
         /* a broken listener must not kill the turn */
       }
     }
+  }
+
+  /** Record one CLI activity item (capped at MAX_TURN_ACTIVITY). A "retry" also updates the retry status. */
+  addActivity(a: CliActivity): void {
+    const activity = [...this.snapshot.activity, a].slice(-MAX_TURN_ACTIVITY);
+    if (a.type === "retry") {
+      const attempt = (this.snapshot.retry?.attempt ?? 0) + 1;
+      this.update({ activity, retry: { attempt, textLength: this.snapshot.text.length } });
+    } else {
+      this.update({ activity });
+    }
+  }
+
+  /** Merge a CLI run report into the snapshot (later reports win per field). */
+  addRunInfo(info: CliRunInfo): void {
+    const merged: CliRunInfo = { ...(this.snapshot.runInfo ?? {}), ...stripUndefined(info) } as CliRunInfo;
+    this.update({ runInfo: merged });
   }
 
   warn(message: string): void {
@@ -126,6 +153,14 @@ export class TurnRegistry {
       }
     }
   }
+}
+
+function stripUndefined<T extends object>(o: T): Partial<T> {
+  const out: Partial<T> = {};
+  for (const [k, v] of Object.entries(o) as Array<[keyof T, T[keyof T]]>) {
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
 }
 
 const registries = new WeakMap<object, TurnRegistry>();

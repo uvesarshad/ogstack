@@ -139,6 +139,47 @@ describe("scoutContext", () => {
     expect(onFailure).toHaveBeenCalledTimes(1);
   });
 
+  describe("CLI scouts (A15)", () => {
+    const hangs = () =>
+      providerOf(async function* (req) {
+        await new Promise<void>((_, reject) => req.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+        yield "never";
+      });
+
+    it("skips a scout that only inherits a CLI main provider with no ranking model", async () => {
+      const ctx = makeVaultCtx();
+      const settings = { ...DEFAULT_SETTINGS, provider: "claude-cli" as const, scoutProvider: "inherit" as const, scoutModel: "" };
+      expect(await scoutContext(ctx.candidates, ctx, new App(), settings)).toBeNull();
+      expect(getScoutProvider).not.toHaveBeenCalled();
+    });
+
+    it("runs a CLI the user picked as scout provider even with a blank model, passing the config folder", async () => {
+      getScoutProvider.mockReturnValue(replyWith(JSON.stringify([{ path: "notes/a.md", score: 0.9, annotation: "x" }])));
+      const ctx = makeVaultCtx();
+      const app = new App();
+      (app.vault as unknown as { configDir: string }).configDir = ".cfg";
+      const settings = { ...DEFAULT_SETTINGS, provider: "openai" as const, scoutProvider: "claude-cli" as const, scoutModel: "" };
+      const res = await scoutContext(ctx.candidates, ctx, app, settings);
+      expect(res).toHaveLength(1);
+      expect(getScoutProvider.mock.calls[0][2]).toBe(".cfg");
+    });
+
+    it("gives a CLI scout 30 s instead of 8 s", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      getScoutProvider.mockReturnValue(hangs());
+      const onFailure = vi.fn();
+      const ctx = makeVaultCtx();
+      const settings = { ...DEFAULT_SETTINGS, provider: "claude-cli" as const, scoutProvider: "inherit" as const, scoutModel: "haiku" };
+      const p = scoutContext(ctx.candidates, ctx, new App(), settings, { onFailure });
+      await vi.advanceTimersByTimeAsync(8_001);
+      expect(onFailure).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(22_000);
+      expect(await p).toBeNull();
+      expect(onFailure).toHaveBeenCalledTimes(1);
+      expect(onFailure.mock.calls[0][0]).toMatch(/timed out after 30s/);
+    });
+  });
+
   it("a caller abort cancels the request silently (not a failure)", async () => {
     let seenSignal: AbortSignal | undefined;
     getScoutProvider.mockReturnValue(

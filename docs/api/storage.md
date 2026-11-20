@@ -3,7 +3,7 @@
 > Scope: Persistent Markdown-sidecar storage, frontmatter syntax, message delimiters, and migrations.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 ogstack stores user conversation histories entirely inside the active Obsidian vault, using a localized markdown-sidecar system managed by ChatStore. Instead of serializing chats into a single massive JSON file or external database, each chat session is written as an individual markdown file. This ensures rapid loading, search visibility, and seamless synchronization.
@@ -27,6 +27,7 @@ The file starts and ends with triple hyphens, containing:
 - pinned: Optional, written as "true" only when pinned.
 - followNote: Optional "true" or "false"; absent means the default behaviour of the caller.
 - orphaned: Optional, written as "true" when the linked note was deleted (see Note Rename and Delete).
+- cliSession: Optional Claude CLI session the chat continues (audit A7), stored as a quoted JSON object string: {kind, id, count, hash, ctxHash?}. kind is the CLI (claude-cli today), id the CLI's session id, count and hash describe the replayed history (roles and content, plus the skill prompt and turn mode) that session already holds, ctxHash the note context it last saw. Written with the assistant message of an ok or partial CLI turn (ChatStore.addMessage extra.cliSession; null clears) or by ChatStore.setCliSession(id, value | undefined). A malformed value or an unknown kind is ignored on read (the chat then starts a fresh CLI session). See docs/architecture/data-flow.md (CLI sessions).
 
 All of the optional fields above are omitted when unset, so older files and older plugin builds still parse. The notePath value __ogstack_scratch__ (exported as SCRATCH_NOTE_PATH from chat-store.ts) marks a chat with no note.
 
@@ -50,7 +51,7 @@ AGENT NOTE: Build provider history through getMessagesForReplay, not session.mes
 ## Outside Changes and Write Safety
 - Per-session write queue: writes for one chat run one at a time, each serialising the newest in-memory state when it runs. A failed write rejects its caller but never blocks later ones.
 - Before every write the store compares the file with what it last wrote or read (mtime as a fast path when the adapter has stat, content comparison as the authority). If the file changed outside:
-  - normal write: the disk version is parsed and merged (union of messages matched by role and timestamp, local wins on the same message, metadata from the newer updatedAt) and the merged result is written. Nothing from another device is dropped.
+  - normal write: the disk version is parsed and merged (union of messages matched by role and timestamp, local wins on the same message, metadata from the newer updatedAt) and the merged result is written. Nothing from another device is dropped. cliSession follows the metadata side, but is dropped when the merge added messages that side did not have (it no longer describes the history).
   - replaceSessionMessages (deliberate rewrite) or an unreadable file: the disk version is saved as backups/<file>.<timestamp>.conflict.md and then overwritten.
 - Watcher: registerChatStoreEvents(plugin) (exported) registers vault create, modify, delete and rename listeners through plugin.registerEvent. Chat file events call ChatStore.reloadFromDisk(path) (single file; the echo of our own write is ignored; the session object is updated in place) or reloadFromDisk() (full rescan). Rescans never drop a session with a write in flight. The backups folder is ignored. The same helper routes note renames, deletes and creates to the note handlers below.
 - Duplicate ids (sync conflict copies): all files with one id are merged into one session. The winner file (newest updatedAt, then most messages, then path order) receives later writes; the other files are left untouched.

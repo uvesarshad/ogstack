@@ -1,6 +1,7 @@
 import type { VaultContext } from "../context-builder";
 import type { MentionResult } from "../mention-resolver";
 import type { UsageInfo } from "../providers/provider-interface";
+import type { CliRunInfo } from "../providers/cli/types";
 import { costLabel } from "./pricing";
 
 // What a turn actually sent (audit A31/A32/A24): the open note, the linked
@@ -48,6 +49,8 @@ export interface RunInfo {
   runCap?: number;
   /** The run stopped because it reached the per-run token cap. */
   capHit?: boolean;
+  /** CLI providers: what the CLI reported (model it used, billing, version…). */
+  cli?: CliRunInfo;
 }
 
 function title(path: string): string {

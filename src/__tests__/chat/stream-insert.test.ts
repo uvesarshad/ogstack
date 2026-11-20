@@ -51,6 +51,12 @@ vi.mock("../../providers/provider-interface", async (importOriginal) => {
         return h.script(req);
       },
     })),
+    getProviderFor: vi.fn(() => ({
+      stream: (req: LLMRequest) => {
+        h.calls.push(req);
+        return h.script(req);
+      },
+    })),
   };
 });
 
