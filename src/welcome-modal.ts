@@ -1,5 +1,7 @@
 import { App, Modal, Platform } from "obsidian";
-import { isCloudProvider } from "./credentials";
+import { cloudVendorFor, isCliProvider, isCloudProvider } from "./credentials";
+import { CLI_LABELS } from "./providers/cli/binary";
+import type { CliKind } from "./providers/cli/types";
 import type GStackPlugin from "./main";
 import type { GStackSettings } from "./settings";
 
@@ -79,7 +81,7 @@ export class WelcomeModal extends Modal {
       {
         heading: "Getting started",
         items: [
-          "Open Settings → ogstack, pick a provider and paste its API key. Ollama and the CLI providers need no key.",
+          "Open Settings → ogstack, pick a provider and paste its API key. Ollama needs no key. A CLI provider (Claude Code, Codex, Gemini) uses the program you already installed and its own sign-in: click Check there to see if it is ready.",
           `Open any note, then run the command “ogstack: Show AI bar” (hotkey: ${hotkey}; change it in Settings → Hotkeys).`,
           "Type / to pick a skill, or ask anything in free text.",
         ],
@@ -199,7 +201,15 @@ export class InstallSkillsModal extends Modal {
   }
 }
 
-// ── Cloud disclosure (audit A32) ──────────────────────────────────
+// ── Cloud disclosure (audit A32, A8) ──────────────────────────────
+
+// What ogstack can and cannot keep out of a CLI's reach (see docs/api/cli-providers.md).
+export function cliPrivacyNote(kind: CliKind): string {
+  if (kind === "claude-cli") {
+    return "Notes in excluded folders are never sent by ogstack, and Claude Code is blocked from reading them itself. The per-note private marker can't be enforced inside the CLI.";
+  }
+  return `Notes in excluded folders are never sent by ogstack, but ${CLI_LABELS[kind]} has its own file tools: ogstack can't stop it reading any file in your vault${kind === "codex-cli" ? " (Codex can also read outside it)" : ""}.`;
+}
 
 export interface CloudDisclosurePlugin {
   app: App;
@@ -218,12 +228,22 @@ export class CloudDisclosureModal extends Modal {
     const { contentEl } = this;
     contentEl.addClass("gstack-welcome");
     contentEl.createEl("h2", { text: "Your notes are sent to a cloud provider" });
-    contentEl.createEl("p", {
-      text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${this.providerName}, using your own API key. This leaves your computer.`,
-    });
-    contentEl.createEl("p", {
-      text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings → ogstack → Privacy. Ollama and the CLI providers do not use these cloud APIs.",
-    });
+    const vendor = cloudVendorFor(this.providerName) ?? this.providerName;
+    if (isCliProvider(this.providerName)) {
+      const label = CLI_LABELS[this.providerName as CliKind];
+      contentEl.createEl("p", {
+        text: `To answer, ogstack passes the text of your open note, the notes it links to, and short previews used for ranking to the ${label} installed on your computer. The CLI sends them to ${vendor}, using the account it is signed in to. This leaves your computer, and the CLI's own terms and usage limits apply.`,
+      });
+      contentEl.createEl("p", { text: cliPrivacyNote(this.providerName as CliKind) });
+      contentEl.createEl("p", { text: "Ollama does not send notes to a cloud service." });
+    } else {
+      contentEl.createEl("p", {
+        text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${vendor}, using your own API key. This leaves your computer.`,
+      });
+      contentEl.createEl("p", {
+        text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings → ogstack → Privacy. Ollama does not use these cloud APIs.",
+      });
+    }
     const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
     const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
     cancel.addEventListener("click", () => this.decide(false));
@@ -247,12 +267,14 @@ export class CloudDisclosureModal extends Modal {
   }
 }
 
+// The provider whose vendor will receive notes: the main provider, else an
+// explicit ranking provider, when it is a cloud API or a CLI (A8). Null for Ollama.
 function sendsToCloud(settings: GStackSettings): string | null {
-  if (isCloudProvider(settings.provider)) return settings.provider;
+  if (isCloudProvider(settings.provider) || isCliProvider(settings.provider)) return settings.provider;
   if (
     settings.scoutEnabled &&
     settings.scoutProvider !== "inherit" &&
-    isCloudProvider(settings.scoutProvider)
+    (isCloudProvider(settings.scoutProvider) || isCliProvider(settings.scoutProvider))
   ) {
     return settings.scoutProvider;
   }

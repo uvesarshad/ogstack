@@ -2,7 +2,8 @@ import { Notice, Plugin, TFile } from "obsidian";
 import { GETTING_STARTED_NOTE } from "./getting-started";
 import { BarChat } from "./bar-chat";
 import { ChatStore, registerChatStoreEvents } from "./chat-store";
-import { PROVIDER_IDS } from "./credentials";
+import { PROVIDER_IDS, isCliProvider } from "./credentials";
+import type { CliKind } from "./providers/cli/types";
 import { DEFAULT_SETTINGS, GStackSettings, GStackSettingTab, migrateSettings, normalizeLegacyScout } from "./settings";
 import { OgstackSidebarView, SIDEBAR_VIEW_TYPE } from "./sidebar-view";
 import { createSkillLoader, Skill, SkillLoader } from "./skill-loader";
@@ -52,6 +53,9 @@ interface SecretStorageLike {
 }
 
 const SECRET_PREFIX = "ogstack-key-";
+// Per-CLI environment lines (cliEnv) can hold tokens, so with secret storage on they live only there.
+const CLI_ENV_SECRET_PREFIX = "ogstack-cli-env-";
+const CLI_ENV_KINDS = PROVIDER_IDS.filter(isCliProvider) as CliKind[];
 const SAVE_DEBOUNCE_MS = 500;
 const STATUS_FLASH_MS: Record<"done" | "error", number> = { done: 2500, error: 4000 };
 
@@ -410,7 +414,7 @@ export default class GStackPlugin extends Plugin {
   private anySecretStored(): boolean {
     const store = this.secretStorage();
     if (!store) return false;
-    return this.secretSlots().some((slot) => {
+    return this.allSecretSlots().some((slot) => {
       try {
         const v = store.getSecret(slot.id);
         return typeof v === "string" && v !== "";
@@ -442,7 +446,7 @@ export default class GStackPlugin extends Plugin {
   // With the switch on: how many keys could not be stored and so remain in data.json.
   keysLeftInFile(): number {
     if (!this.usesSecretStorage()) return 0;
-    return this.secretSlots().filter((slot) => slot.get() !== "" && !this.secretBacked.has(slot.id)).length;
+    return this.allSecretSlots().filter((slot) => slot.get() !== "" && !this.secretBacked.has(slot.id)).length;
   }
 
   // Turn secure key storage on or off, moving the keys both ways. Nothing is deleted
@@ -459,6 +463,9 @@ export default class GStackPlugin extends Plugin {
       return { ok: true, failed: this.keysLeftInFile() };
     }
     this.settings.keysInSecretStorage = false;
+    // CLI environment lines have no plaintext home: they stay in secret storage (untouched,
+    // restored when it is turned back on) and are dropped from memory so data.json never gets them.
+    if (store) this.settings.cliEnv = {};
     await this.saveSettings();
     let failed = 0;
     if (store) {
@@ -487,6 +494,25 @@ export default class GStackPlugin extends Plugin {
     return slots;
   }
 
+  // The per-CLI environment text (settings.cliEnv) as secret slots.
+  private cliEnvSlots(): Array<{ id: string; get(): string; set(v: string): void }> {
+    const s = this.settings;
+    return CLI_ENV_KINDS.map((kind) => ({
+      id: `${CLI_ENV_SECRET_PREFIX}${kind}`,
+      get: () => s.cliEnv?.[kind] ?? "",
+      set: (v: string) => {
+        const next: Partial<Record<CliKind, string>> = { ...(s.cliEnv ?? {}) };
+        next[kind] = v;
+        s.cliEnv = next;
+      },
+    }));
+  }
+
+  // Every value that may live in secret storage: API keys, the scout key, CLI environment lines.
+  private allSecretSlots(): Array<{ id: string; get(): string; set(v: string): void }> {
+    return [...this.secretSlots(), ...this.cliEnvSlots()];
+  }
+
   // Fill in-memory keys from secret storage. Returns true when keys found in
   // data.json were moved into storage, so the caller should save to scrub the file.
   // `preferMemory` (switching the mode on): a key already in memory wins over an older
@@ -495,7 +521,7 @@ export default class GStackPlugin extends Plugin {
     const store = this.usesSecretStorage() ? this.secretStorage() : null;
     if (!store) return false;
     let migrated = false;
-    for (const slot of this.secretSlots()) {
+    for (const slot of this.allSecretSlots()) {
       try {
         const stored = store.getSecret(slot.id);
         if (typeof stored === "string" && stored !== "" && !(preferMemory && slot.get() !== "" && slot.get() !== stored)) {
@@ -522,8 +548,9 @@ export default class GStackPlugin extends Plugin {
     const store = this.usesSecretStorage() ? this.secretStorage() : null;
     const apiKeys: Record<string, string> = { ...this.settings.apiKeys };
     let scoutApiKey = this.settings.scoutApiKey;
+    const cliEnv: Record<string, string> = { ...(this.settings.cliEnv ?? {}) };
     if (store) {
-      for (const slot of this.secretSlots()) {
+      for (const slot of this.allSecretSlots()) {
         const value = slot.get();
         try {
           if (this.secretCache.get(slot.id) !== value) {
@@ -539,8 +566,12 @@ export default class GStackPlugin extends Plugin {
         if (this.secretBacked.has(`${SECRET_PREFIX}${p}`) && apiKeys[p] !== undefined) apiKeys[p] = "";
       }
       if (this.secretBacked.has(`${SECRET_PREFIX}scout`)) scoutApiKey = "";
+      for (const kind of CLI_ENV_KINDS) {
+        if (this.secretBacked.has(`${CLI_ENV_SECRET_PREFIX}${kind}`)) delete cliEnv[kind];
+      }
     }
     out.apiKeys = apiKeys;
+    out.cliEnv = cliEnv;
     out.scoutApiKey = scoutApiKey;
     if (this.legacyChatSessions) out.chatSessions = this.legacyChatSessions;
     return out;

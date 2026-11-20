@@ -12,6 +12,7 @@ import {
   hasCredentials,
   getCliPath,
   parseCliEnv,
+  cloudVendorFor,
 } from "../credentials";
 import { isLocalOrCliProvider as barIsLocalOrCli } from "../bar-chat";
 import { supportsNativeTools } from "../agent/run-agent";
@@ -109,6 +110,20 @@ describe("hasCredentials", () => {
     const st = s({ provider: "claude", apiKeys: { claude: "k" } });
     expect(hasCredentials(st, "openai")).toBe(false);
     expect(hasCredentials(st, "ollama")).toBe(true);
+  });
+});
+
+describe("cloudVendorFor (A8)", () => {
+  it("names the company that receives notes for cloud and CLI providers, and nobody for Ollama", () => {
+    expect(cloudVendorFor("claude")).toBe("Anthropic");
+    expect(cloudVendorFor("claude-cli")).toBe("Anthropic");
+    expect(cloudVendorFor("openai")).toBe("OpenAI");
+    expect(cloudVendorFor("codex-cli")).toBe("OpenAI");
+    expect(cloudVendorFor("gemini")).toBe("Google");
+    expect(cloudVendorFor("gemini-cli")).toBe("Google");
+    expect(cloudVendorFor("grok")).toBe("xAI");
+    expect(cloudVendorFor("ollama")).toBeNull();
+    expect(cloudVendorFor("nope")).toBeNull();
   });
 });
 

@@ -1,4 +1,6 @@
-import { hasCredentials } from "../credentials";
+import { hasCredentials, isCliProvider } from "../credentials";
+import { getCliStatusCached, peekCliStatus, type CliStatus } from "../providers/cli/status";
+import type { CliKind } from "../providers/cli/types";
 import type { GStackSettings } from "../settings";
 
 // First-run checklist shown in the sidebar instead of a one-shot modal. Every
@@ -25,21 +27,52 @@ export interface OnboardingInput {
   settings: GStackSettings;
   connection: ConnectionState;
   hasChats: boolean;
+  /**
+   * Status of the selected CLI provider (A6): a value to use it, null for "not known yet".
+   * Leave it out to use the cached result of the last free check (see getCliStatusCached).
+   */
+  cliStatus?: CliStatus | null;
+}
+
+// The first step for a CLI provider: installed and not known to be signed out.
+// hasCredentials stays true for CLIs so sending is never blocked; this is guidance only.
+function cliStep(status: CliStatus | null): Pick<OnboardingStep, "title" | "hint" | "done" | "actionLabel" | "detail"> {
+  const title = "Install and sign in to your CLI";
+  if (!status) {
+    return { title, hint: "Checking whether your CLI is installed and signed in…", done: false, actionLabel: "Open settings" };
+  }
+  if (!status.installed) {
+    return { title, hint: `${status.detail}${status.fix ? ` ${status.fix}` : ""}`, done: false, actionLabel: "Open settings" };
+  }
+  if (status.signedIn === false) {
+    return { title, hint: `Installed${status.version ? ` (${status.version})` : ""}. ${status.detail}${status.fix ? ` ${status.fix}` : ""}`, done: false, actionLabel: "Open settings" };
+  }
+  return {
+    title,
+    hint: `Installed${status.version ? ` (${status.version})` : ""}. ${status.detail}`,
+    done: true,
+    actionLabel: "Open settings",
+    detail: status.billing === "api-key" ? "Heads up: this CLI is billing an API key, not a subscription plan." : undefined,
+  };
 }
 
 export function computeOnboarding(input: OnboardingInput): { steps: OnboardingStep[]; complete: boolean } {
   const { settings, connection, hasChats } = input;
-  const credentials = hasCredentials(settings);
+  const cli = isCliProvider(settings.provider);
+  const cliStatus = cli ? (input.cliStatus !== undefined ? input.cliStatus : peekCliStatus(settings.provider as CliKind, settings)) : null;
+  const credentials = cli ? cliStep(cliStatus).done : hasCredentials(settings);
   // A saved chat proves the provider answered at some point, so it also settles step 2.
   const connected = connection.state === "ok" || hasChats;
   const steps: OnboardingStep[] = [
-    {
-      id: "credentials",
-      title: "Add an API key or pick a local provider",
-      hint: "Paste a key for Claude, OpenAI, Gemini or Grok, or choose Ollama or a CLI provider, in the plugin settings.",
-      done: credentials,
-      actionLabel: "Open settings",
-    },
+    cli
+      ? { id: "credentials", ...cliStep(cliStatus) }
+      : {
+          id: "credentials",
+          title: "Add an API key or pick a local provider",
+          hint: "Paste a key for Claude, OpenAI, Gemini or Grok, or choose Ollama or a CLI provider, in the plugin settings.",
+          done: credentials,
+          actionLabel: "Open settings",
+        },
     {
       id: "connection",
       title: "Test the connection",
@@ -62,7 +95,7 @@ export function computeOnboarding(input: OnboardingInput): { steps: OnboardingSt
 // A cheap fingerprint so the view can re-render only when the checklist changed.
 export function onboardingSignature(input: OnboardingInput): string {
   const { steps } = computeOnboarding(input);
-  return steps.map((s) => `${s.id}:${s.done ? 1 : 0}:${s.detail ?? ""}`).join("|");
+  return steps.map((s) => `${s.id}:${s.done ? 1 : 0}:${s.detail ?? ""}:${s.id === "credentials" ? s.hint : ""}`).join("|");
 }
 
 export interface OnboardingActions {
@@ -72,6 +105,11 @@ export interface OnboardingActions {
 }
 
 export function renderOnboarding(container: HTMLElement, input: OnboardingInput, actions: OnboardingActions): void {
+  // First time a CLI provider's checklist shows: run the free status check in the
+  // background. The view's signature poll picks the result up and re-renders.
+  if (isCliProvider(input.settings.provider) && input.cliStatus === undefined && !peekCliStatus(input.settings.provider as CliKind, input.settings)) {
+    void getCliStatusCached(input.settings.provider as CliKind, input.settings);
+  }
   const { steps, complete } = computeOnboarding(input);
   if (complete) return;
 

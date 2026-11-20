@@ -272,6 +272,70 @@ describe("debounced saves (A70)", () => {
   });
 });
 
+describe("CLI environment lines live in secret storage only", () => {
+  const ENV = "HTTPS_PROXY=http://proxy:3128\nMY_TOKEN=abc123";
+
+  it("moves lines found in data.json into storage and blanks them in the file", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "claude-cli", cliEnv: { "claude-cli": ENV }, keysInSecretStorage: true }, secrets);
+    await h.plugin.flushSettings();
+    expect(secrets.get("ogstack-cli-env-claude-cli")).toBe(ENV);
+    expect(h.plugin.settings.cliEnv["claude-cli"]).toBe(ENV); // still usable in memory
+    const disk = h.disk.current as { cliEnv: Record<string, string> };
+    expect(disk.cliEnv).toEqual({});
+    expect(JSON.stringify(h.disk.current)).not.toContain("abc123");
+  });
+
+  it("saves lines typed while the mode is on to storage, and the next start reads them back", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "codex-cli", keysInSecretStorage: true }, secrets);
+    h.plugin.settings.cliEnv = { ...h.plugin.settings.cliEnv, "codex-cli": ENV };
+    await h.plugin.saveSettings();
+    expect(secrets.get("ogstack-cli-env-codex-cli")).toBe(ENV);
+    expect((h.disk.current as { cliEnv: Record<string, string> }).cliEnv).toEqual({});
+    const again = await startedPlugin(structuredClone(h.disk.current), secrets);
+    expect(again.plugin.settings.cliEnv["codex-cli"]).toBe(ENV);
+  });
+
+  it("is per CLI: other CLIs' lines are untouched", async () => {
+    const secrets = new Map([["ogstack-cli-env-gemini-cli", "A=1"]]);
+    const h = await startedPlugin({ provider: "claude-cli", keysInSecretStorage: true, cliEnv: { "claude-cli": "B=2" } }, secrets);
+    expect(h.plugin.settings.cliEnv).toEqual({ "gemini-cli": "A=1", "claude-cli": "B=2" });
+    await h.plugin.flushSettings();
+    expect(secrets.get("ogstack-cli-env-claude-cli")).toBe("B=2");
+    expect(secrets.get("ogstack-cli-env-gemini-cli")).toBe("A=1");
+  });
+
+  it("turning secret storage on moves the lines in; turning it off drops them from memory but keeps them in storage, never in data.json", async () => {
+    const secrets = new Map<string, string>();
+    const h = await startedPlugin({ provider: "claude-cli", cliEnv: { "claude-cli": ENV } }, secrets);
+    await h.plugin.setKeysInSecretStorage(true);
+    expect(secrets.get("ogstack-cli-env-claude-cli")).toBe(ENV);
+    expect((h.disk.current as { cliEnv: Record<string, string> }).cliEnv).toEqual({});
+
+    await h.plugin.setKeysInSecretStorage(false);
+    expect(h.plugin.settings.cliEnv).toEqual({});
+    expect((h.disk.current as { cliEnv: Record<string, string> }).cliEnv).toEqual({});
+    expect(JSON.stringify(h.disk.current)).not.toContain("abc123");
+    expect(secrets.get("ogstack-cli-env-claude-cli")).toBe(ENV); // kept for when it is turned back on
+
+    await h.plugin.setKeysInSecretStorage(true);
+    expect(h.plugin.settings.cliEnv["claude-cli"]).toBe(ENV);
+  });
+
+  it("counts a line that could not be stored as still sitting in data.json", async () => {
+    const secrets = new Map<string, string>();
+    const h = makeHarness({ provider: "claude-cli", keysInSecretStorage: true, cliEnv: { "claude-cli": ENV } }, secrets);
+    (h.plugin.app as unknown as { secretStorage: { setSecret: () => void } }).secretStorage.setSecret = () => {
+      throw new Error("storage broke");
+    };
+    await h.plugin.onload();
+    await h.plugin.saveSettings();
+    expect(h.plugin.keysLeftInFile()).toBe(1);
+    expect((h.disk.current as { cliEnv: Record<string, string> }).cliEnv).toEqual({ "claude-cli": ENV });
+  });
+});
+
 describe("secret storage (A70)", () => {
   it("moves keys out of data.json when the runtime has secret storage", async () => {
     const secrets = new Map<string, string>();

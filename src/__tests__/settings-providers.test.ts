@@ -3,7 +3,16 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 vi.mock("obsidian", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const fakes = await import("./obsidian-fakes");
-  return { ...actual, Setting: fakes.FakeSetting, PluginSettingTab: fakes.FakePluginSettingTab };
+  // The shared fake has no textarea (the CLI environment box uses one): a chainable stub is enough here.
+  class TextAreaSetting extends fakes.FakeSetting {
+    addTextArea(cb: (t: Record<string, unknown>) => void): this {
+      const ta: Record<string, unknown> = {};
+      for (const m of ["setValue", "setPlaceholder", "setDisabled", "onChange"]) ta[m] = () => ta;
+      cb(ta);
+      return this;
+    }
+  }
+  return { ...actual, Setting: TextAreaSetting, PluginSettingTab: fakes.FakePluginSettingTab };
 });
 
 vi.mock("../providers/provider-interface", () => ({
@@ -31,7 +40,7 @@ import { getProviderFor, getScoutProvider } from "../providers/provider-interfac
 import { listOllamaModels } from "../providers/ollama";
 import { getTransportMode, resetTransportCache } from "../providers/transport";
 import { GStackSettingTab, GStackSettings, migrateSettings, testProviderConnection, testScoutConnection } from "../settings";
-import { contextWindowTokens, modelSuggestions, DEFAULT_MODELS, defaultScoutModel } from "../providers/models";
+import { contextWindowTokens, modelSuggestions, DEFAULT_MODELS, defaultScoutModel, budgetWindowTokens, CLI_PROMPT_OVERHEAD_TOKENS } from "../providers/models";
 import { describeScoutChoice, estimatePrompt } from "../providers/health";
 import { ProviderNetworkError } from "../providers/errors";
 import { FakeSetting } from "./obsidian-fakes";
@@ -112,10 +121,16 @@ describe("model picker (A68)", () => {
     expect(plugin.settings.scoutModel).toBe("gemini-2.0-flash-lite");
   });
 
-  it("offers CLI aliases for CLI providers", () => {
+  it("offers CLI aliases for Claude Code only; Codex and Gemini CLI have no stale hard-coded names (A22)", () => {
     render(makePlugin({ provider: "claude-cli" }));
     expect(optionsOf("Model list")).toEqual(["", "sonnet", "opus", "haiku"]);
     expect(FakeSetting.byName("Model list").dropdowns[0].options[""]).toMatch(/command-line tool/);
+    for (const provider of ["codex-cli", "gemini-cli"] as const) {
+      render(makePlugin({ provider }));
+      expect(optionsOf("Model list")).toEqual([""]);
+      expect(FakeSetting.byName("Model").text[0].placeholder).toBe("CLI default");
+      expect(FakeSetting.byName("Model").desc).toMatch(/CLI's own default/);
+    }
   });
 });
 
@@ -264,7 +279,7 @@ describe("provider health panel: transport mode", () => {
     render(makePlugin({ provider: "ollama", ollamaHost: "http://box:11434" }));
     expect(vi.mocked(getTransportMode).mock.calls.some(([u]) => u === "http://box:11434")).toBe(true);
     render(makePlugin({ provider: "claude-cli" }));
-    expect(FakeSetting.byName("Claude Code CLI (subscription)").desc).not.toContain("Connection:");
+    expect(FakeSetting.byName("Claude Code CLI").desc).not.toContain("Connection:");
   });
 });
 
@@ -278,11 +293,20 @@ describe("health helpers", () => {
     expect(estimatePrompt(migrateSettings({ provider: "claude" })).level).toBe("ok");
   });
 
-  it("estimatePrompt copes with an unknown window", () => {
+  it("estimatePrompt plans an unknown model against the budget window and says so", () => {
     const est = estimatePrompt(migrateSettings({ provider: "openai", models: { openai: "some-new-model" } }));
-    expect(est.windowTokens).toBeNull();
-    expect(est.percent).toBeNull();
-    expect(est.text).toMatch(/unknown/);
+    expect(est.windowTokens).toBe(budgetWindowTokens("openai", "some-new-model"));
+    expect(est.windowKnown).toBe(false);
+    expect(est.text).toMatch(/isn't known/);
+  });
+
+  it("estimatePrompt uses the budget window and counts the CLI's own prompt for CLI providers (A17)", () => {
+    const est = estimatePrompt(migrateSettings({ provider: "gemini-cli", maxTokens: 6000 }));
+    expect(est.windowTokens).toBe(budgetWindowTokens("gemini-cli", ""));
+    expect(est.promptTokens).toBeGreaterThanOrEqual(6000 + CLI_PROMPT_OVERHEAD_TOKENS);
+    expect(est.text).toContain("the CLI's own prompt 25,000");
+    const api = estimatePrompt(migrateSettings({ provider: "gemini", maxTokens: 6000 }));
+    expect(api.text).not.toContain("the CLI's own prompt");
   });
 
   it("describeScoutChoice covers inherit, explicit and unknown providers", () => {
@@ -377,7 +401,7 @@ describe("mobile gating of CLI providers", () => {
     const opts = FakeSetting.byName("AI provider").dropdowns[0].options;
     expect(opts["claude-cli"]).toMatch(/desktop only/);
     expect(FakeSetting.byName("CLI binary path").settingEl.classList.contains("gstack-hidden")).toBe(true);
-    expect(FakeSetting.byName("Claude Code CLI (subscription)").desc).toMatch(/Not available on mobile/);
+    expect(FakeSetting.byName("Claude Code CLI").desc).toMatch(/Not available on mobile/);
   });
 
   it("shows everything on desktop with no note", () => {

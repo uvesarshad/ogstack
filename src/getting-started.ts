@@ -21,9 +21,9 @@ Open **Settings → ogstack** and pick a provider:
 | **Gemini** | Free tier | Generous free tier. [Get key](https://aistudio.google.com/apikey) |
 | **xAI / Grok** | Paid API | Grok models. [Get key](https://console.x.ai/) |
 | **Ollama** | Free, local | Privacy-first. Runs models on your machine. No key needed. |
-| **Claude CLI / Codex CLI** | Subscription | Uses your existing Claude Code or Codex CLI login. No API key. |
+| **Claude Code / Codex / Gemini CLI** | Your CLI's account | Uses the program you already installed and the account it is signed in to; its own terms and usage limits apply. No API key in ogstack. In Settings, click **Check** to see if it is installed and signed in. |
 
-Paste the key, pick your model (defaults are sensible), press **Test connection**, and you're done. Each provider keeps its own key and model, so switching providers never sends one vendor's key to another.
+For an API provider, paste the key, pick your model (defaults are sensible), press **Test connection**, and you're done. Each provider keeps its own key and model, so switching providers never sends one vendor's key to another.
 
 ---
 
@@ -132,7 +132,7 @@ Click **Save to note** in the toolbar to dump the entire transcript into the bou
 - \`_agent/chats/\` — saved chat sessions (one file per session)
 - \`plugins/ogstack/data.json\` inside your vault's config folder — your settings (and API keys, unless your Obsidian version keeps them in its secret storage)
 
-> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. List folders to keep out under **Settings → ogstack → Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext in the plugin's \`data.json\` file (inside your vault's config folder); third-party sync (Git, Dropbox, iCloud) WILL carry that file — exclude it if you sync your vault to a public location.
+> **Privacy note:** with a cloud provider (Claude, OpenAI, Gemini, Grok) the text of your open note and its linked notes is sent to that provider. A CLI provider passes it to the CLI you installed, which sends it to its company (Anthropic, OpenAI or Google); Codex and Gemini CLI can also read other files in your vault with their own tools. List folders to keep out under **Settings → ogstack → Privacy**, or add \`private: true\` to a note's frontmatter. On Obsidian versions without secret storage, API keys are stored in plaintext in the plugin's \`data.json\` file (inside your vault's config folder); third-party sync (Git, Dropbox, iCloud) WILL carry that file — exclude it if you sync your vault to a public location.
 
 ---
 
