@@ -10,6 +10,7 @@ ogstack builds its UI from native DOM nodes and Obsidian's UI classes (`Modal`, 
 
 ## Modal Dialogs
 All modals extend Obsidian's `Modal`.
+- Text: the welcome screen, install confirmation, cloud disclosure, sidebar first-run checklist and the CLI parts of the settings tab take their text from the translation catalogues through `t()` (English and German; see docs/ui/i18n.md). New user-visible text on those surfaces goes into `src/i18n/en.ts` and `de.ts`, not inline.
 - WelcomeModal (src/welcome-modal.ts): first-run screen with provider setup, the real command names and the current hotkey (read from Obsidian), skills and sidebar tips. Buttons: Open settings, Install gstack skills (optional), Get started. Any way of closing it (button, Esc, X) marks the welcome as seen in the settings object.
 - InstallSkillsModal (src/welcome-modal.ts): confirmation for the optional gstack install. Renders `source` (which carries the pinned commit and verification summary), target folder, every skill name and the skipped count. Cancel or closing is a decline.
 - CloudDisclosureModal (src/welcome-modal.ts), via `ensureCloudDisclosure(plugin)`: shown once before notes are sent to a cloud provider or a CLI provider (the provider that will really run, which may be a skill's override, or the ranking provider). It names the company that receives the notes (`cloudVendorFor`: Anthropic, OpenAI, Google, xAI); for a CLI it says the CLI sends them on using the account it is signed in to, that the CLI's own terms and usage limits apply, and what the privacy exclusions can and cannot cover for that CLI. Ollama never triggers it. Accepting sets `cloudDisclosureAccepted`; declining or closing returns false. Concurrent callers share one dialog.
@@ -52,3 +53,4 @@ AGENT UPDATE: update docs/ui/component-library.md when modals, settings sections
 - docs/ui/layout-system.md — Leaves and view layout.
 - docs/ui/theming.md — Styles and stylesheets.
 - docs/modules/ui-system.md — BarChat behaviour in depth.
+- docs/ui/i18n.md — Translation catalogues, `t()`, adding a string or language.

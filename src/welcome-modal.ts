@@ -2,6 +2,7 @@ import { App, Modal, Platform } from "obsidian";
 import { cloudVendorFor, isCliProvider, isCloudProvider } from "./credentials";
 import { CLI_LABELS } from "./providers/cli/binary";
 import type { CliKind } from "./providers/cli/types";
+import { t } from "./i18n";
 import type GStackPlugin from "./main";
 import type { GStackSettings } from "./settings";
 
@@ -40,7 +41,7 @@ export function getBarHotkeyLabel(app: App, pluginId: string): string {
     const id = `${pluginId}:${SHOW_BAR_COMMAND}`;
     const list = mgr?.getHotkeys?.(id) ?? mgr?.getDefaultHotkeys?.(id);
     if (list && list.length > 0) return list.map(formatHotkey).join(" or ");
-    if (list && list.length === 0) return "not set — assign one in Settings → Hotkeys";
+    if (list && list.length === 0) return t("welcome.hotkeyNotSet");
   } catch {
     // fall through to the default label
   }
@@ -71,44 +72,32 @@ export class WelcomeModal extends Modal {
     const hotkey = getBarHotkeyLabel(this.app, this.plugin.manifest.id);
 
     contentEl.createDiv({ text: "✦", cls: "gstack-welcome-icon" });
-    contentEl.createEl("h2", { text: "Welcome to ogstack" });
+    contentEl.createEl("h2", { text: t("welcome.title") });
     contentEl.createEl("p", {
-      text: "Vault-aware AI skills for Obsidian. Your linked notes become the context automatically.",
+      text: t("welcome.subtitle"),
       cls: "gstack-welcome-sub",
     });
 
     const sections: Array<{ heading: string; items: string[] }> = [
       {
-        heading: "Getting started",
+        heading: t("welcome.gettingStarted.heading"),
         items: [
-          "Open Settings → ogstack, pick a provider and paste its API key. Ollama needs no key. A CLI provider (Claude Code, Codex, Gemini) uses the program you already installed and its own sign-in: click Check there to see if it is ready.",
-          `Open any note, then run the command “ogstack: Show AI bar” (hotkey: ${hotkey}; change it in Settings → Hotkeys).`,
-          "Type / to pick a skill, or ask anything in free text.",
+          t("welcome.gettingStarted.provider"),
+          t("welcome.gettingStarted.bar", { hotkey }),
+          t("welcome.gettingStarted.skill"),
         ],
       },
       {
-        heading: "Skills",
-        items: [
-          "Built-in skills: /research, /plan, /campaign, /outline and /review.",
-          "In the command palette, skills appear as “ogstack: gs: <name>”. Type gs: to list them.",
-          "Optional: install a pinned set of community gstack skills with the button below.",
-        ],
+        heading: t("welcome.skills.heading"),
+        items: [t("welcome.skills.builtin"), t("welcome.skills.palette"), t("welcome.skills.install")],
       },
       {
-        heading: "Chat sidebar",
-        items: [
-          "Click the wand icon in the left ribbon to open the chat panel.",
-          "Type @ to reference a specific note and pull its content into context.",
-          "Chat history is saved per note — come back anytime.",
-        ],
+        heading: t("welcome.sidebar.heading"),
+        items: [t("welcome.sidebar.open"), t("welcome.sidebar.mention"), t("welcome.sidebar.history")],
       },
       {
-        heading: "Custom skills",
-        items: [
-          "Drop a SKILL.md file into _agent/your-skill/ inside your vault (or use the flat form _agent/your-skill.md).",
-          "It registers as a live command within 2 seconds — no restart needed.",
-          "Or import skills from a GitHub repo via the command “ogstack: Import skill from GitHub”.",
-        ],
+        heading: t("welcome.custom.heading"),
+        items: [t("welcome.custom.drop"), t("welcome.custom.live"), t("welcome.custom.import")],
       },
     ];
 
@@ -122,20 +111,20 @@ export class WelcomeModal extends Modal {
 
     const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
 
-    const settingsBtn = footer.createEl("button", { text: "Open settings", cls: "gstack-welcome-btn" });
+    const settingsBtn = footer.createEl("button", { text: t("common.openSettings"), cls: "gstack-welcome-btn" });
     settingsBtn.addEventListener("click", () => {
       openPluginSettings(this.app, this.plugin.manifest.id);
     });
 
     const installBtn = footer.createEl("button", {
-      text: "Install gstack skills (optional)",
+      text: t("welcome.installSkills"),
       cls: "gstack-welcome-btn",
     });
     installBtn.addEventListener("click", () => {
       void this.plugin.installGstackSkills();
     });
 
-    const btn = footer.createEl("button", { text: "Get started", cls: "gstack-welcome-btn mod-cta" });
+    const btn = footer.createEl("button", { text: t("welcome.getStarted"), cls: "gstack-welcome-btn mod-cta" });
     btn.addEventListener("click", () => this.close());
   }
 
@@ -166,22 +155,24 @@ export class InstallSkillsModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.addClass("gstack-welcome");
-    contentEl.createEl("h2", { text: "Install gstack skills?" });
+    contentEl.createEl("h2", { text: t("install.title") });
     contentEl.createEl("p", {
-      text: `This downloads ${this.preview.names.length} skill file(s) from ${this.preview.source} into ${this.preview.folder}/. Skills are prompts written by a third party: read them before you run them, and note that skills which opt in to agent tools can act on your vault.`,
+      text: t("install.body", { count: this.preview.names.length, source: this.preview.source, folder: this.preview.folder }),
     });
     if (this.preview.skippedCount > 0) {
       contentEl.createEl("p", {
-        text: `${this.preview.skippedCount} entr${this.preview.skippedCount === 1 ? "y was" : "ies were"} left out (too large or over the limit).`,
+        text: t(this.preview.skippedCount === 1 ? "install.skipped.one" : "install.skipped.other", {
+          count: this.preview.skippedCount,
+        }),
       });
     }
     const ul = contentEl.createEl("ul", { cls: "gstack-welcome-list" });
     for (const n of this.preview.names) ul.createEl("li", { text: n });
 
     const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    const cancel = footer.createEl("button", { text: t("common.cancel"), cls: "gstack-welcome-btn" });
     cancel.addEventListener("click", () => this.decide(false));
-    const ok = footer.createEl("button", { text: "Install", cls: "gstack-welcome-btn mod-cta" });
+    const ok = footer.createEl("button", { text: t("install.confirm"), cls: "gstack-welcome-btn mod-cta" });
     ok.addEventListener("click", () => this.decide(true));
   }
 
@@ -205,10 +196,8 @@ export class InstallSkillsModal extends Modal {
 
 // What ogstack can and cannot keep out of a CLI's reach (see docs/api/cli-providers.md).
 export function cliPrivacyNote(kind: CliKind): string {
-  if (kind === "claude-cli") {
-    return "Notes in excluded folders are never sent by ogstack, and Claude Code is blocked from reading them itself. The per-note private marker can't be enforced inside the CLI.";
-  }
-  return `Notes in excluded folders are never sent by ogstack, but ${CLI_LABELS[kind]} has its own file tools: ogstack can't stop it reading any file in your vault${kind === "codex-cli" ? " (Codex can also read outside it)" : ""}.`;
+  if (kind === "claude-cli") return t("disclosure.cli.privacyClaude");
+  return t(kind === "codex-cli" ? "disclosure.cli.privacyCodex" : "disclosure.cli.privacyOther", { label: CLI_LABELS[kind] });
 }
 
 export interface CloudDisclosurePlugin {
@@ -227,27 +216,27 @@ export class CloudDisclosureModal extends Modal {
   onOpen(): void {
     const { contentEl } = this;
     contentEl.addClass("gstack-welcome");
-    contentEl.createEl("h2", { text: "Your notes are sent to a cloud provider" });
+    contentEl.createEl("h2", { text: t("disclosure.title") });
     const vendor = cloudVendorFor(this.providerName) ?? this.providerName;
     if (isCliProvider(this.providerName)) {
       const label = CLI_LABELS[this.providerName as CliKind];
       contentEl.createEl("p", {
-        text: `To answer, ogstack passes the text of your open note, the notes it links to, and short previews used for ranking to the ${label} installed on your computer. The CLI sends them to ${vendor}, using the account it is signed in to. This leaves your computer, and the CLI's own terms and usage limits apply.`,
+        text: t("disclosure.cli.body", { label, vendor }),
       });
       contentEl.createEl("p", { text: cliPrivacyNote(this.providerName as CliKind) });
-      contentEl.createEl("p", { text: "Ollama does not send notes to a cloud service." });
+      contentEl.createEl("p", { text: t("disclosure.cli.ollama") });
     } else {
       contentEl.createEl("p", {
-        text: `To answer, ogstack sends the text of your open note, the notes it links to, and short previews used for ranking to ${vendor}, using your own API key. This leaves your computer.`,
+        text: t("disclosure.api.body", { vendor }),
       });
       contentEl.createEl("p", {
-        text: "Notes in excluded folders, or marked private in their frontmatter, are never sent. Set both under Settings → ogstack → Privacy. Ollama does not use these cloud APIs.",
+        text: t("disclosure.api.privacy"),
       });
     }
     const footer = contentEl.createDiv({ cls: "gstack-welcome-footer" });
-    const cancel = footer.createEl("button", { text: "Cancel", cls: "gstack-welcome-btn" });
+    const cancel = footer.createEl("button", { text: t("common.cancel"), cls: "gstack-welcome-btn" });
     cancel.addEventListener("click", () => this.decide(false));
-    const ok = footer.createEl("button", { text: "I understand, continue", cls: "gstack-welcome-btn mod-cta" });
+    const ok = footer.createEl("button", { text: t("disclosure.continue"), cls: "gstack-welcome-btn mod-cta" });
     ok.addEventListener("click", () => this.decide(true));
   }
 
