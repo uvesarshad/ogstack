@@ -6,6 +6,8 @@
 // those shapes so existing call sites keep working until they adopt
 // describeProviderError().
 
+import { CliError } from "./cli/errors";
+
 /** Non-2xx HTTP response, or `status: 0` when the server could not be reached. */
 export class ProviderHttpError extends Error {
   readonly status: number;
@@ -107,8 +109,19 @@ function snippet(body: string): string {
   return t ? `: ${t.slice(0, 200)}` : ".";
 }
 
-/** Short, plain-language explanation of any error thrown by a provider. */
+/**
+ * Short, plain-language explanation of any error thrown by a provider.
+ * A CliError's body is already plain language (built by describeCliError),
+ * so it is used as-is, with its fix hint appended when the body lacks it;
+ * it must not fall into the `status` branch (its status is always 0).
+ */
 export function describeProviderError(err: unknown): string {
+  if (err instanceof CliError) {
+    const body = err.body.trim();
+    const hint = err.hint?.trim();
+    if (!body) return hint || "The CLI reported an error.";
+    return hint && !body.includes(hint) ? `${body} ${hint}` : body;
+  }
   if (err instanceof ProviderTimeoutError) {
     return err.kind === "idle"
       ? `The provider stopped responding (nothing received for ${seconds(err.ms)}). Try again, or pick a faster model.`
