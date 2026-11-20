@@ -38,6 +38,16 @@ follow this style.
    ```
    `npm run build` emits `main.js`, `manifest.json` and `styles.css` to the
    repo root: the three files BRAT and the community store look for.
+   **CLI check (opt-in, on your own machine, never in CI):** re-run
+   `npm run smoke:cli` on each new Claude Code, Codex or Gemini CLI release, and
+   before any release that touches `src/providers/cli/`. It runs one short
+   read-only turn per installed CLI and aborts a second run, so it spends a few
+   requests of your own accounts. It must print `ok` for flags, reply and kill
+   for every CLI, and the billing column must say `subscription`; any warning
+   means stop and look (a renamed flag, a changed default such as `--bare`, or an
+   API key in your environment). Minimum tested versions: Claude Code 2.1.329,
+   Codex 0.169.0 (Gemini CLI: not yet run live). Raise the numbers here and in
+   docs/infra/testing.md only after a passing run on the newer version.
 4. **Commit and tag**:
    ```
    git add -A
@@ -50,6 +60,10 @@ follow this style.
    `styles.css`, and publishes a GitHub Release titled `X.Y.Z` whose body is the
    `## [X.Y.Z]` section of the changelog and whose assets are the three files
    (as separate binary assets, not a zip). Check the Release page afterwards.
+   The regular CI (`.github/workflows/ci.yml`) also runs the real-process CLI tests on
+   macOS and Windows against a fake CLI, `npm audit --omit=dev`, and the accessibility
+   checks; CodeQL runs from its own workflow. Make sure the latest run on `main` is green
+   before tagging.
 
 If a release run fails the sync check, fix the files, delete the tag locally
 and on origin, and tag again.
@@ -115,3 +129,37 @@ Pre-submission checklist (Obsidian's [plugin guidelines](https://docs.obsidian.m
 - [x] No bundled fonts / theme overrides
 - [x] `fundingUrl` field added to manifest if accepting support
 - [ ] README has a clear screenshot or GIF (add one before submitting)
+
+### Community directory submission (blocked: do not submit yet)
+
+Blocked on an owner action: ask Anthropic whether a third-party plugin that
+starts the user's own logged-in `claude` program may be listed (see
+docs/architecture/decisions.md, D2, and audit finding A3). Do nothing below
+until that is answered and the answer is written into the decisions doc. This
+checklist does not submit anything.
+
+Before opening the PR to `obsidianmd/obsidian-releases`:
+
+- [ ] Anthropic's answer on third-party use of CLI logins is recorded in
+      docs/architecture/decisions.md; wording is changed if the answer requires it.
+- [ ] Wording sweep: no "(subscription)" or "Claude Code ..." product naming in
+      the manifest `description`, README, settings labels, tooltips and the
+      listing text (search the repo); the CLI's own terms are disclosed.
+- [ ] The README names the cloud providers and states that CLI providers send
+      notes to Anthropic, OpenAI or Google under the CLI's own account, matching
+      SECURITY.md and docs/api/external-services.md.
+- [ ] The latest `npm run smoke:cli` passed on current Claude Code and Codex
+      (billing `subscription`), and CI is green on `main` (macOS and Windows
+      CLI jobs, audit, accessibility, CodeQL).
+- [ ] A release exists whose tag equals `manifest.json` `version` exactly (no
+      `v`), with `main.js`, `manifest.json` and `styles.css` as assets, and
+      `versions.json` has that version.
+- [ ] `manifest.json`: `id` without "obsidian" or "plugin", a short `description`
+      without the word "Obsidian", `isDesktopOnly: true`, `minAppVersion`
+      confirmed on that Obsidian build.
+- [ ] Obsidian's automated review (ESLint with `eslint-plugin-obsidianmd`) is
+      clean: `npm run lint` exits 0.
+- [ ] README has a screenshot or GIF, LICENSE is present, and no telemetry,
+      remote code or self-updating is added.
+- [ ] The PR entry in `community-plugins.json` uses the same `id`, `name`,
+      `author`, `description` and `repo` as the manifest and README.

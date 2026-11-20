@@ -1,6 +1,6 @@
 # Security policy
 
-This document describes ogstack's threat model, the controls in place, and how to report a vulnerability. It describes the plugin as of the 0.2.x line (see CHANGELOG.md for what is unreleased). Everything below was verified with automated tests against mocks; items that need a real Obsidian, a real API key or a real CLI are listed at the end.
+This document describes ogstack's threat model, the controls in place, and how to report a vulnerability. It describes the plugin as of the 0.2.x line (see CHANGELOG.md for what is unreleased). Controls are verified with automated tests against mocks (and, for CLI providers, a fake CLI in real child processes plus live checks recorded in docs/plan/); items that need a real Obsidian, a real API key or a real CLI on every platform are listed at the end.
 
 ## Reporting a vulnerability
 
@@ -18,6 +18,7 @@ The plugin makes outbound network calls to:
 
 - `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.x.ai` — when configured as the AI provider.
 - `localhost:11434` — when configured to use Ollama.
+- Whatever the CLI itself contacts — when a CLI provider (Claude Code, Codex, Gemini CLI) is selected, ogstack starts the user's installed program, and that program talks to Anthropic, OpenAI or Google under its own login. ogstack does not make those calls and cannot see them. See "CLI providers: where your notes go" below.
 - `api.github.com` and `raw.githubusercontent.com` — only when the user invokes "Import skill from GitHub", "Install gstack skills (optional)", or presses "Check for updates" on an installed skill. Nothing contacts GitHub on startup.
 
 No telemetry, analytics, or crash reporting is sent anywhere.
@@ -36,12 +37,34 @@ No telemetry, analytics, or crash reporting is sent anywhere.
 - A manifest (`_agent/gstack/.ogstack-manifest.json`) records, per file, the source path, commit, SHA-256 and install time. It is only a record: the plugin validates it before use, and editing it cannot make the updater write outside the one skill file it lists.
 - "Check for updates" in the skill manager compares an installed skill with the version at the commit the plugin pins, shows a line diff, and overwrites only after the user confirms. It never updates automatically. A skill edited since install gets an extra warning. This does not make third-party skills trustworthy: read the diff and the skill before running it.
 
+### CLI providers: where your notes go
+
+- **Your notes leave your computer.** A CLI provider sends the prompt ogstack builds (your question, the chat history, the note context ogstack selected) and anything the CLI reads on its own with its read tools (file contents under the vault) to the company behind that CLI: Anthropic for Claude Code, OpenAI for Codex, Google for Gemini CLI. This happens under the CLI's own account, terms, limits and data-retention settings, not ogstack's. ogstack shows the cloud notice for these providers too and names the company.
+- **Billing follows the CLI's login.** With "Use the CLI's own login only" on (default), API-key variables are not passed to the CLI, so it uses its signed-in account. ogstack reads how the run was billed from the CLI and warns when it is not the signed-in account. See docs/architecture/decisions.md (D2, D3).
+
 ### CLI provider hardening
 
-- Subprocesses for `claude-cli` / `codex-cli` / `gemini-cli` are spawned with `shell: false`; `.cmd`/`.bat` shims on Windows run through `cmd.exe /d /s /c` with escaped arguments. See `docs/api/cli-providers.md` for the exact flags.
-- The CLIs start read-only by default (permission/sandbox flags per CLI); "Allow agent file writes" relaxes only what that setting means. The child environment is scrubbed of unrelated secrets. Whether a CLI honours its flags depends on the CLI version and the user's own CLI config, which this plugin cannot guarantee.
+What ogstack blocks for **Claude Code** (flags verified live on Claude Code 2.1.329, macOS):
+
+- Only an allow-list of tools is available (`--tools`): read, grep and glob. Shell, web, task, scheduling and other agent tools are not offered. With "Let the CLI edit files directly" on and at least one allowed folder, edit and write are added for agent skill turns only, and only for `.md` files inside the allowed folders.
+- Reads are denied for the vault's config folder (which holds `data.json` and its API keys), `_agent/chats`, `_agent/snapshots` and every excluded folder. Edits are denied for the config folder, `_agent/` and excluded folders even inside an allowed folder.
+- Nothing can be approved during a run: anything that would need approval is refused. No bypass flags are ever passed and ogstack never retries with fewer restrictions.
+- Only the user's own settings are read (`--setting-sources user`, no MCP servers), so a hook, allow rule or `apiKeyHelper` planted in a synced vault does not run. The user's own hooks and plugins in `~/.claude` still do.
+- Reads outside the vault are refused by Claude Code in print mode.
+
+What ogstack **cannot** block:
+
+- **Codex** is started read-only, but its read-only mode can still read files outside the vault (confirmed live), and it cannot express folder rules. **Gemini CLI** also keeps its read tools. Neither CLI honours ogstack's excluded folders, `private` notes, `_agent/chats` or `_agent/snapshots`, so a note, a chat file or the plugin's `data.json` can be read by the CLI. The settings screen says so when one of them is selected.
+- Frontmatter-based exclusion (`private: true`) cannot be enforced inside any CLI: ogstack can keep those notes out of the context it builds, but a CLI's own read tools can still open them.
+- Whether a CLI honours its flags depends on its version and the user's own configuration. An unknown flag makes the CLI exit with an error (fail closed). Flags were re-checked on Claude Code 2.1.329 and Codex 0.169.0; Gemini CLI and Windows were never run live.
+- Prompt injection: a note can still steer what the CLI says. The controls above limit what it can do and read, not what it says. A CLI reading `data.json` is the reason to prefer secret storage (see "API keys").
+
+Process handling:
+
+- Subprocesses are spawned with `shell: false`; `.cmd`/`.bat` shims on Windows run through `cmd.exe /d /s /c` with escaped arguments. See `docs/api/cli-providers.md` for the exact flags. The prompt goes through stdin, never the command line. The child environment is scrubbed of unrelated secrets.
 - The `cliPath` setting is only rejected when it contains NUL or a newline, or is over 1,024 characters (spaces and backslashes are fine because no shell is used). The `model` setting is validated against `[a-zA-Z0-9._:\-/]{1,80}`.
-- CLI runs have an idle and a total timeout, are killed on Stop, and surface the exit code instead of failing silently.
+- CLI runs have an idle and a total timeout, are stopped on Stop (the whole process tree, escalating from a polite stop to a forced kill) and surface the exit code instead of failing silently.
+- The spawn, kill and Windows `.cmd` handling is exercised against a real child process (a fake CLI) in CI on macOS and Windows; the real CLIs are checked by an opt-in smoke script (`npm run smoke:cli`).
 
 ### Agent file writes (fail-closed)
 
@@ -51,8 +74,8 @@ No telemetry, analytics, or crash reporting is sent anywhere.
 
 ### Privacy controls
 
-- **Excluded folders** and notes whose frontmatter has `private: true` (key configurable) are invisible to note context, `[[mentions]]`, Scout previews and every agent tool.
-- The first time notes would be sent to a cloud provider (Claude, OpenAI, Gemini, Grok) the plugin asks for confirmation; the "Context" chip in the chat shows exactly which notes were sent. Local (Ollama) and CLI providers do not trigger this notice.
+- **Excluded folders** and notes whose frontmatter has `private: true` (key configurable) are invisible to note context, `[[mentions]]`, Scout previews and every agent tool. For Claude Code the excluded folders are also read-denied inside the CLI; for Codex and Gemini CLI they are not enforced (see above).
+- The first time notes would be sent to a cloud provider (Claude, OpenAI, Gemini, Grok) the plugin asks for confirmation; the "Context" chip in the chat shows exactly which notes were sent. The notice also covers the CLI providers (Claude Code, Codex, Gemini CLI), naming the company that receives the data. Only local (Ollama) does not trigger it.
 - Assistant output is rendered with remote images, remote embeds and raw HTML neutralised, so a prompt-injected reply cannot exfiltrate note text through an image URL. Links to remote sites require a deliberate click.
 
 ### Agent tool caps
@@ -74,6 +97,7 @@ No telemetry, analytics, or crash reporting is sent anywhere.
 - By default API keys are stored in plaintext at `.obsidian/plugins/ogstack/data.json` inside the vault.
 - Obsidian Sync excludes plugin data by default, but third-party sync (Git, Dropbox, iCloud, etc.) will carry the file. Users are warned in the settings UI.
 - Optional: if the running Obsidian exposes secret storage to plugins (`app.secretStorage`, feature-detected), **Settings → ogstack → Provider → Keep API keys out of data.json** moves the keys there and leaves blanks in data.json; turning it off moves them back. The settings screen shows where the keys currently are. This relies on Obsidian's own storage and was tested here only against a fake of its interface, not a real Obsidian build; it protects keys from file-level syncing and copying of data.json, and makes no claim about other code running inside Obsidian. On Obsidian versions without it the toggle is not shown and the settings screen says so.
+- Keys in `data.json` are readable by any process running as the user, and by a CLI provider's own read tools unless it is Claude Code with ogstack's read-deny rules. Prefer secret storage (above), especially when a CLI provider is selected.
 - No operating-system keychain integration of our own.
 
 ## What is NOT defended against
@@ -89,4 +113,4 @@ No telemetry, analytics, or crash reporting is sent anywhere.
 
 ## Not verified in a real environment
 
-These are covered by automated tests with mocks only; confirm them before relying on them: CORS behaviour of direct browser calls to the Claude and x.ai APIs; the shape of Obsidian's `secretStorage`; the permission flags of each CLI on current versions and on Windows; whether `..` or symlinked paths can escape the vault in a real Obsidian; and the `minAppVersion` floor of 1.4.4. The plugin is desktop-only (`isDesktopOnly: true`).
+These are covered by automated tests with mocks only; confirm them before relying on them: CORS behaviour of direct browser calls to the Claude and x.ai APIs; the shape of Obsidian's `secretStorage`; the permission flags of Gemini CLI and of every CLI on Windows (Claude Code 2.1.329 and Codex 0.169.0 flags were checked live on macOS, and the process handling runs against a fake CLI in CI on macOS and Windows, but the real CLIs have not run on Windows); whether `..` or symlinked paths can escape the vault in a real Obsidian; and the `minAppVersion` floor of 1.4.4. The plugin is desktop-only (`isDesktopOnly: true`).

@@ -9,6 +9,8 @@
     "build": "npm run typecheck && node esbuild.config.mjs production",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:a11y": "vitest run src/__tests__/a11y",
+    "smoke:cli": "node scripts/smoke-cli.mjs",
     "bump-version": "node scripts/bump-version.mjs",
     "check-version": "node scripts/check-version-sync.mjs",
     "lint": "eslint src"

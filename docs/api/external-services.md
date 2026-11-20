@@ -3,7 +3,7 @@
 > Scope: Third-party API integrations, rate limit retry models, and fallback systems.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 ogstack connects directly to remote artificial intelligence model servers and code repositories without routing traffic through proxy servers. This peer-to-peer connection provides security, data privacy, and direct response streams.
@@ -42,6 +42,15 @@ ogstack connects directly to remote artificial intelligence model servers and co
 - Context window: the provider sends `options.num_ctx` sized from the prompt; without it Ollama silently truncates to a small default window.
 - `listOllamaModels(host)` (GET /api/tags) lists installed models.
 
+### CLI providers (Claude Code, Codex, Gemini CLI)
+- Purpose: completions and agent turns through the user's own installed CLI.
+- Owner: CliProvider in src/providers/cli/ (see docs/api/cli-providers.md).
+- Who receives your notes: ogstack makes no network call itself. It starts the CLI as a child process, and the CLI sends the prompt (your question, chat history and the note context ogstack selected) plus any file contents it reads with its own tools to Anthropic (Claude Code), OpenAI (Codex) or Google (Gemini CLI), under the CLI's own account, terms and retention. This counts as a cloud provider for the privacy notice, which names the company.
+- Credentials: none held by ogstack. The CLI uses its own login (Keychain, `~/.claude`, `~/.codex`, `~/.gemini`). By default ogstack passes no API-key variables, so the CLI does not bill an API key from the environment ("Use the CLI's own login only").
+- What ogstack blocks and cannot block: for Claude Code, a read-only tool allow-list, read-deny rules for the config folder, `_agent/chats`, `_agent/snapshots` and excluded folders, and edits only by explicit opt-in inside allowed folders. Codex can read outside the vault, and Codex and Gemini CLI ignore ogstack's exclusions; frontmatter exclusion cannot be enforced inside any CLI. Details: SECURITY.md.
+- Rates and limits: the CLI account's own (for example a subscription's usage windows); errors and usage-limit messages come from the CLI and are translated into plain language.
+- Fallbacks: none to another provider. A failed run shows what to do (sign in, update the CLI, wait for the limit to reset); ogstack never retries with fewer restrictions.
+
 ### GitHub API and Raw CDN
 Used only on a user action, never at startup. Unauthenticated; no token is sent.
 - Skill import (ImportSkillModal, src/import-skill-modal.ts): repo metadata and the default branch's file tree from api.github.com (scan capped at 100 markdown files), files from raw.githubusercontent.com. This path follows a branch, not a pinned commit, so the user reviews the preview before anything is written.
@@ -67,3 +76,5 @@ AGENT UPDATE: update docs/api/external-services.md when third-party endpoints or
 - docs/overview.md — Tech stack.
 - docs/api/llm-providers.md — SSE provider streams.
 - docs/modules/context-engine.md — Context Scout settings.
+- docs/api/cli-providers.md — the CLI providers' flags and trust boundary.
+- SECURITY.md — what is and is not blocked for each provider.
