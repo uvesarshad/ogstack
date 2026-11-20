@@ -303,15 +303,17 @@ async function runTurn(deps: TurnDeps, job: TurnJob, req: TurnRequest): Promise<
       ? planCliSession(session.cliSession, runtime.provider, history, prompt.contextText, promptKeyFor(skill, mode))
       : null;
   let messages: ChatMessage[];
+  const historyBudget = window - outReserve - estimateTokens(prompt.systemPrompt) - WINDOW_SAFETY_TOKENS;
+  const fit = fitHistoryToBudget(history, historyBudget);
   if (plan?.request.resume) {
-    // The CLI session already holds the earlier turns, so they are neither sent
-    // nor re-budgeted (A17). Changed note context rides in the user message,
-    // because Claude keeps a session's first system prompt.
+    // The CLI session already holds the earlier turns: the provider sends only
+    // the last (new) message on stdin. The full budgeted history still travels
+    // in the request so the provider can replay it into a fresh session when
+    // the CLI has lost this one. Changed note context rides in the user
+    // message, because Claude keeps a session's first system prompt (A7, A17).
     const content = plan.contextChanged ? withContextUpdate(plan.user.content, prompt.contextText) : plan.user.content;
-    messages = [{ ...plan.user, content }];
+    messages = [...fit.messages.slice(0, -1), { ...plan.user, content }];
   } else {
-    const historyBudget = window - outReserve - estimateTokens(prompt.systemPrompt) - WINDOW_SAFETY_TOKENS;
-    const fit = fitHistoryToBudget(history, historyBudget);
     if (fit.dropped > 0) {
       job.warn(`${EARLIER_OMITTED_MARKER(fit.dropped)} Use Compact to summarize them.`);
     }

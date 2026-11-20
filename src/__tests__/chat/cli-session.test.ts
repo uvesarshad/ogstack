@@ -186,12 +186,16 @@ describe("resumable Claude CLI sessions in executeTurn (A7, A17)", () => {
     expect(store.getSession(id)!.cliSession!.id).toBe("cli-own-id");
   });
 
-  it("the next turn resumes and sends only the new message, without a context block when nothing changed", async () => {
+  it("the next turn resumes (full history kept for a lost-session replay; the provider sends only the last message), without a context block when nothing changed", async () => {
     const id = await newChat();
     const first = await turn(id, "hello");
     const second = await turn(id, "and then?");
     expect(second.cliSession).toEqual({ id: first.cliSession!.id, resume: true });
-    expect(second.messages).toEqual([{ role: "user", content: "and then?" }]);
+    expect(second.messages).toEqual([
+      { role: "user", content: "hello" },
+      { role: "assistant", content: "Reply text." },
+      { role: "user", content: "and then?" },
+    ]);
     expect(store.getSession(id)!.cliSession!.count).toBe(4);
   });
 
@@ -201,8 +205,8 @@ describe("resumable Claude CLI sessions in executeTurn (A7, A17)", () => {
     vault.edit("A.md", "Alpha note body v2");
     const req = await turn(id, "what changed?");
     expect(req.cliSession?.resume).toBe(true);
-    expect(req.messages).toHaveLength(1);
-    const content = req.messages![0].content;
+    expect(req.messages).toHaveLength(3);
+    const content = req.messages![2].content;
     expect(content.startsWith("<context_update>")).toBe(true);
     expect(content).toContain("Alpha note body v2");
     expect(content.endsWith("what changed?")).toBe(true);
@@ -211,7 +215,7 @@ describe("resumable Claude CLI sessions in executeTurn (A7, A17)", () => {
     expect(msgs[msgs.length - 2].content).toBe("what changed?");
     // Same context again: no block.
     const again = await turn(id, "ok");
-    expect(again.messages![0].content).toBe("ok");
+    expect(again.messages![again.messages!.length - 1].content).toBe("ok");
   });
 
   it("does not re-budget or warn about history it does not send (A17)", async () => {
