@@ -1,7 +1,7 @@
 import type { App } from "obsidian";
 import type { ToolCall } from "../chat-store";
 import type { ProviderId } from "../settings";
-import type { UsageInfo } from "../providers/provider-interface";
+import type { LLMImage, UsageInfo } from "../providers/provider-interface";
 import type { WriteConfirmInfo } from "../tools/vault-tools";
 
 // AGENT SEE: docs/modules/agent-tools.md (events, caps, adapters).
@@ -52,6 +52,8 @@ export interface AgentPriorMessage {
   role: "user" | "assistant";
   content: string;
   toolCalls?: ToolCall[];
+  /** Images attached to a user turn (base64). Ignored on assistant turns. */
+  images?: LLMImage[];
 }
 
 // Everything that does not depend on which provider runs the loop.
@@ -59,6 +61,8 @@ export interface AgentCommonArgs {
   app: App;
   systemPrompt: string;
   userMessage: string;
+  /** Images attached to the latest user turn; sent ahead of userMessage. */
+  userImages?: LLMImage[];
   priorMessages?: AgentPriorMessage[];
   allowedTools: string[] | null;
   signal?: AbortSignal;

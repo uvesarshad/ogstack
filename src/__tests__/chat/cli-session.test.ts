@@ -421,6 +421,52 @@ describe("billing memory and notice (A2)", () => {
   });
 });
 
+describe("last reported model (cliLastModel)", () => {
+  it("stores a new model name through the settings writer", async () => {
+    settings.cliLastModel = {};
+    h.script = cliReply("Hi.", { model: "claude-sonnet-4-5" });
+    const id = await newChat();
+    await turn(id, "hello");
+    expect(settings.cliLastModel["claude-cli"]).toBe("claude-sonnet-4-5");
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not save when the model is unchanged, blank or not a usable name", async () => {
+    settings.cliLastModel = { "claude-cli": "claude-sonnet-4-5" };
+    const id = await newChat();
+    h.script = cliReply("Hi.", { model: "claude-sonnet-4-5" });
+    await turn(id, "one");
+    h.script = cliReply("Hi.", { model: "" });
+    await turn(id, "two");
+    h.script = cliReply("Hi.", { model: "not a model name" });
+    await turn(id, "three");
+    expect(settings.cliLastModel["claude-cli"]).toBe("claude-sonnet-4-5");
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("a billing change and a model change in one turn save once, without touching the defaults", async () => {
+    const before = { ...settings.cliLastModel };
+    settings.cliLastBilling = { "claude-cli": "subscription" };
+    h.script = cliReply("Hi.", { billing: "api-key", model: "claude-opus-4-1" });
+    const id = await newChat();
+    await turn(id, "hello");
+    expect(settings.cliLastBilling["claude-cli"]).toBe("api-key");
+    expect(settings.cliLastModel["claude-cli"]).toBe("claude-opus-4-1");
+    expect(saveSettings).toHaveBeenCalledTimes(1);
+    expect(makeSettings().cliLastModel).toEqual(before);
+  });
+
+  it("API providers never touch it", async () => {
+    settings.provider = "openai";
+    settings.cliLastModel = {};
+    h.script = cliReply("Hi.", { model: "gpt-x" });
+    const id = await newChat();
+    await turn(id, "hello");
+    expect(settings.cliLastModel).toEqual({});
+    expect(saveSettings).not.toHaveBeenCalled();
+  });
+});
+
 // ── Window ───────────────────────────────────────────────────────────
 
 describe("BarChat: model chip, billing badge and activity rows (A22, A14)", () => {

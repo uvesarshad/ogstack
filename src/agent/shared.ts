@@ -1,4 +1,5 @@
 import type { App } from "obsidian";
+import { claudeUserContent } from "../providers/claude";
 import type { ClaudeMessage } from "../providers/claude";
 import type { UsageInfo } from "../providers/provider-interface";
 import type { ToolCall } from "../chat-store";
@@ -91,7 +92,9 @@ export function buildPriorMessages(
     const calls = m.role === "assistant" && Array.isArray(m.toolCalls) ? m.toolCalls.filter(isPlainObject) : [];
 
     if (calls.length === 0) {
-      if (text.trim()) pushMessage(messages, { role: m.role, content: text });
+      const images = m.role === "user" && Array.isArray(m.images) ? m.images : [];
+      if (images.length > 0) pushMessage(messages, { role: "user", content: claudeUserContent(text.trim() ? text : "", images) });
+      else if (text.trim()) pushMessage(messages, { role: m.role, content: text });
       continue;
     }
 

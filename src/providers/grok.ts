@@ -1,8 +1,9 @@
 import type { LLMProvider, LLMRequest } from "./provider-interface";
-import { openAIChatParser } from "./openai";
-import { ProviderOptions, chatMessages, runTextStream } from "./stream-core";
+import { openAIChatMessages, openAIChatParser } from "./openai";
+import { ProviderOptions, runTextStream } from "./stream-core";
 
-// x.ai speaks the OpenAI chat-completions stream, so the parser is shared.
+// x.ai speaks the OpenAI chat-completions stream, so the parser and the
+// message shape (including `image_url` parts for attached images) are shared.
 //
 // CORS note (audit A8): unlike Anthropic, x.ai documents no special browser-access
 // header, so none is sent. Whether Obsidian's renderer is blocked on
@@ -25,7 +26,7 @@ export class GrokProvider implements LLMProvider {
         },
         body: {
           model: this.model,
-          messages: [{ role: "system", content: request.systemPrompt }, ...chatMessages(request)],
+          messages: openAIChatMessages(request),
           stream: true,
           stream_options: { include_usage: true },
         },

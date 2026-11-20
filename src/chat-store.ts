@@ -14,6 +14,17 @@ export interface ToolCall {
   isError: boolean;
 }
 
+/**
+ * An image the user attached to a message. The bytes live in a vault file
+ * (`_agent/attachments/<sessionId>/<time>-<n>.<ext>`); the chat file stores only
+ * this reference, in the message's `ogstack:meta` comment.
+ */
+export interface ChatAttachment {
+  path: string;
+  mediaType: string;
+  bytes: number;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
@@ -23,6 +34,8 @@ export interface ChatMessage {
   status?: MessageStatus;
   // Human-readable failure text for status "error" / "partial".
   errorText?: string;
+  // Images attached to a user message. Absent on old files and text-only messages.
+  attachments?: ChatAttachment[];
 }
 
 export type MessageStatus = "ok" | "error" | "partial" | "stopped";
@@ -84,6 +97,7 @@ export const SCRATCH_NOTE_PATH = "__ogstack_scratch__";
 const MSG_DELIM_RX = /<!--\s*ogstack:msg\s+role=(user|assistant)\s+time=(\d+)\s*-->\r?\n?/g;
 // Optional per-message metadata comment written right after the msg header:
 //   <!-- ogstack:meta {"status":"error","errorText":"..."} -->
+//   <!-- ogstack:meta {"attachments":[{"path":"_agent/attachments/…","mediaType":"image/png","bytes":1234}]} -->
 // Older parsers see it as ordinary content comment; the msg delimiter regex is unchanged.
 const META_BLOCK_RX = /^<!--\s*ogstack:meta\s+(\{[^\r\n]*\})\s*-->\r?\n?/;
 const TOOLS_BLOCK_RX = /^<!--\s*ogstack:tools\r?\n([\s\S]*?)\r?\n-->\r?\n?/;
@@ -192,7 +206,14 @@ export class ChatStore {
     role: "user" | "assistant",
     content: string,
     toolCalls?: ToolCall[],
-    extra?: { status?: MessageStatus; errorText?: string; cliSession?: CliSessionState | null; timestamp?: number }
+    extra?: {
+      status?: MessageStatus;
+      errorText?: string;
+      cliSession?: CliSessionState | null;
+      timestamp?: number;
+      /** Image files already saved in the vault (see src/chat/attachments.ts). */
+      attachments?: ChatAttachment[];
+    }
   ): Promise<ChatMessage> {
     const session = this.sessions.find((s) => s.id === sessionId);
     if (!session) throw new Error(`Session ${sessionId} not found`);
@@ -206,6 +227,9 @@ export class ChatStore {
       ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
       ...(extra?.status && extra.status !== "ok" ? { status: extra.status } : {}),
       ...(extra?.errorText ? { errorText: extra.errorText } : {}),
+      ...(extra?.attachments && extra.attachments.length > 0
+        ? { attachments: extra.attachments.map((a) => ({ ...a })) }
+        : {}),
     };
     session.messages.push(msg);
     session.updatedAt = Date.now();
@@ -406,6 +430,7 @@ export class ChatStore {
       );
       for (const m of s.messages) {
         out.push(`**${m.role}** (${new Date(m.timestamp).toISOString()})`, "", m.content, "");
+        if (m.attachments?.length) out.push(`_images: ${m.attachments.map((a) => a.path).join(", ")}_`, "");
         if (m.toolCalls?.length) out.push(`_tools: ${m.toolCalls.map((t) => t.name).join(", ")}_`, "");
       }
     }
@@ -963,9 +988,12 @@ function encodeTools(calls: ToolCall[]): string {
 }
 
 function encodeMeta(m: ChatMessage): string {
-  const meta: Record<string, string> = {};
+  const meta: Record<string, unknown> = {};
   if (m.status) meta.status = m.status;
   if (m.errorText) meta.errorText = m.errorText;
+  if (m.attachments && m.attachments.length > 0) {
+    meta.attachments = m.attachments.map((a) => ({ path: a.path, mediaType: a.mediaType, bytes: a.bytes }));
+  }
   if (Object.keys(meta).length === 0) return "";
   // Escape < and > so the JSON can never contain a comment terminator.
   const json = JSON.stringify(meta).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
@@ -1031,17 +1059,19 @@ export function parseChatFile(content: string): ChatSession | null {
     let msgBody = (parts[i + 2] ?? "").replace(isLast ? /(?:\r?\n)?$/ : /(?:\r?\n){0,2}$/, "");
     if (role !== "user" && role !== "assistant") continue;
 
-    // Optional ogstack:meta comment (status / errorText) right after the header
+    // Optional ogstack:meta comment (status / errorText / attachments) right after the header
     let status: MessageStatus | undefined;
     let errorText: string | undefined;
+    let attachments: ChatAttachment[] | undefined;
     const metaMatch = msgBody.match(META_BLOCK_RX);
     if (metaMatch) {
       try {
-        const parsed = JSON.parse(metaMatch[1]) as { status?: unknown; errorText?: unknown };
+        const parsed = JSON.parse(metaMatch[1]) as { status?: unknown; errorText?: unknown; attachments?: unknown };
         if (typeof parsed.status === "string" && MESSAGE_STATUSES.includes(parsed.status)) {
           status = parsed.status as MessageStatus;
         }
         if (typeof parsed.errorText === "string") errorText = parsed.errorText;
+        attachments = parseAttachments(parsed.attachments);
       } catch {
         // ignore malformed meta block
       }
@@ -1068,6 +1098,7 @@ export function parseChatFile(content: string): ChatSession | null {
       ...(toolCalls ? { toolCalls } : {}),
       ...(status ? { status } : {}),
       ...(errorText ? { errorText } : {}),
+      ...(attachments ? { attachments } : {}),
     });
     if (i + 2 >= parts.length) break;
   }
@@ -1101,6 +1132,21 @@ export function parseChatFile(content: string): ChatSession | null {
     ...(fm.orphaned === "true" ? { orphaned: true } : {}),
     ...(cliSession ? { cliSession } : {}),
   };
+}
+
+// Attachment list from a meta comment: well-formed entries only, unknown keys
+// dropped. Undefined when there are none. Whether a path may be read is decided
+// at replay time (src/chat/attachments.ts), not here.
+function parseAttachments(raw: unknown): ChatAttachment[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ChatAttachment[] = [];
+  for (const a of raw) {
+    if (!a || typeof a !== "object") continue;
+    const { path, mediaType, bytes } = a as Record<string, unknown>;
+    if (typeof path !== "string" || !path || typeof mediaType !== "string" || !mediaType) continue;
+    out.push({ path, mediaType, bytes: typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : 0 });
+  }
+  return out.length > 0 ? out : undefined;
 }
 
 function yamlScalar(s: string): string {

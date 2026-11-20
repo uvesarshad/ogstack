@@ -1,7 +1,7 @@
 import type { ClaudeMessage, ClaudeStreamEvent, ClaudeToolDef } from "../../providers/claude";
 import { ProviderHttpError } from "../../providers/errors";
 import { OllamaProviderOptions, computeNumCtx } from "../../providers/ollama";
-import type { UsageInfo } from "../../providers/provider-interface";
+import type { LLMImage, UsageInfo } from "../../providers/provider-interface";
 import { toBlocks } from "../shared";
 import type { AgentAdapter } from "../loop";
 import { toFunctionTools } from "./schema";
@@ -54,7 +54,9 @@ export function toOllamaMessages(systemPrompt: string, messages: ClaudeMessage[]
         }
       }
       const text = blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n\n");
-      if (text) out.push({ role: "user", content: text });
+      const images = blocks.flatMap((b) => (b.type === "image" ? [b.source.data] : []));
+      if (images.length > 0) out.push({ role: "user", content: text, images });
+      else if (text) out.push({ role: "user", content: text });
     }
   }
   return out;
@@ -134,11 +136,22 @@ export function ollamaAdapter(cfg: OllamaAdapterConfig): AgentAdapter {
       const wire = toOllamaMessages(systemPrompt, messages);
       const wireTools = tools.length > 0 ? toFunctionTools(tools) : undefined;
       // Without num_ctx Ollama silently truncates the prompt to a small window (A12);
-      // size it from everything that is sent, tools included.
-      const sizing = JSON.stringify(wire) + (wireTools ? JSON.stringify(wireTools) : "");
+      // size it from everything that is sent, tools included. Image bytes are not
+      // text: each image counts as a fixed token cost instead of its base64 length.
+      const images: LLMImage[] = [];
+      const sizing =
+        JSON.stringify(wire, (key, value: unknown) => {
+          if (key === "images" && Array.isArray(value)) {
+            for (const data of value) if (typeof data === "string") images.push({ mediaType: "image/png", data });
+            return undefined;
+          }
+          return value;
+        }) + (wireTools ? JSON.stringify(wireTools) : "");
       const options: Record<string, unknown> = {
         num_ctx: computeNumCtx(
-          { systemPrompt: sizing, userMessage: "", maxOutputTokens: cfg.maxOutputTokens },
+          images.length > 0
+            ? { systemPrompt: sizing, messages: [{ role: "user", content: "", images }], maxOutputTokens: cfg.maxOutputTokens }
+            : { systemPrompt: sizing, userMessage: "", maxOutputTokens: cfg.maxOutputTokens },
           cfg.opts?.minContext,
           cfg.opts?.maxContext
         ),

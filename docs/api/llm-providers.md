@@ -3,14 +3,14 @@
 > Scope: Streaming APIs, Server-Sent Events (SSE), tool-use pipelines, and secure shell-less CLI executors.
 > Rendering context: Client
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 ogstack does not load heavyweight external SDKs. Instead, it interacts directly with artificial intelligence APIs using native browser fetch. LLM integrations are divided into streaming HTTP providers (claude, openai, gemini, grok, ollama) and local command-line interface (CLI) process adapters.
 
 ## Core Provider interface
 All providers conform to the contract defined in provider-interface.ts.
-- LLMMessage: Type representing message nodes containing user or assistant roles and content strings.
+- LLMMessage: `{role, content, images?}`. `images` (`LLMImage[]`: `{mediaType: image/png|jpeg|gif|webp, data}` with base64 data, no `data:` prefix) is read on user turns only; absent or empty means a text message serialised exactly as before. CLI providers never receive images (see Image attachments below).
 - LLMRequest: System prompt, messages, and optional `signal`, `maxOutputTokens`, `onStop(StopInfo)`, `onUsage(UsageInfo)`.
 - StopInfo.reason: `complete | max_tokens | error | aborted | unknown`. `onStop` fires once per request, including when the request throws.
 - LLMProvider: Interface enforcing a `stream(request)` generator yielding text tokens.
@@ -44,6 +44,15 @@ Every HTTP call (stream core, `fetchWithRetry` for Claude.complete and `listOlla
 - OpenAIProvider / GrokProvider: chat-completions SSE (shared parser in openai.ts). `finish_reason` maps to StopInfo; `stream_options.include_usage` requests usage. `content_filter` is an error. No output cap is sent (model limits differ; see AGENT AVOID).
 - GeminiProvider: key in the `x-goog-api-key` header, model name `encodeURIComponent`-ed. Reads every part of a candidate (skipping `thought` parts). A blocked prompt, a SAFETY-type finish reason, or an empty reply is an error.
 - OllamaProvider: NDJSON. Sends `options.num_ctx` = estimated prompt tokens (chars / 3) + 2048 reserve, rounded up to 1024, clamped to 4096..32768 (override via constructor `minContext` / `maxContext`); `num_predict` when `maxOutputTokens` is set. `{"error": ...}` lines throw. Default 1 retry and a 180 s idle window (model load). `listOllamaModels(host, signal?)` reads `/api/tags`; the settings model picker uses it behind a Refresh button.
+
+## Image attachments
+Each HTTP provider puts a user turn's `images` into its own shape; text-only turns are unchanged (stream-core `chatMessagesWithImages`, `userImagesOf`, `imageDataUrl`):
+- Claude: `content` becomes an array of `{type:"image", source:{type:"base64", media_type, data}}` blocks followed by the text block (an empty text block is left out). `claudeUserContent` / `claudeImageBlock` (claude.ts) are shared with the agent loop, where image blocks are part of the neutral `ClaudeMessage`.
+- OpenAI and Grok (chat completions): `content` becomes `[{type:"text"}, {type:"image_url", image_url:{url:"data:<type>;base64,..."}}…]` (`openAIUserContent`, `openAIChatMessages` in openai.ts).
+- Gemini: `inline_data: {mime_type, data}` parts ahead of the text part (`geminiParts`, `geminiChatContents`).
+- Ollama: an `images` array of base64 strings on the message (vision models such as llava read it). Each image adds `IMAGE_TOKEN_ESTIMATE` (1,600) to the num_ctx estimate; the agent adapter sizes num_ctx the same way instead of counting base64 characters.
+- Agent adapters (src/agent/adapters/) convert neutral image blocks the same way, and `buildPriorMessages` / the loop's first user turn carry `AgentPriorMessage.images` / `AgentCommonArgs.userImages`.
+- Accepted types are checked before any call (src/chat/attachments.ts `imageProblemFor`): Claude and OpenAI take PNG, JPEG, GIF and WebP; Gemini PNG, JPEG and WebP; Grok and Ollama PNG and JPEG. Unverified live: x.ai and Ollama type support beyond PNG/JPEG.
 
 AGENT AVOID: do not send `max_tokens`/`max_completion_tokens` to OpenAI or Grok from `maxOutputTokens`: older models cap output below 8192 and would reject the request. The agent adapters follow this too.
 
