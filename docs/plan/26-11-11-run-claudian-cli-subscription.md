@@ -56,8 +56,28 @@ Wave 0 result: 69 files / 1532 tests, typecheck and lint clean (Main re-ran all 
 ### Wave 1 — dispatched 26-11-21 (worktrees from d53e6b6; sub-agents write code only, Main runs all checks)
 | id | covers | tier | owns (summary) | status |
 |---|---|---|---|---|
-| T1 CLI launch & safety | A1, A2 (env), A7 (provider), A8 (Claude deny), A9, A13 (docs), A16, A17 (env cap), A19, A21 (cli docs) | O | cli/{args,env,run,windows,prompt,run-files}.ts, provider-interface.ts, cli.test.ts, cli-args/cli-run tests, docs/api/cli-providers.md (+cli-permissions.md) | running |
-| T2 CLI output & errors | A2 (detect), A10, A11 (fixtures), A13 (init), A14 (parser), A18 (parser), A22 (model) | O | cli/{parsers,errors}.ts, providers/errors.ts, cli-parsers/errors/cli-fixtures tests, fixtures/cli/**, docs/api/cli-output.md, llm-providers.md (errors) | running |
-| T3 settings, discovery, status | A1 (UI), A2 (UI), A3, A4, A5, A6, A8 (UI), A15 (UI), A17/A22 (hints), A20 (exe), env box, troubleshooting page | S | settings.ts, credentials.ts, welcome-modal, getting-started, sidebar/onboarding, cli/{binary,status}.ts, models.ts, health.ts, chat/pricing.ts, main.ts # grant, README # grant, their tests, docs infra/state/ui, docs/user/cli-troubleshooting.md | running |
-| T4 chat pipeline | A1 (purpose), A7 (sessions), A10 (retry), A14 (rows), A15 (scout), A17, A22 (chip), billing badge | O | src/chat/** (not pricing), chat-store, bar-chat, sidebar-view, context-scout, skill-runner, styles.css # grant, their tests, docs storage/data-flow/ui-system/context-engine/theming | running |
-| T5 quality & docs | A8 (docs), A11 (spawn test, smoke), A12, A13 (watch), A21, A23 (CI, CodeQL, audit, a11y), A24 (decisions), directory checklist | S | scripts/fake-cli/**, scripts/smoke-cli.mjs, cli-spawn test, smoke/**, a11y/**, .github/** # grant, package.json # grant (scripts), testing.md, RELEASING.md, SECURITY.md, external-services.md, decisions.md | running |
+| T1 CLI launch & safety | A1, A2 (env), A7 (provider), A8 (Claude deny), A9, A13 (docs), A16, A17 (env cap), A19, A21 (cli docs) | O | cli/{args,env,run,windows,prompt,run-files}.ts, provider-interface.ts, cli.test.ts, cli-args/cli-run tests, docs/api/cli-providers.md (+cli-permissions.md) | done |
+| T2 CLI output & errors | A2 (detect), A10, A11 (fixtures), A13 (init), A14 (parser), A18 (parser), A22 (model) | O | cli/{parsers,errors}.ts, providers/errors.ts, cli-parsers/errors/cli-fixtures tests, fixtures/cli/**, docs/api/cli-output.md, llm-providers.md (errors) | done |
+| T3 settings, discovery, status | A1 (UI), A2 (UI), A3, A4, A5, A6, A8 (UI), A15 (UI), A17/A22 (hints), A20 (exe), env box, troubleshooting page | S | settings.ts, credentials.ts, welcome-modal, getting-started, sidebar/onboarding, cli/{binary,status}.ts, models.ts, health.ts, chat/pricing.ts, main.ts # grant, README # grant, their tests, docs infra/state/ui, docs/user/cli-troubleshooting.md | done |
+| T4 chat pipeline | A1 (purpose), A7 (sessions), A10 (retry), A14 (rows), A15 (scout), A17, A22 (chip), billing badge | O | src/chat/** (not pricing), chat-store, bar-chat, sidebar-view, context-scout, skill-runner, styles.css # grant, their tests, docs storage/data-flow/ui-system/context-engine/theming | done |
+| T5 quality & docs | A8 (docs), A11 (spawn test, smoke), A12, A13 (watch), A21, A23 (CI, CodeQL, audit, a11y), A24 (decisions), directory checklist | S | scripts/fake-cli/**, scripts/smoke-cli.mjs, cli-spawn test, smoke/**, a11y/**, .github/** # grant, package.json # grant (scripts), testing.md, RELEASING.md, SECURITY.md, external-services.md, decisions.md | done |
+
+Wave 1 result: all five merged (T1–T5); Main fixes: resume turns carry the full history so a lost CLI session can be replayed (contract gap found by T4), test mocks for getProviderFor, lint (window.crypto, settings-folder wording), shared exports for run-files/status, docs index. Live after merge: `npm run smoke:cli` passed for Claude Code 2.1.329 (subscription) and Codex 0.169.0 (subscription via login status); discovery found both CLIs with a Dock-style PATH (`/usr/bin:/bin:/usr/sbin:/sbin`).
+Live finding 12 (26-11-21, Codex 0.169): `CODEX_API_KEY` in the environment makes `codex exec` bill that key while `codex login status` still says ChatGPT; `OPENAI_API_KEY` is ignored by `codex exec`. Login-only strips both; the status card now reports the Codex key (W2e).
+
+### Wave 2 — dispatched together on the owner's "speed up" (base 23fb305; code only, Main checks)
+| id | covers | tier | status |
+|---|---|---|---|
+| W2a translation scaffold (en + de, parity test) | A23 i18n, enhancement | S | done, merged |
+| W2b sidebar tabs + fork from message | A24, enhancements | O | done, merged |
+| W2c inline edit with diff (API providers) | A24, enhancement | S | done, merged |
+| W2d image attachments (vision API providers) + cliLastModel bookkeeping | A24, A22, enhancements | O | done, merged |
+| W2e CLI follow-ups: Gemini structured output wiring, Codex key detection, init tool-list check (fail closed), permission_denied events | A18, A2, A13, A14 | S | done, merged |
+| W3 integration glue (image picker in chat, styles, docs, README, CHANGELOG) | hotspot requests | S (sole agent) | done |
+Main fixes: model suggestions read plugin settings (Main's own slip), a racy inline-edit cancel test, tab restore at startup.
+
+## Close-out (26-11-21)
+Final verification on the integrated branch (Main, under the lock): typecheck 0 errors, lint 0 problems, 91 test files / 2017 passed, 5 skipped (opt-in smoke), production build OK (main.js restored to base, not committed). Acceptance commands from every return are covered by the full run. Task list: 43/47 ticked.
+Still open: A18 and the Gemini enhancement ([live]: Gemini CLI not installed here), A20 ([live]: never run on Windows; the Windows/macOS CI job has not run because the branch is local only), community directory submission ([owner]).
+Pre-existing, not this job: `npm run check-version` fails because versions.json maps 0.2.2 to minAppVersion 1.0.0 while manifest.json says 1.4.4.
+Owner decisions taken on the audit's recommendation (reversible): login-only default on; subscription wording; raw CLI, no SDK; A24 surfaces built per decisions.md.
