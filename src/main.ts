@@ -1,5 +1,6 @@
 import { Notice, Plugin, TFile } from "obsidian";
-import { GETTING_STARTED_NOTE } from "./getting-started";
+import { getGettingStartedNote } from "./getting-started";
+import { detectLocale, setLocale } from "./i18n";
 import { BarChat } from "./bar-chat";
 import { ChatStore, registerChatStoreEvents } from "./chat-store";
 import { PROVIDER_IDS, isCliProvider } from "./credentials";
@@ -80,6 +81,7 @@ export default class GStackPlugin extends Plugin {
   private secretBacked = new Set<string>();
 
   async onload(): Promise<void> {
+    setLocale(detectLocale());
     this.installSaveGuard();
     await this.loadSettings();
 
@@ -224,7 +226,7 @@ export default class GStackPlugin extends Plugin {
     const exists = await this.app.vault.adapter.exists(fileName);
     if (exists) return;
     try {
-      await this.app.vault.create(fileName, GETTING_STARTED_NOTE);
+      await this.app.vault.create(fileName, getGettingStartedNote());
       const file = this.app.vault.getAbstractFileByPath(fileName);
       if (file instanceof TFile) {
         await this.app.workspace.getLeaf(false).openFile(file);
