@@ -22,6 +22,7 @@ import { InstallPreview, InstallSkillsModal, WelcomeModal } from "./welcome-moda
 import { ImportSkillModal } from "./import-skill-modal";
 import { ManageSkillsModal } from "./manage-skills-modal";
 import { runSkillLint } from "./skill-lint";
+import { registerInlineEdit } from "./inline-edit";
 
 export type ActivityState = "idle" | "streaming" | "done" | "error";
 
@@ -179,6 +180,9 @@ export default class GStackPlugin extends Plugin {
       name: "Check skills for problems",
       callback: () => { void runSkillLint(this); },
     });
+
+    // "Rewrite selection with AI…": editor command + context-menu item (src/inline-edit).
+    registerInlineEdit(this);
 
     this.addCommand({
       id: "install-gstack-skills",
