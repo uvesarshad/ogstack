@@ -73,6 +73,18 @@ const CASES: Expectation[] = [
     usage: { inputTokens: 2, outputTokens: 11, cacheReadTokens: 3223, cacheWriteTokens: 9271 },
   },
   {
+    // Init lists 18 tools beyond Read/Grep/Glob (old flags): parses fine; the run refuses it (cli-followups.test.ts).
+    file: "claude-2.1.322-unrestricted-tools.jsonl",
+    kind: "claude-cli",
+    text: "Hello from the fixture.",
+    runInfo: {
+      kind: "claude-cli", version: "2.1.322", model: "claude-haiku-5-5", apiKeySource: "none", billing: "subscription",
+      sessionId: "0e3b1f64-5d1a-4c2e-9a77-2f1d6b8c4a10",
+      capabilities: ["Task", "CronCreate", "CronDelete", "CronList", "DesignSync", "EnterWorktree", "ExitWorktree", "Glob", "Grep", "ListAgents", "LSP", "PushNotification", "Read", "RemoteTrigger", "ReportFindings", "ScheduleWakeup", "SendMessage", "Skill", "TaskStop", "ToolSearch", "Workflow"],
+    },
+    activity: [],
+  },
+  {
     file: "claude-2.1.329-read.jsonl",
     kind: "claude-cli",
     text: "The plan says to ship the parser fixtures on Friday.",

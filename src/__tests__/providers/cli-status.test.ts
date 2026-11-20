@@ -10,6 +10,7 @@ import {
   type CliStatus,
   type CliStatusOptions,
 } from "../../providers/cli/status";
+import { clearGeminiProbeCache } from "../../providers/cli/binary";
 import type { ChildProcessModule } from "../../providers/cli";
 import { migrateSettings, type GStackSettings } from "../../settings";
 
@@ -228,6 +229,51 @@ describe("getCliStatus: Codex CLI", () => {
     expect(st.fix).toContain("codex login");
   });
 
+  describe("CODEX_API_KEY billing trap (live, Codex 0.169)", () => {
+    const login = { "--version": { stdout: "0.169.0" }, "login status": { stdout: "Logged in using ChatGPT\n" } };
+    const withEnv = (cp: ChildProcessModule, extra: Record<string, string>): CliStatusOptions =>
+      ({ ...codexOpts(cp), env: { PATH: "/usr/local/bin:/usr/bin", HOME: "/Users/me", ...extra } });
+
+    it("reports API-key billing when CODEX_API_KEY reaches the child, though the login says ChatGPT", async () => {
+      const { cp, calls } = fakeCp(login);
+      const st = await getCliStatus("codex-cli", settings({ cliLoginOnly: false }), withEnv(cp, { CODEX_API_KEY: "sk-fake-codex-key" }));
+      expect(st).toMatchObject({ installed: true, signedIn: true, billing: "api-key" });
+      expect(st.detail).toContain("CODEX_API_KEY");
+      expect(st.fix).toContain("Use the CLI's own login only");
+      expect(st.fix).toContain("remove CODEX_API_KEY");
+      expect(JSON.stringify(st)).not.toContain("sk-fake-codex-key");
+      expect(describeCliStatus(st)).toMatch(/^⚠/);
+      expect(calls.map((c) => c.args)).toEqual([["--version"]]);
+    });
+
+    it("also sees it in the CLI's extra variables", async () => {
+      const { cp } = fakeCp(login);
+      const st = await getCliStatus("codex-cli", settings({ cliLoginOnly: false, cliEnv: { "codex-cli": "CODEX_API_KEY=sk-fake" } }), withEnv(cp, {}));
+      expect(st.billing).toBe("api-key");
+    });
+
+    it("is not reported when 'Use the CLI's own login only' strips the variable", async () => {
+      const { cp } = fakeCp(login);
+      const st = await getCliStatus("codex-cli", settings({ cliLoginOnly: true }), withEnv(cp, { CODEX_API_KEY: "sk-fake" }));
+      expect(st).toMatchObject({ signedIn: true, billing: "subscription" });
+    });
+
+    it("ignores OPENAI_API_KEY: codex exec does not use it", async () => {
+      const { cp } = fakeCp(login);
+      const st = await getCliStatus("codex-cli", settings({ cliLoginOnly: false }), withEnv(cp, { OPENAI_API_KEY: "sk-fake" }));
+      expect(st).toMatchObject({ signedIn: true, billing: "subscription" });
+    });
+
+    it("a changed extra variable is not served from the status cache", async () => {
+      const { cp } = fakeCp(login);
+      const o = withEnv(cp, {});
+      const first = await getCliStatusCached("codex-cli", settings({ cliLoginOnly: false }), o);
+      expect(first.billing).toBe("subscription");
+      const second = await getCliStatusCached("codex-cli", settings({ cliLoginOnly: false, cliEnv: { "codex-cli": "CODEX_API_KEY=sk-fake" } }), o);
+      expect(second.billing).toBe("api-key");
+    });
+  });
+
   it("treats a failing or 'not logged in' status as signed out", async () => {
     const out = await getCliStatus("codex-cli", settings(), codexOpts(fakeCp({ "--version": { stdout: "0.169.0" }, "login status": { code: 1, stderr: "Not logged in" } }).cp));
     expect(out).toMatchObject({ signedIn: false, billing: "none" });
@@ -241,12 +287,30 @@ describe("getCliStatus: Codex CLI", () => {
 });
 
 describe("getCliStatus: Gemini CLI", () => {
-  it("checks the version only and says the sign-in state can't be checked", async () => {
-    const { cp, calls } = fakeCp({ "--version": { stdout: "0.20.1\n" } });
+  beforeEach(() => clearGeminiProbeCache());
+
+  it("checks the version and the help text only, and says the sign-in state can't be checked", async () => {
+    const { cp, calls } = fakeCp({ "--version": { stdout: "0.20.1\n" }, "--help": { stdout: "Options:\n  --model\n" } });
     const st = await getCliStatus("gemini-cli", settings(), opts(cp, {}, "/usr/local/bin/gemini"));
-    expect(st).toMatchObject({ installed: true, version: "0.20.1", signedIn: null, billing: "unknown" });
+    expect(st).toMatchObject({ installed: true, version: "0.20.1", signedIn: null, billing: "unknown", structuredOutput: false });
     expect(st.detail).toMatch(/Send a test message/);
-    expect(calls).toHaveLength(1);
+    expect(calls.map((c) => c.args)).toEqual([["--version"], ["--help"]]);
+  });
+
+  it("reports structured output when --help lists stream-json, and asks only once per binary", async () => {
+    const help = "Options:\n  --output-format  The format of the CLI output  [choices: \"text\", \"json\", \"stream-json\"]\n";
+    const { cp, calls } = fakeCp({ "--version": { stdout: "0.30.0\n" }, "--help": { stdout: help } });
+    const o = opts(cp, {}, "/usr/local/bin/gemini");
+    expect(await getCliStatus("gemini-cli", settings(), o)).toMatchObject({ structuredOutput: true });
+    expect(await getCliStatus("gemini-cli", settings(), o)).toMatchObject({ structuredOutput: true });
+    expect(calls.filter((c) => c.args.includes("--help"))).toHaveLength(1);
+  });
+
+  it("leaves structuredOutput out when the help probe fails", async () => {
+    const { cp } = fakeCp({ "--version": { stdout: "0.30.0\n" }, "--help": { hang: true } });
+    const st = await getCliStatus("gemini-cli", settings(), { ...opts(cp, {}, "/usr/local/bin/gemini"), timeoutMs: 5 });
+    expect(st.installed).toBe(true);
+    expect(st).not.toHaveProperty("structuredOutput");
   });
 });
 

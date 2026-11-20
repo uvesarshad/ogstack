@@ -1,10 +1,13 @@
 import type { LLMProvider, LLMRequest, StopInfo } from "../provider-interface";
-import { buildArgs, isValidSessionId } from "./args";
+import { buildArgs, claudeToolList, isValidSessionId } from "./args";
 import {
   BINARY_NAMES,
   CLI_LABELS,
+  GEMINI_PROBE_TIMEOUT_MS,
   MAX_CLI_PATH_LENGTH,
   binaryExistsOnPath,
+  captureCliCommand,
+  detectGeminiStructuredOutput,
   getChildProcess,
   isSafeCliPath,
   isSafeModelName,
@@ -63,6 +66,11 @@ export interface CliProviderOptions {
   fileDeps?: RunFilesDeps;
   /** New session ids (default: crypto.randomUUID). */
   randomUUID?: () => string;
+  /**
+   * Gemini CLI: skip the `--help` probe and use this answer for "supports
+   * `--output-format stream-json`". Tests only; real runs probe once per binary.
+   */
+  geminiStructuredOutput?: boolean;
 }
 
 export const DEFAULT_IDLE_TIMEOUT_MS = 180_000;
@@ -323,6 +331,41 @@ export class CliProvider implements LLMProvider {
     const signal = request.signal;
     const run = this.runOptions;
 
+    const isWin = c.platform === "win32";
+    const srcEnv = this.options.env ?? (typeof process !== "undefined" ? process.env : {});
+    const childEnv = buildChildEnv(this.kind, srcEnv, {
+      platform: c.platform,
+      binaryDir: c.binary === c.requestedName && c.isBareName ? undefined : dirOf(c.binary),
+      maxOutputTokens: request.maxOutputTokens,
+      purpose: run.purpose,
+      loginOnly: run.loginOnly,
+      extraEnv: run.extraEnv,
+    });
+
+    // Gemini: ask for JSON events only when this install lists the format in
+    // `--help` (probed once per binary, same scrubbed env, 10 s cap).
+    let geminiStructured = false;
+    if (this.kind === "gemini-cli") {
+      const override = this.options.geminiStructuredOutput;
+      if (override !== undefined) {
+        geminiStructured = override;
+      } else {
+        const comspecKey = Object.keys(srcEnv).find((k) => k.toUpperCase() === "COMSPEC");
+        geminiStructured = await detectGeminiStructuredOutput(c.binary, () =>
+          captureCliCommand(c.cp, c.binary, ["--help"], {
+            env: childEnv,
+            timeoutMs: GEMINI_PROBE_TIMEOUT_MS,
+            platform: c.platform,
+            comspec: comspecKey ? srcEnv[comspecKey] : undefined,
+          })
+        );
+      }
+      if (signal?.aborted) {
+        c.reportStop({ reason: "aborted" });
+        throw abortError();
+      }
+    }
+
     let cliArgs: string[];
     try {
       cliArgs = buildArgs(this.kind, this.model, {
@@ -331,6 +374,7 @@ export class CliProvider implements LLMProvider {
         settingsFile: c.files?.settingsFile,
         systemPromptFile: c.files?.systemPromptFile,
         session: c.session,
+        geminiStructured,
       });
     } catch (err: unknown) {
       throw c.fail("unknown", errorMessage(err));
@@ -342,8 +386,6 @@ export class CliProvider implements LLMProvider {
       ? (c.session?.resume ? lastUserMessage(request) : buildTranscript(request))
       : buildPrompt(request);
 
-    const isWin = c.platform === "win32";
-    const srcEnv = this.options.env ?? (typeof process !== "undefined" ? process.env : {});
     let file = c.binary;
     let args = cliArgs;
     const spawnOpts: Record<string, unknown> = {
@@ -353,14 +395,7 @@ export class CliProvider implements LLMProvider {
       windowsHide: true,
       // POSIX: own process group, so a kill reaches tools the CLI started.
       detached: !isWin,
-      env: buildChildEnv(this.kind, srcEnv, {
-        platform: c.platform,
-        binaryDir: c.binary === c.requestedName && c.isBareName ? undefined : dirOf(c.binary),
-        maxOutputTokens: request.maxOutputTokens,
-        purpose: run.purpose,
-        loginOnly: run.loginOnly,
-        extraEnv: run.extraEnv,
-      }),
+      env: childEnv,
     };
     // cwd is the vault root so the CLI sees the user's notes, not the
     // Obsidian app install directory it would inherit from our process.
@@ -394,7 +429,7 @@ export class CliProvider implements LLMProvider {
       );
     }
 
-    const parser: OutputParser = createOutputParser(this.kind);
+    const parser: OutputParser = createOutputParser(this.kind, { geminiStructured });
     const queue: string[] = [];
     let done = false;
     let closed = false;
@@ -521,12 +556,36 @@ export class CliProvider implements LLMProvider {
       if (lineBuf.length > MAX_WATCHED_LINE) lineBuf = "";
     };
 
+    // Fail closed (A13): Claude's `system/init.tools` lists the tools the
+    // session really has. A tool outside the allow-list ogstack passed means
+    // the CLI ignored `--tools`: kill the process group at once (no graceful
+    // SIGINT: nothing may run) and fail. Nothing from the run is shown.
+    const allowedTools = isClaude ? new Set<string>(claudeToolList(run.purpose, run.writePolicy)) : null;
+    let toolsChecked = false;
+    let unexpectedTools = null as string[] | null;
+    const checkInitTools = (): void => {
+      if (!allowedTools || toolsChecked) return;
+      const tools = parser.initTools();
+      if (!tools) return;
+      toolsChecked = true;
+      const extra = tools.filter((t) => !allowedTools.has(t));
+      if (extra.length === 0) return;
+      unexpectedTools = extra;
+      queue.length = 0;
+      done = true;
+      terminating = true;
+      killTree("SIGKILL");
+      wake();
+    };
+
     proc.stdout?.on("data", (chunk: unknown) => {
       if (done) return;
       resetIdle();
       const text = String(chunk);
       for (const t of parser.push(text)) queue.push(t);
       afterParse();
+      checkInitTools();
+      if (unexpectedTools) return;
       if (isClaude) watchForResult(text);
       wake();
     });
@@ -582,7 +641,7 @@ export class CliProvider implements LLMProvider {
     let yieldedAnything = false;
     try {
       while (true) {
-        if (aborted) break;
+        if (aborted || unexpectedTools) break;
         if (queue.length > 0) {
           const next = queue.shift() as string;
           if (next.length === 0) continue;
@@ -598,6 +657,7 @@ export class CliProvider implements LLMProvider {
         c.reportStop({ reason: "aborted" });
         throw abortError();
       }
+      if (unexpectedTools) throw c.fail("unknown", "", { unexpectedTools });
 
       const parsedCode = parser.errorCode();
       const inBand = parser.fatalError();

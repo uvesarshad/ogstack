@@ -4,11 +4,14 @@ import {
   BINARY_NAMES,
   CLI_LABELS,
   INSTALL_HINTS,
-  captureProcess,
+  captureCliCommand,
+  detectGeminiStructuredOutput,
   findCliBinary,
   getChildProcess,
   isPathForOtherCli,
   isSafeCliPath,
+  GEMINI_PROBE_TIMEOUT_MS,
+  peekGeminiStructuredOutput,
   type CaptureResult,
   type ChildProcessModule,
   type CliBinarySource,
@@ -17,7 +20,6 @@ import {
 } from "./binary";
 import { buildChildEnv } from "./env";
 import type { CliBilling, CliKind } from "./types";
-import { buildWindowsShimInvocation, isWindowsShim } from "./windows";
 
 // Free pre-flight check for one CLI (A6): is it installed, which version, is it
 // signed in, and who pays. Uses only commands that cost no quota (`--version`,
@@ -40,6 +42,12 @@ export interface CliStatus {
   detail: string;
   /** What to do next, when something is wrong. */
   fix?: string;
+  /**
+   * Gemini CLI only: true when its `--help` lists `--output-format stream-json`
+   * (so replies carry tool activity and usage), false when it stays plain
+   * text. Absent for other CLIs and when the probe could not run.
+   */
+  structuredOutput?: boolean;
 }
 
 export interface CliStatusOptions {
@@ -153,6 +161,24 @@ function claudeAuthStatus(auth: ClaudeAuth): Pick<CliStatus, "signedIn" | "billi
 // Codex: `codex login status`
 // ---------------------------------------------------------------------------
 
+// `codex exec` bills CODEX_API_KEY when it is in the environment, even though
+// `codex login status` still says "Logged in using ChatGPT" (live, Codex
+// 0.169). OPENAI_API_KEY is ignored by `codex exec`.
+const CODEX_BILLING_KEY = "CODEX_API_KEY";
+
+function hasEnvKey(env: Record<string, string>, name: string): boolean {
+  return Object.keys(env).some((k) => k.toUpperCase() === name && !!env[k]);
+}
+
+function codexKeyInEnvStatus(): Pick<CliStatus, "signedIn" | "billing" | "detail" | "fix"> {
+  return {
+    signedIn: true,
+    billing: "api-key",
+    detail: `${CODEX_BILLING_KEY} is set, so Codex bills that OpenAI API key instead of your ChatGPT plan (even if your ChatGPT login also works).`,
+    fix: `Turn on "Use the CLI's own login only" in Settings → ogstack, or remove ${CODEX_BILLING_KEY} from Obsidian's environment and from this CLI's extra variables.`,
+  };
+}
+
 // Never echoes the output: `codex login status` can print a masked API key.
 function codexLoginStatus(r: CaptureResult): Pick<CliStatus, "signedIn" | "billing" | "detail" | "fix"> {
   const text = `${r.stdout}\n${r.stderr}`.toLowerCase();
@@ -178,6 +204,18 @@ function codexLoginStatus(r: CaptureResult): Pick<CliStatus, "signedIn" | "billi
 // Running the free commands
 // ---------------------------------------------------------------------------
 
+/** The scrubbed environment a real run of this CLI would get (login-only stripping and the user's extra variables applied). */
+function statusEnv(kind: CliKind, settings: GStackSettings, binary: string, opts: CliStatusOptions): Record<string, string> {
+  const platform = opts.platform ?? (typeof process !== "undefined" ? process.platform : "");
+  const src = opts.env ?? (typeof process !== "undefined" ? process.env : {});
+  return buildChildEnv(kind, src, {
+    platform,
+    binaryDir: dirOf(binary),
+    loginOnly: settings.cliLoginOnly !== false,
+    extraEnv: parseCliEnv(settings.cliEnv?.[kind] ?? ""),
+  });
+}
+
 async function runFree(
   cp: ChildProcessModule,
   kind: CliKind,
@@ -188,23 +226,13 @@ async function runFree(
 ): Promise<CaptureResult> {
   const platform = opts.platform ?? (typeof process !== "undefined" ? process.platform : "");
   const src = opts.env ?? (typeof process !== "undefined" ? process.env : {});
-  const env = buildChildEnv(kind, src, {
+  const comspecKey = Object.keys(src).find((k) => k.toUpperCase() === "COMSPEC");
+  return captureCliCommand(cp, binary, args, {
+    env: statusEnv(kind, settings, binary, opts),
+    timeoutMs: opts.timeoutMs ?? CLI_STATUS_TIMEOUT_MS,
     platform,
-    binaryDir: dirOf(binary),
-    loginOnly: settings.cliLoginOnly !== false,
-    extraEnv: parseCliEnv(settings.cliEnv?.[kind] ?? ""),
+    comspec: comspecKey ? src[comspecKey] : undefined,
   });
-  const timeoutMs = opts.timeoutMs ?? CLI_STATUS_TIMEOUT_MS;
-  if (platform === "win32" && isWindowsShim(binary)) {
-    const comspecKey = Object.keys(src).find((k) => k.toUpperCase() === "COMSPEC");
-    try {
-      const inv = buildWindowsShimInvocation(binary, args, (comspecKey ? src[comspecKey] : undefined) || "cmd.exe");
-      return await captureProcess(cp, inv.file, inv.args, { env, timeoutMs, windowsVerbatimArguments: true });
-    } catch (err: unknown) {
-      return { code: null, stdout: "", stderr: "", timedOut: false, error: (err as Error).message };
-    }
-  }
-  return captureProcess(cp, binary, args, { env, timeoutMs });
 }
 
 function shortReason(r: CaptureResult, seconds: number): string {
@@ -216,7 +244,10 @@ function shortReason(r: CaptureResult, seconds: number): string {
 /**
  * Free status check for one CLI. Never throws; never sends a message to the
  * model. Commands: `--version`, plus `claude auth status` or `codex login
- * status`. Gemini CLI has no free sign-in check, so `signedIn` stays null.
+ * status`. Gemini CLI has no free sign-in check, so `signedIn` stays null; its
+ * `--help` is read once (cached per binary) to see whether it can print
+ * structured output. A CODEX_API_KEY in the child environment makes Codex
+ * report API-key billing whatever `codex login status` says.
  */
 export async function getCliStatus(kind: CliKind, settings: GStackSettings, opts: CliStatusOptions = {}): Promise<CliStatus> {
   const platform = opts.platform ?? (typeof process !== "undefined" ? process.platform : "");
@@ -267,11 +298,15 @@ export async function getCliStatus(kind: CliKind, settings: GStackSettings, opts
   const base = { installed: true, path: found.path, source: found.source, ...(version ? { version } : {}) };
 
   if (kind === "gemini-cli") {
+    // Same probe (and memory) a run uses: `gemini --help`, once per binary.
+    const help = await detectGeminiStructuredOutput(found.path, () => runFree(cp, kind, settings, found.path, ["--help"], { ...opts, timeoutMs: opts.timeoutMs ?? GEMINI_PROBE_TIMEOUT_MS }));
+    const probed = peekGeminiStructuredOutput(found.path);
     return {
       ...base,
       signedIn: null,
       billing: "unknown",
       detail: "Sign-in state can't be checked without sending a message. Send a test message to confirm.",
+      ...(probed !== undefined ? { structuredOutput: help } : {}),
     };
   }
 
@@ -291,6 +326,10 @@ export async function getCliStatus(kind: CliKind, settings: GStackSettings, opts
     return { ...base, ...claudeAuthStatus(auth) };
   }
 
+  // CODEX_API_KEY wins over the ChatGPT login: no need to ask the CLI.
+  if (hasEnvKey(statusEnv(kind, settings, found.path, opts), CODEX_BILLING_KEY)) {
+    return { ...base, ...codexKeyInEnvStatus() };
+  }
   const r = await runFree(cp, kind, settings, found.path, ["login", "status"], opts);
   if (r.timedOut || (r.code === null && r.error)) {
     return { ...base, signedIn: null, billing: "unknown", detail: "Checking the sign-in state didn't finish. Send a test message to confirm." };
@@ -310,9 +349,10 @@ interface CacheEntry {
 const cache = new Map<CliKind, CacheEntry>();
 const inflight = new Map<CliKind, { key: string; promise: Promise<CliStatus> }>();
 
-// What a status depends on besides the machine: the saved path and the login-only switch.
+// What a status depends on besides the machine: the saved path, the login-only
+// switch and the extra variables (CODEX_API_KEY there changes the billing).
 function cacheKey(kind: CliKind, settings: GStackSettings): string {
-  return `${getCliPath(settings, kind).trim()}|${settings.cliLoginOnly !== false ? 1 : 0}`;
+  return `${getCliPath(settings, kind).trim()}|${settings.cliLoginOnly !== false ? 1 : 0}|${settings.cliEnv?.[kind] ?? ""}`;
 }
 
 /** The last status for a CLI if it is recent and was taken with the same settings, else null. Never runs anything. */

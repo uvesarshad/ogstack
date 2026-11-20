@@ -1,5 +1,7 @@
 import type { CliKind } from "./types";
 import { isDesktop } from "../platform";
+import { geminiSupportsStreamJson } from "./parsers";
+import { buildWindowsShimInvocation, isWindowsShim } from "./windows";
 
 // Binary lookup and input validation for the CLI providers. Security-sensitive:
 // see docs/api/cli-providers.md before changing anything here.
@@ -454,6 +456,87 @@ export function captureProcess(cp: ChildProcessModule, file: string, args: strin
     proc.on("error", (err) => finish(null, err instanceof Error ? err.message : "spawn failed"));
     proc.on("close", (code) => finish(typeof code === "number" ? code : null));
   });
+}
+
+export interface CaptureCommandOptions {
+  /** The scrubbed child environment (buildChildEnv). */
+  env: Record<string, string>;
+  timeoutMs: number;
+  platform: string;
+  /** The caller's ComSpec value, for the Windows shim route. */
+  comspec?: string;
+}
+
+/**
+ * `captureProcess` for one of the CLIs' own commands: a Windows .cmd/.bat
+ * shim goes through cmd.exe with verbatim arguments (same route as a run),
+ * everything else is spawned directly. No shell, no stdin. Never throws.
+ */
+export async function captureCliCommand(
+  cp: ChildProcessModule,
+  binary: string,
+  args: string[],
+  opts: CaptureCommandOptions
+): Promise<CaptureResult> {
+  if (opts.platform === "win32" && isWindowsShim(binary)) {
+    try {
+      const inv = buildWindowsShimInvocation(binary, args, opts.comspec || "cmd.exe");
+      return await captureProcess(cp, inv.file, inv.args, { env: opts.env, timeoutMs: opts.timeoutMs, windowsVerbatimArguments: true });
+    } catch (err: unknown) {
+      return { code: null, stdout: "", stderr: "", timedOut: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  return captureProcess(cp, binary, args, { env: opts.env, timeoutMs: opts.timeoutMs });
+}
+
+// ---------------------------------------------------------------------------
+// Gemini CLI: structured-output support (A18)
+// ---------------------------------------------------------------------------
+// Gemini CLI is not installed on the development machine, so support for
+// `--output-format stream-json` is read from `gemini --help` at run time: once
+// per binary path, remembered in memory for the session. The run and the
+// status card share this one probe.
+
+/** Cap on the `--help` probe. */
+export const GEMINI_PROBE_TIMEOUT_MS = 10_000;
+
+const geminiProbeResults = new Map<string, boolean>();
+const geminiProbeInflight = new Map<string, Promise<boolean>>();
+
+/** The remembered probe result for this binary, or undefined when it has not been probed (or the probe was inconclusive). */
+export function peekGeminiStructuredOutput(binary: string): boolean | undefined {
+  return geminiProbeResults.get(binary);
+}
+
+/**
+ * Does this Gemini binary list `--output-format stream-json`? `capture` runs
+ * `<gemini> --help` (callers supply their own scrubbed environment and
+ * timeout). A timeout or spawn failure counts as "not supported" for this run
+ * but is not remembered, so the next run asks again.
+ */
+export function detectGeminiStructuredOutput(binary: string, capture: () => Promise<CaptureResult>): Promise<boolean> {
+  const known = geminiProbeResults.get(binary);
+  if (known !== undefined) return Promise.resolve(known);
+  const running = geminiProbeInflight.get(binary);
+  if (running) return running;
+  const promise = capture()
+    .then((r) => {
+      const text = `${r.stdout}\n${r.stderr}`;
+      if (r.timedOut || r.error || !text.trim()) return false;
+      const supported = geminiSupportsStreamJson(text);
+      geminiProbeResults.set(binary, supported);
+      return supported;
+    })
+    .catch(() => false)
+    .finally(() => { geminiProbeInflight.delete(binary); });
+  geminiProbeInflight.set(binary, promise);
+  return promise;
+}
+
+/** Forget remembered Gemini probes (tests). */
+export function clearGeminiProbeCache(): void {
+  geminiProbeResults.clear();
+  geminiProbeInflight.clear();
 }
 
 export interface LoginShellProbeOptions {

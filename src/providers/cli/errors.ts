@@ -106,6 +106,8 @@ export interface CliErrorContext {
   requestedName?: string;
   /** Unix seconds when a usage limit resets, when the CLI said so. */
   resetsAt?: number;
+  /** Tools the CLI offered beyond ogstack's allow-list: it ignored the tool restrictions (A13). Used with code `unknown`. */
+  unexpectedTools?: string[];
 }
 
 /** Local time a limit resets: time only when it is within the next 20 hours, else day and time. */
@@ -176,6 +178,11 @@ export function describeCliError(code: CliErrorCode, kind: CliKind, ctx: CliErro
       return `${label} stopped responding and was stopped. Try again, or ask for something shorter.${rawSuffix(ctx.rawMessage)}`;
     case "unknown":
     default: {
+      if (ctx.unexpectedTools && ctx.unexpectedTools.length > 0) {
+        const shown = ctx.unexpectedTools.slice(0, 5).map((t) => t.replace(/[^\w.:*-]/g, "").slice(0, 40)).filter(Boolean);
+        const more = ctx.unexpectedTools.length > shown.length ? ` and ${ctx.unexpectedTools.length - shown.length} more` : "";
+        return `${label} ignored ogstack's tool restrictions: it offered tools ogstack did not allow (${shown.join(", ")}${more}). ogstack stopped it before anything ran. Update ${label}, and report this if it still happens after updating.`;
+      }
       const raw = rawSuffix(ctx.rawMessage);
       return raw
         ? `${label} reported an error.${raw}`

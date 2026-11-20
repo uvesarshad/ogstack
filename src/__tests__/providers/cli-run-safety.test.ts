@@ -37,6 +37,7 @@ vi.mock("../../providers/cli/parsers", async (importOriginal) => {
         runInfo: () => (hooks.info ? { ...hooks.info } : p.runInfo()),
         drainActivity: () => { const a = hooks.activity.splice(0) as CliActivity[]; return [...a, ...p.drainActivity()]; },
         errorCode: () => (hooks.errorCode as CliErrorCode | undefined) ?? p.errorCode(),
+        initTools: () => p.initTools(),
       };
     },
   };
@@ -126,6 +127,7 @@ function setup(kind: CliKind, extra: Partial<CliProviderOptions> & { run?: Parti
     processKill,
     fileDeps: mem.deps,
     randomUUID: () => NEW_ID,
+    geminiStructuredOutput: false, // no `--help` probe here (cli-followups.test.ts covers it)
     ...opts,
   });
   return { provider, procs, calls, processKill, mem, proc: () => procs[0] };

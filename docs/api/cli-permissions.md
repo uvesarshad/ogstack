@@ -47,10 +47,14 @@ Built by `buildClaudeSettings(readDeny, writePolicy)` and written by `createRunF
 | CLI | argv (every purpose) |
 |---|---|
 | Codex | `exec --skip-git-repo-check --json --ephemeral --sandbox read-only [--model <name>]` |
-| Gemini CLI | `-p --approval-mode default [--model <name>]` |
+| Gemini CLI | `-p --approval-mode default [--output-format stream-json] [--model <name>]` |
 
 - Codex `--ephemeral` keeps no session files. A vault-planted `.codex/config.toml` (e.g. an MCP server command) was verified not to run: Codex treats the vault as an untrusted project, so no refusal is needed.
 - Gemini CLI: before spawning, ogstack refuses to start when the vault contains `.gemini/settings.json` or `.gemini/extensions/` (vault-level config can start MCP servers and extensions). The error tells the user to move it out of the vault (e.g. into `~/.gemini`). Not live-verified: Gemini CLI is not installed on the test machine.
+- Gemini `--output-format stream-json` is added only when `gemini --help` lists it (probed once per binary, cached for the session; see cli-providers.md). It changes the output format only, not what Gemini may do.
+
+## Tool-list check (A13)
+The flags are asked for, then verified: Claude's `system/init.tools` must contain only tools from the allow-list ogstack passed (`Read,Grep,Glob`, plus `Edit,Write` for an agent run with a write policy, none for a side run). Anything else (live, the old `--disallowedTools` flags left 18 extra tools such as `Task`, `Skill`, `Workflow`, `RemoteTrigger`) kills the process group with SIGKILL before it can act and fails the run with `unknown` and the text "ignored ogstack's tool restrictions … update it, report this". Fail closed: no retry, no relaxed mode. An init without a `tools` list is not checked.
 
 ## Trust boundary
 The CLI is a separate agent with its own tools, configuration and login. ogstack starts it with the flags above, a scrubbed environment and a kill switch; it cannot veto what the CLI does inside those limits.
@@ -70,6 +74,10 @@ The CLI is a separate agent with its own tools, configuration and login. ogstack
 7. Side purpose with `--tools ""`: init reports no tools; with `--disable-slash-commands` no skills or slash commands ("/code-review" is not run).
 8. Agent with policy `Projects`: `Projects/new.md` written; `Other/x.md` and `Projects/evil.js` refused ("requires approval, and this session has no approval surface"); `.obsidian/evil.js` denied. Denials arrive as `system/permission_denied` events and in `result.permission_denials`.
 9. SIGINT to the process group mid-reply: Claude Code stops within ~1 s, emits `result` `error_during_execution` ("[Request interrupted by user]") and exits 0.
+
+## Billing keys per CLI (live)
+- Claude Code: `ANTHROPIC_API_KEY` makes `auth status` and `system/init` report an API key (`apiKeySource: "ANTHROPIC_API_KEY"`).
+- Codex 0.169 (verified 2026-11-21): with `CODEX_API_KEY` in the environment, `codex exec` bills that key (a fake key failed with 401 "Incorrect API key") even though `codex login status` still prints "Logged in using ChatGPT". `OPENAI_API_KEY` is ignored by `codex exec` (a run with a fake one succeeded on the ChatGPT login). So `getCliStatus` reports billing `api-key` whenever the effective child environment (after login-only stripping and the user's extra variables) holds `CODEX_API_KEY`, naming the variable and the fix; it does not even ask `codex login status` then. `OPENAI_API_KEY` stays in the login-only strip list anyway (harmless).
 
 ## Versions and risks
 - Minimum tested versions: Claude Code 2.1.329, Codex 0.169.0. Gemini CLI: untested here. Older versions may reject `--tools`, `--permission-prompts`, `--append-system-prompt-file` or `--disable-slash-commands` (fails closed as `unknown_option`).
