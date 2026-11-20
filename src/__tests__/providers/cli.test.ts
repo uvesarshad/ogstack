@@ -20,6 +20,24 @@ import {
   ChildProcessModule,
 } from "../../providers/cli";
 import type { LLMRequest, StopInfo, UsageInfo } from "../../providers/provider-interface";
+import type { RunFilesDeps } from "../../providers/cli/run-files";
+
+// In-memory stand-in for Node fs/os/path (per-run settings and prompt files).
+function memoryFileDeps(): RunFilesDeps {
+  const files = new Map<string, string>();
+  let n = 0;
+  return {
+    tmpdir: () => "/tmp",
+    join: (...parts: string[]) => parts.join("/").replace(/\/+/g, "/"),
+    fs: {
+      mkdtempSync: (prefix: string) => `${prefix}${++n}`,
+      writeFileSync: (file: string, data: string) => { files.set(file, data); },
+      rmSync: (dir: string) => { for (const k of [...files.keys()]) if (k.startsWith(dir + "/")) files.delete(k); },
+      existsSync: (p: string) => files.has(p),
+    },
+  };
+}
+const ARGS_FILES = { settingsFile: "/tmp/run/settings.json" };
 
 // ---------------------------------------------------------------------------
 // Fake child process
@@ -66,6 +84,8 @@ function setup(kind: CliKind, extra: Partial<CliProviderOptions> & { run?: Parti
     resolveBinary: (n) => `/usr/local/bin/${n}`,
     binaryExists: () => true,
     processKill,
+    fileDeps: memoryFileDeps(),
+    randomUUID: () => "11111111-2222-4333-8444-555555555555",
     ...opts,
   });
   return { provider, procs, calls, processKill, proc: () => procs[0] };
@@ -171,7 +191,7 @@ describe("buildArgs", () => {
   const forbidden = ["--dangerously-skip-permissions", "bypassPermissions", "--yolo", "-y", "danger-full-access", "--full-auto", "--dangerously-bypass-approvals-and-sandbox", "--allowedTools"];
 
   it("claude-cli: print mode, stream-json, explicit default permission mode, write/exec/network tools denied", () => {
-    const args = buildArgs("claude-cli", "");
+    const args = buildArgs("claude-cli", "", ARGS_FILES);
     expect(args[0]).toBe("-p");
     expect(args[args.indexOf("--output-format") + 1]).toBe("stream-json");
     expect(args).toContain("--verbose");
@@ -185,9 +205,12 @@ describe("buildArgs", () => {
     for (const f of forbidden) expect(args).not.toContain(f);
   });
 
-  it("claude-cli: allowWrites only re-admits file edits (Bash and network stay denied)", () => {
-    const args = buildArgs("claude-cli", "sonnet", true);
-    expect(args[args.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+  it("claude-cli: an agent run with a write policy only adds Edit/Write (Bash and network stay denied, never acceptEdits)", () => {
+    const policy = { allowedFolders: ["Projects"], protectedFolders: [".obsidian"] };
+    const args = buildArgs("claude-cli", "sonnet", { ...ARGS_FILES, purpose: "agent", writePolicy: policy });
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
+    expect(args).not.toContain("acceptEdits");
+    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Edit,Write");
     const denied = args[args.indexOf("--disallowedTools") + 1].split(",");
     expect(denied).toEqual(expect.arrayContaining(["Bash", "WebFetch", "WebSearch"]));
     expect(denied).not.toContain("Edit");
@@ -201,32 +224,39 @@ describe("buildArgs", () => {
     expect(claudeDeniedTools(true)).toContain("Bash");
   });
 
-  it("codex-cli: exec + json + read-only sandbox by default", () => {
+  it("codex-cli: exec + json + ephemeral + read-only sandbox", () => {
     const args = buildArgs("codex-cli", "gpt-5");
     expect(args[0]).toBe("exec");
     expect(args).toContain("--skip-git-repo-check");
     expect(args).toContain("--json");
+    expect(args).toContain("--ephemeral");
     expect(args[args.indexOf("--sandbox") + 1]).toBe("read-only");
     expect(args[args.indexOf("--model") + 1]).toBe("gpt-5");
     for (const f of forbidden) expect(args).not.toContain(f);
   });
 
-  it("codex-cli: allowWrites uses workspace-write, never full access", () => {
-    const args = buildArgs("codex-cli", "", true);
-    expect(args[args.indexOf("--sandbox") + 1]).toBe("workspace-write");
+  it("codex-cli: stays read-only even for an agent run with a write policy", () => {
+    const args = buildArgs("codex-cli", "", { purpose: "agent", writePolicy: { allowedFolders: ["/"], protectedFolders: [] } });
+    expect(args[args.indexOf("--sandbox") + 1]).toBe("read-only");
+    expect(args).not.toContain("workspace-write");
     expect(args).not.toContain("--model");
     for (const f of forbidden) expect(args).not.toContain(f);
   });
 
-  it("gemini-cli: -p with explicit default approval mode; auto_edit when writes allowed", () => {
+  it("gemini-cli: -p with explicit default approval mode, even for an agent run with a write policy", () => {
     const args = buildArgs("gemini-cli", "gemini-2.5-pro");
     expect(args[0]).toBe("-p");
     expect(args[args.indexOf("--approval-mode") + 1]).toBe("default");
     expect(args[args.indexOf("--model") + 1]).toBe("gemini-2.5-pro");
     for (const f of forbidden) expect(args).not.toContain(f);
-    const w = buildArgs("gemini-cli", "", true);
-    expect(w[w.indexOf("--approval-mode") + 1]).toBe("auto_edit");
+    const w = buildArgs("gemini-cli", "", { purpose: "agent", writePolicy: { allowedFolders: ["P"], protectedFolders: [] } });
+    expect(w[w.indexOf("--approval-mode") + 1]).toBe("default");
+    expect(w).not.toContain("auto_edit");
     for (const f of forbidden) expect(w).not.toContain(f);
+  });
+
+  it("claude-cli refuses to build argv without a settings file (fail closed)", () => {
+    expect(() => buildArgs("claude-cli", "")).toThrow(/settings file/);
   });
 });
 
@@ -383,13 +413,17 @@ describe("CliProvider lifecycle", () => {
     expect(c.opts.detached).toBe(true);
     expect(c.opts.cwd).toBe("/vault");
     const env = c.opts.env as Record<string, string>;
-    expect(env.ANTHROPIC_API_KEY).toBe("sk-ant-secret");
+    // Login only (the default): the inherited API key never reaches the CLI.
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(env.OPENAI_API_KEY).toBeUndefined();
     expect(env.GITHUB_TOKEN).toBeUndefined();
     expect(env.NODE_OPTIONS).toBeUndefined();
     expect(env.PATH.startsWith("/usr/local/bin:")).toBe(true);
     expect(c.args).toContain("--disallowedTools");
-    expect(proc().stdin.written.endsWith("Human: hi\n\nAssistant:")).toBe(true);
+    expect(c.args[c.args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob");
+    expect(c.args).toContain("--no-session-persistence");
+    // The system prompt travels in a file; stdin holds only the transcript.
+    expect(proc().stdin.written).toBe("Human: hi\n\nAssistant:");
     expect(proc().stdin.ended).toBe(true);
     proc().out(delta("ok"));
     proc().close(0);
@@ -401,7 +435,8 @@ describe("CliProvider lifecycle", () => {
     const { provider, calls, proc } = setup("claude-cli", { run: { purpose: "agent", writePolicy: policy } });
     const p = run(provider.stream(req()));
     await flush();
-    expect(calls[0].args[calls[0].args.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
+    expect(calls[0].args[calls[0].args.indexOf("--permission-mode") + 1]).toBe("default");
+    expect(calls[0].args[calls[0].args.indexOf("--tools") + 1]).toBe("Read,Grep,Glob,Edit,Write");
     proc().out(delta("x"));
     proc().close(0);
     await p;
@@ -409,17 +444,20 @@ describe("CliProvider lifecycle", () => {
 
   it("keeps read-only flags for chat and side runs, and for agent runs without a write policy", async () => {
     const policy = { allowedFolders: ["Projects"], protectedFolders: [] };
-    const cases: Partial<CliRunOptions>[] = [
-      {},
-      { purpose: "chat", writePolicy: policy },
-      { purpose: "side", writePolicy: policy },
-      { purpose: "agent", writePolicy: null },
+    const cases: [Partial<CliRunOptions>, string][] = [
+      [{}, "Read,Grep,Glob"],
+      [{ purpose: "chat", writePolicy: policy }, "Read,Grep,Glob"],
+      [{ purpose: "side", writePolicy: policy }, ""],
+      [{ purpose: "agent", writePolicy: null }, "Read,Grep,Glob"],
     ];
-    for (const runOpts of cases) {
+    for (const [runOpts, tools] of cases) {
       const { provider, calls, proc } = setup("claude-cli", { run: runOpts });
       const p = run(provider.stream(req()));
       await flush();
-      expect(calls[0].args).toEqual(buildArgs("claude-cli", ""));
+      const args = calls[0].args;
+      expect(args[args.indexOf("--tools") + 1]).toBe(tools);
+      expect(args[args.indexOf("--disallowedTools") + 1].split(",")).toEqual(expect.arrayContaining(["Edit", "Write"]));
+      expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
       proc().out(delta("x"));
       proc().close(0);
       await p;
@@ -505,7 +543,9 @@ describe("CliProvider lifecycle", () => {
     expect(body).toContain("fatal: auth failed");
     expect(body).toContain("[redacted]");
     expect(body).not.toContain("AIzaSyA1234567890abcdefghijkl");
-    expect(body.length).toBeLessThan(900);
+    // Only the 600-character tail of stderr is kept.
+    expect(body).not.toContain("x".repeat(650));
+    expect(body.length).toBeLessThan(2000);
     // never echoes env values or the prompt
     expect(body).not.toContain("sk-ant-secret");
     expect(body).not.toContain("Human:");
@@ -541,7 +581,9 @@ describe("CliProvider lifecycle", () => {
     await flush();
     proc().err("Unknown argument: approval-mode\n");
     proc().close(1);
-    expect(((await p).error as { body: string }).body).toContain("may be too old");
+    const err = (await p).error as CliError;
+    expect(err.body).toContain("may be too old");
+    expect(err.code).toBe("unknown_option");
   });
 
   it("reports spawn errors (ENOENT) clearly", async () => {
@@ -549,12 +591,13 @@ describe("CliProvider lifecycle", () => {
     const p = run(provider.stream(req()));
     await flush();
     proc().emit("error", Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }));
-    const body = ((await p).error as { body: string }).body;
-    expect(body).toContain("Failed to start Codex CLI");
-    expect(body).toContain("ENOENT");
+    const err = (await p).error as CliError;
+    expect(err.body).toContain("Failed to start Codex CLI");
+    expect(err.body).toContain("ENOENT");
+    expect(err.code).toBe("not_found");
   });
 
-  it("kills the process group immediately on abort, then SIGKILL after the grace period", async () => {
+  it("stops the process group with SIGINT on abort, then SIGTERM, then SIGKILL after the grace period", async () => {
     vi.useFakeTimers();
     const { provider, proc, processKill } = setup("claude-cli", { killGraceMs: 1000 });
     const controller = new AbortController();
@@ -567,10 +610,13 @@ describe("CliProvider lifecycle", () => {
     const res = await p;
     expect(res.chunks).toEqual(["par"]);
     expect((res.error as Error).name).toBe("AbortError");
-    expect(processKill).toHaveBeenCalledWith(-4242, "SIGTERM");
+    expect(processKill.mock.calls).toEqual([[-4242, "SIGINT"]]);
     expect(r.stops).toEqual([{ reason: "aborted" }]);
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(processKill).toHaveBeenCalledWith(-4242, "SIGKILL");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(processKill).toHaveBeenLastCalledWith(-4242, "SIGTERM");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(processKill).toHaveBeenLastCalledWith(-4242, "SIGKILL");
+    expect(processKill).toHaveBeenCalledTimes(3);
   });
 
   it("does not SIGKILL when the process exits within the grace period", async () => {
@@ -593,7 +639,7 @@ describe("CliProvider lifecycle", () => {
     await flush();
     controller.abort();
     await p;
-    expect(proc().kills).toContain("SIGTERM");
+    expect(proc().kills).toContain("SIGINT");
   });
 
   it("never spawns when the signal is already aborted", async () => {
@@ -620,7 +666,8 @@ describe("CliProvider lifecycle", () => {
     const res = await p;
     expect(res.chunks).toEqual(["a"]);
     expect((res.error as { body: string }).body).toContain("no output for 5s");
-    expect(processKill).toHaveBeenCalledWith(-4242, "SIGTERM");
+    expect((res.error as CliError).code).toBe("timeout");
+    expect(processKill).toHaveBeenCalledWith(-4242, "SIGINT");
     expect(r.stops[0].reason).toBe("error");
   });
 
@@ -645,7 +692,7 @@ describe("CliProvider lifecycle", () => {
     proc().out("first");
     expect((await first).value).toBe("first");
     await gen.return(undefined);
-    expect(processKill).toHaveBeenCalledWith(-4242, "SIGTERM");
+    expect(processKill).toHaveBeenCalledWith(-4242, "SIGINT");
   });
 
   it("rejects an invalid path or model before spawning", async () => {
@@ -669,8 +716,9 @@ describe("CliProvider lifecycle", () => {
 
   it("gives a per-CLI install hint when the binary is missing", async () => {
     const { provider, calls } = setup("gemini-cli", { resolveBinary: (n) => n, binaryExists: () => false });
-    const body = ((await run(provider.stream(req()))).error as { body: string }).body;
-    expect(body).toContain("@google/gemini-cli");
+    const err = (await run(provider.stream(req()))).error as CliError;
+    expect(err.body).toContain("@google/gemini-cli");
+    expect(err.code).toBe("not_found");
     expect(calls).toHaveLength(0);
   });
 
@@ -756,7 +804,7 @@ describe("CLI contracts", () => {
     expect(f.hint).toContain("sign in");
   });
 
-  it("CliProvider failures are CliErrors with code unknown (for now)", async () => {
+  it("CliProvider failures are CliErrors (unclassified empty reply → unknown)", async () => {
     const { provider, proc } = setup("gemini-cli");
     const p = run(provider.stream(req()));
     await flush();
