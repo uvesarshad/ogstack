@@ -80,6 +80,7 @@ import { MarkdownView, TFile } from "obsidian";
 import { BarChat, BarChatConfig } from "../../bar-chat";
 import type { ChatStore } from "../../chat-store";
 import { clearScoutCache } from "../../chat/prompt-builder";
+import { FORK_BUSY_NOTICE } from "../../chat/fork";
 import type { GStackSettings } from "../../settings";
 import type { Skill } from "../../skill-loader";
 import { held, installDom, makeSettings, makeSkill, makeStore, makeVault, reply, until, flush, FakeVault } from "./harness";
@@ -598,5 +599,49 @@ describe("chat picker in the floating bar", () => {
     expect(m.bar.getCurrentSessionId()).toBe(older.id);
     expect(m.q(".gstack-bar2-session-menu")).toBeNull();
     expect(m.root.textContent).toContain("older answer");
+  });
+});
+
+describe("fork from a message (A24)", () => {
+  it("every message has a labelled Fork button; forking switches this window to the new chat", async () => {
+    const m = mount();
+    m.bar.show();
+    m.send("one");
+    await settle(m.bar);
+    m.send("two");
+    await settle(m.bar);
+    const btns = m.qa(".gstack-bar2-fork-btn");
+    expect(btns).toHaveLength(4);
+    expect(btns.every((b) => b.getAttribute("aria-label") === "Fork from here")).toBe(true);
+    const source = m.bar.getCurrentSessionId()!;
+    btns[1].click();
+    await until(() => m.bar.getCurrentSessionId() !== source);
+    await flush();
+    const fork = store.getSession(m.bar.getCurrentSessionId()!)!;
+    expect(fork.messages.map((x) => x.content)).toEqual(["one", "Hello there, this is a reply."]);
+    expect(fork.notePath).toBe("A.md");
+    expect(fork.title).toBe("one (fork)");
+    expect(store.getSession(source)!.messages).toHaveLength(4);
+    expect(m.qa(".gstack-bar2-msg-user, .gstack-bar2-msg-assistant")).toHaveLength(2);
+  });
+
+  it("hides Fork while a reply runs and refuses to fork a chat whose reply is still running", async () => {
+    const m = mount();
+    m.bar.show();
+    m.send("one");
+    await settle(m.bar);
+    const stale = m.qa(".gstack-bar2-fork-btn")[0];
+    const gate = held("partial");
+    h.script = gate.script;
+    m.send("two");
+    await until(() => m.bar.isBusy());
+    await flush();
+    expect(m.qa(".gstack-bar2-fork-btn")).toHaveLength(0);
+    stale.click(); // a button rendered before the turn started
+    await flush();
+    expect(h.notices).toContain(FORK_BUSY_NOTICE);
+    expect(store.getSessions()).toHaveLength(1);
+    gate.release();
+    await settle(m.bar);
   });
 });

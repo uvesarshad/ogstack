@@ -10,6 +10,7 @@
  *   - Context chips / panels      — context, model, skill, run chips (.gstack-bar2-chip*)
  *   - Write approval modal        — agent write diff preview (.gstack-write-approval-*)
  *   - Chat sidebar                — right-side panel (.gstack-chat-*)
+ *   - Sidebar chat tabs           — open-chat tab strip (.gstack-chat-tab*)
  *   - Welcome modal               — first-run modal (.gstack-welcome-*)
  *   - Import skills modal         — GitHub import (.gstack-import-*)
  *   - Manage installed skills     — list/delete modal (.gstack-manage-skills-*)
@@ -134,6 +135,117 @@
   flex: 1;
   overflow-y: auto;
   min-height: 0;
+}
+
+/* ── Sidebar chat tabs (A24) ──────────────────────────────────── */
+
+/* Strip of open chats above the embedded chat (and the history list). The
+   tablist scrolls sideways when the tabs do not fit; "+" stays visible. */
+.gstack-chat-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+  container-type: inline-size;
+  container-name: gstack-tabs;
+}
+.gstack-chat-tablist {
+  display: flex;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.gstack-chat-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 11rem;
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-muted);
+  transition: background 0.1s, color 0.1s;
+}
+.gstack-chat-tab:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.gstack-chat-tab.is-active {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+  box-shadow: inset 0 -2px 0 var(--interactive-accent);
+}
+.gstack-chat-tab-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 2rem;
+  padding: 0 4px 0 8px;
+  font-size: var(--font-ui-smaller, 0.8125rem);
+}
+/* The tablist clips overflow, so the ring sits inside the tab. */
+.gstack-chat .gstack-chat-tab-btn:focus-visible { outline-offset: -2px; }
+.gstack-chat-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gstack-chat-tab-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+.gstack-chat-tab.is-running .gstack-chat-tab-dot {
+  background: var(--interactive-accent);
+  animation: gstack-pulse 1.4s ease-in-out infinite;
+}
+.gstack-chat-tab.is-unread .gstack-chat-tab-dot { background: var(--text-accent); }
+.gstack-chat-tab-close {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-right: 2px;
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-faint);
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s;
+}
+.gstack-chat-tab:hover .gstack-chat-tab-close,
+.gstack-chat-tab:focus-within .gstack-chat-tab-close,
+.gstack-chat-tab.is-active .gstack-chat-tab-close { opacity: 1; }
+.gstack-chat-tab-close:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.gstack-chat-tab-new {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-muted);
+  font-size: 1rem;
+  transition: background 0.1s, color 0.1s;
+}
+.gstack-chat-tab-new:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+@media (hover: none) {
+  .gstack-chat-tab-close { opacity: 1; }
+}
+/* Narrow sidebar: shorter tabs, so more of them fit before the strip scrolls. */
+@container gstack-tabs (max-width: 300px) {
+  .gstack-chat-tab { max-width: 7rem; }
+  .gstack-chat-tab-btn { padding-left: 6px; }
 }
 
 /* ── Sessions screen ──────────────────────────────────────────── */
@@ -967,6 +1079,31 @@ legend.gstack-bar2-ask-question { padding: 0; }
 .gstack-bar2-msg-user .gstack-bar2-msg-tail { white-space: normal; }
 .gstack-bar2-msg-user .gstack-bar2-msg-actions { justify-content: flex-end; }
 
+/* "Fork from here" on every message (A24): quiet until the message is hovered
+   or the button has keyboard focus. */
+.gstack-bar2-msg-fork { display: flex; margin-top: 4px; white-space: normal; }
+.gstack-bar2-msg-user .gstack-bar2-msg-fork { justify-content: flex-end; }
+.gstack-bar2-fork-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  padding: 0 0.5rem;
+  border-radius: var(--radius-s, 4px);
+  color: var(--text-faint);
+  font-size: 0.75rem;
+  opacity: 0;
+  transition: opacity 0.12s, background 0.12s, color 0.12s;
+}
+.gstack-bar2-msg:hover .gstack-bar2-fork-btn,
+.gstack-bar2-fork-btn:focus-visible { opacity: 1; }
+.gstack-bar2-fork-btn:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+@media (hover: none) {
+  .gstack-bar2-fork-btn { opacity: 1; }
+}
+
 .gstack-bar2-edit-banner {
   display: flex;
   align-items: center;
@@ -1426,7 +1563,12 @@ span.gstack-bar2-context-note { cursor: default; color: var(--text-normal); }
   html .gstack-session-del,
   html .gstack-session-item,
   html .gstack-bar2-activity-row,
-  html .gstack-bar2-billing-badge {
+  html .gstack-bar2-billing-badge,
+  html .gstack-chat-tab,
+  html .gstack-chat-tab.is-running .gstack-chat-tab-dot,
+  html .gstack-chat-tab-close,
+  html .gstack-chat-tab-new,
+  html .gstack-bar2-fork-btn {
     animation: none;
     transition: none;
   }

@@ -42,6 +42,7 @@ import { modalWriteConfirmer } from "./chat/write-approval";
 import { writeReplyToNote, WriteMode } from "./chat/note-writer";
 import { clampBox } from "./chat/geometry";
 import { buildSessionMenuModel, renderSessionMenu } from "./chat/session-menu";
+import { FORK_BUSY_NOTICE, findMessageIndex, forkSession } from "./chat/fork";
 
 // Pure helpers live in src/chat/; re-exported for existing importers.
 export { extractAsks, stripAsks, parseAskBody, isOtherLikeOption, stripAsksForStreaming } from "./chat/asks";
@@ -103,6 +104,16 @@ export interface BarChatConfig {
   openSidebar?: (sessionId?: string) => void | Promise<void>;
   /** Asked before every agent write. Defaults to the diff-preview dialog (A50). */
   confirmWrite?: (info: WriteConfirmInfo, signal: AbortSignal) => Promise<boolean>;
+  /**
+   * Embedded host: "New chat" asks the host instead of re-binding this window
+   * (the sidebar opens a new chat tab). Without it the window starts a draft itself.
+   */
+  onNewChat?: () => void;
+  /**
+   * Called with a new fork's session id ("Fork from here", A24). The sidebar
+   * opens it in a tab; without it this window switches to the fork.
+   */
+  onFork?: (sessionId: string) => void | Promise<void>;
 }
 
 const COMPACT_LABEL = "compacting";
@@ -1291,6 +1302,45 @@ export class BarChat extends Component implements ProgressReporter {
         onSubmit: (answer) => this.submitUserText(answer),
       });
     }
+
+    // "Fork from here" on every message (A24), last in its tail. Not shown while
+    // a turn runs; forkFrom refuses then anyway.
+    for (let i = 0; i <= lastIdx; i++) {
+      const t = tailOf(i);
+      if (t) this.forkButton(t, msgs[i]);
+    }
+  }
+
+  private forkButton(tail: HTMLElement, msg: ChatMessage): void {
+    const row = tail.createDiv({ cls: "gstack-bar2-msg-fork" });
+    const btn = row.createEl("button", { cls: "gstack-bar2-fork-btn", text: "Fork" });
+    btn.title = "Fork from here: a new chat with the conversation up to this message";
+    btn.setAttribute("aria-label", "Fork from here");
+    const key = messageKey(msg);
+    btn.addEventListener("click", () => void this.forkFrom(key));
+  }
+
+  /** New chat holding this chat up to the message with `key` (src/chat/fork.ts), then open it. */
+  private async forkFrom(key: string): Promise<void> {
+    const session = this.currentSession();
+    if (!session) return;
+    if (this.sending) {
+      new Notice(FORK_BUSY_NOTICE);
+      return;
+    }
+    const index = findMessageIndex(session, (m) => messageKey(m) === key);
+    const result = await forkSession(this.config.chatStore, session.id, index, this.registry);
+    if (!result.ok) {
+      new Notice(result.message);
+      return;
+    }
+    if (this.config.onFork) {
+      await this.config.onFork(result.session.id);
+      return;
+    }
+    if (this.destroyed) return;
+    await this.setSession(result.session.id);
+    this.inputEl.focus();
   }
 
   // Live bubble for the bound session's running turn (also after re-mounting
@@ -1499,7 +1549,10 @@ export class BarChat extends Component implements ProgressReporter {
       this.sessionBtn.setAttribute("aria-haspopup", "menu");
       this.sessionBtn.setAttribute("aria-expanded", "false");
     }
-    this.toolbarButton("＋", "New chat", "Start a new conversation for the active note", () => void this.startNewChat());
+    this.toolbarButton("＋", "New chat", "Start a new conversation for the active note", () => {
+      if (this.config.onNewChat) this.config.onNewChat();
+      else void this.startNewChat();
+    });
     this.toolbarButton("⇡", "Compact", "Summarize older messages to save tokens (a backup is kept)", () => void this.compactConversation());
     this.toolbarButton("⤓", "Save to note", "Append the whole conversation as a markdown transcript to the chat's note", () => void this.exportTranscript());
 

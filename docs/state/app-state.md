@@ -38,13 +38,19 @@ ogstack manages state completely inside the client application memory. State is 
 - Per-session, in memory only (module maps in src/chat/): the last context report, run info (provider, model, usage, cost basis) and tool-call round/duration. They vanish on reload and are never written to chat files.
 
 ### Workspace Session Tracking
-- Properties: each BarChat holds either `currentSessionId` or a draft (`{notePath, noteTitle}` with no file yet). The sidebar view's screen is `sessions`, `chat` (session id) or `draft`.
+- Properties: each BarChat holds either `currentSessionId` or a draft (`{notePath, noteTitle}` with no file yet). The sidebar view's screen is `sessions`, `chat` (session id) or `draft`; the chat and draft screens are the selected tab.
 - Sync Rules: the floating bar (follow mode) listens to `active-leaf-change` and on every show re-binds to the active note's latest chat, or a draft; it never re-binds while busy. The sidebar chat is bound only by its host. A draft becomes a session on its first message. See docs/modules/ui-system.md.
 
 ### Sidebar Sessions Screen State
 - Owner: OgstackSidebarView (src/sidebar-view.ts), in memory only: search query, collapsed groups, undo toasts, orphan-cleanup confirm step and the first-run connection-test result. None of it is persisted.
 - Re-renders: store and turn-registry changes rebuild only the list area (the search box keeps focus); a list rebuild is held back while an inline rename is open and applied when it closes.
 - Delete is a soft delete (ChatStore.trashSession) with an Undo toast; the toast outlives re-renders but not the view.
+
+### Sidebar Tabs State (A24)
+- Owner: OgstackSidebarView with a `TabSet` (src/sidebar/tabs.ts): open session ids in strip order, at most one unsaved draft (`DRAFT_TAB`, held as note path and title), last-used order for the 8-tab cap, and an in-memory unread set. Tabs hold no prompt or skill state; the embedded BarChat reads everything from the stored session.
+- Persisted in the leaf's view state (Obsidian workspace layout, not data.json): `getState()` returns `{ tabs: string[], activeTab: string | null }` (session ids only; the draft is never saved; `activeTab` is the chat on screen, or null on the list). Every tab change calls `workspace.requestSaveLayout()`.
+- Restore: `setState` validates the ids (`parseTabsState`: strings, unique, capped, active among them). The chat history loads after the layout, so while it is empty the ids are kept and the view polls (500 ms, up to 60 s) or waits for `refreshFromStore()`; then tabs of missing chats are dropped and the saved active chat is shown unless the user has moved on.
+- Unread dots and the draft are memory only and reset on reload.
 - The first-run checklist is derived from settings (hasCredentials, or for a CLI provider the cached CLI status), the in-memory connection result and whether any chat exists. It polls settings every 3 s while the list is showing. For a CLI provider the first render starts one free status check in the background (hasCredentials stays true for CLIs, so sending is never blocked); the poll picks the result up.
 
 ### Turn registry (in-flight replies)
