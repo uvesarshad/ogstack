@@ -58,14 +58,43 @@ export function modelSuggestions(provider: ProviderId): string[] {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Context windows: one table (A17). The settings health panel and the chat
+// history budget both read it, so the number the panel shows is the number the
+// budget uses. Values are conservative where the real window depends on plan
+// or tier: Gemini models accept up to 1M tokens, but free-tier token-per-minute
+// limits and cost make a 1M history a bad default, so it is planned at 128k.
+// AGENT SEE: src/chat/history.ts (modelWindowFor), src/providers/health.ts.
+// ---------------------------------------------------------------------------
+
+/** Window used for budgeting when neither the provider nor the model is known. */
+export const FALLBACK_WINDOW_TOKENS = 32_768;
+
 /**
- * Approximate context window (tokens) for a model, or null when unknown. A guide
- * for the settings health panel, not a limit ogstack enforces. Ollama reports no
- * window up front; ogstack never asks it for more than 32768.
+ * Tokens the CLI agents add on their own (Claude Code's system prompt and tool
+ * definitions, and the same kind of overhead for Codex and Gemini CLI). The
+ * history budget subtracts it for the three CLI providers.
  */
-export function contextWindowTokens(provider: ProviderId, model: string): number | null {
-  const m = (model || DEFAULT_MODELS[provider] || "").toLowerCase();
-  switch (provider) {
+export const CLI_PROMPT_OVERHEAD_TOKENS = 25_000;
+
+// Budget used when the provider is known but the model is not in the table.
+const PROVIDER_FALLBACK_WINDOWS: Record<ProviderId, number> = {
+  claude: 200_000,
+  "claude-cli": 200_000,
+  openai: 128_000,
+  "codex-cli": 128_000,
+  gemini: 128_000,
+  "gemini-cli": 128_000,
+  grok: 131_072,
+  // Matches the Ollama provider's num_ctx ceiling.
+  ollama: 32_768,
+};
+
+// The table itself: the window for a known provider/model, or null.
+function knownWindow(provider: string, model: string | undefined): number | null {
+  const id = provider as ProviderId;
+  const m = (model || DEFAULT_MODELS[id] || "").toLowerCase();
+  switch (id) {
     case "claude":
     case "claude-cli":
       return 200_000;
@@ -77,7 +106,7 @@ export function contextWindowTokens(provider: ProviderId, model: string): number
       return m ? null : 128_000;
     case "gemini":
     case "gemini-cli":
-      return 1_000_000;
+      return 128_000;
     case "grok":
       return 131_072;
     case "ollama":
@@ -85,4 +114,24 @@ export function contextWindowTokens(provider: ProviderId, model: string): number
     default:
       return null;
   }
+}
+
+/**
+ * Context window (tokens) ogstack plans against for a model, or null when the
+ * model is unknown. Shown in the settings health panel; the same table drives
+ * the history budget (budgetWindowTokens). Ollama reports no window up front;
+ * ogstack never asks it for more than 32768.
+ */
+export function contextWindowTokens(provider: ProviderId, model: string): number | null {
+  return knownWindow(provider, model);
+}
+
+/**
+ * Window the chat budget uses: the table value (what the health panel shows),
+ * or a conservative per-provider default when the model is unknown, or
+ * FALLBACK_WINDOW_TOKENS for an unknown provider. Does not subtract CLI
+ * overhead; see CLI_PROMPT_OVERHEAD_TOKENS.
+ */
+export function budgetWindowTokens(provider: string, model?: string): number {
+  return knownWindow(provider, model) ?? PROVIDER_FALLBACK_WINDOWS[provider as ProviderId] ?? FALLBACK_WINDOW_TOKENS;
 }

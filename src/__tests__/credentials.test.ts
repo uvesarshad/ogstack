@@ -10,6 +10,8 @@ import {
   getApiKey,
   getModel,
   hasCredentials,
+  getCliPath,
+  parseCliEnv,
 } from "../credentials";
 import { isLocalOrCliProvider as barIsLocalOrCli } from "../bar-chat";
 import { supportsNativeTools } from "../agent/run-agent";
@@ -107,5 +109,38 @@ describe("hasCredentials", () => {
     const st = s({ provider: "claude", apiKeys: { claude: "k" } });
     expect(hasCredentials(st, "openai")).toBe(false);
     expect(hasCredentials(st, "ollama")).toBe(true);
+  });
+});
+
+describe("getCliPath", () => {
+  it("returns the CLI's own saved path, or empty for PATH lookup", () => {
+    const st = s({ cliPaths: { "claude-cli": "/opt/claude" }, cliPath: "/legacy" });
+    expect(getCliPath(st, "claude-cli")).toBe("/opt/claude");
+    expect(getCliPath(st, "codex-cli")).toBe("");
+  });
+  it("copes with settings that have no cliPaths map", () => {
+    expect(getCliPath({ ...s(), cliPaths: undefined as unknown as GStackSettings["cliPaths"] }, "gemini-cli")).toBe("");
+  });
+});
+
+describe("parseCliEnv", () => {
+  it("reads KEY=VALUE lines, trimming, skipping blanks and comments", () => {
+    expect(parseCliEnv("A=1\n\n  # comment\n B = two words \r\nC=")).toEqual({ A: "1", B: "two words", C: "" });
+  });
+  it("keeps everything after the first = in the value", () => {
+    expect(parseCliEnv("URL=https://x?a=b")).toEqual({ URL: "https://x?a=b" });
+  });
+  it("ignores lines without = and invalid keys", () => {
+    expect(parseCliEnv("JUSTTEXT\n1BAD=x\nBAD-KEY=y\n=novalue\nOK_2=z")).toEqual({ OK_2: "z" });
+  });
+  it("later lines win, and __proto__ is just a key", () => {
+    const env = parseCliEnv("A=1\nA=2\n__proto__=p");
+    expect(env.A).toBe("2");
+    expect(Object.keys(env)).toEqual(["A", "__proto__"]);
+    expect(({} as Record<string, unknown>).p).toBeUndefined();
+  });
+  it("returns an empty map for empty or non-string input", () => {
+    expect(parseCliEnv("")).toEqual({});
+    expect(parseCliEnv(undefined as unknown as string)).toEqual({});
   });
 });

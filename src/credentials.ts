@@ -1,4 +1,5 @@
 import type { GStackSettings, ProviderId } from "./settings";
+import type { CliKind } from "./providers/cli/types";
 
 export const PROVIDER_IDS: readonly ProviderId[] = [
   "claude",
@@ -60,4 +61,32 @@ export function getModel(settings: GStackSettings, provider: ProviderId = settin
 export function hasCredentials(settings: GStackSettings, provider: ProviderId = settings.provider): boolean {
   if (isLocalOrCliProvider(provider)) return true;
   return getApiKey(settings, provider).trim() !== "";
+}
+
+// Saved binary path for one CLI ("" = look it up on PATH). Each CLI has its own
+// entry; the legacy single `cliPath` is only a migration source (migrateSettings).
+export function getCliPath(settings: GStackSettings, kind: CliKind): string {
+  return settings.cliPaths?.[kind] ?? "";
+}
+
+const ENV_KEY_RX = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Parse the user's extra environment for a CLI: one KEY=VALUE per line. Blank
+// lines and `#` comments are skipped, as are lines without `=` or with an
+// invalid key. Key and value are trimmed; an empty value is kept. Later lines
+// win over earlier ones.
+export function parseCliEnv(text: string): Record<string, string> {
+  // No prototype, so a `__proto__=` line is just a key.
+  const out = Object.create(null) as Record<string, string>;
+  if (typeof text !== "string") return out;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq === -1) continue;
+    const key = line.slice(0, eq).trim();
+    if (!ENV_KEY_RX.test(key)) continue;
+    out[key] = line.slice(eq + 1).trim();
+  }
+  return out;
 }

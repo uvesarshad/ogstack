@@ -3,7 +3,7 @@
 > Scope: Environment variables, setting configurations, and secure credential storage.
 > Rendering context: N/A
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 ogstack has two distinct environment configurations: a build-time system configuration using environment variables for file mirroring, and a runtime user configuration managed through Obsidian settings and persistent storage.
@@ -33,7 +33,7 @@ All user-facing settings are stored in Obsidian's standard data.json configurati
 - Saves from the settings screen are debounced (about 500 ms) while typing or dragging sliders, and flushed when the tab closes or the plugin unloads.
 
 ## Safety Setting Defaults
-- Allow Agent File Writes: Stored as allowAgentWrites, default false. It is the first check of the write gate for write_note and append_note (docs/modules/agent-tools.md), and it also switches the CLI providers between read-only and edit-capable permission flags (docs/api/cli-providers.md). When on, ogstack's own tools still need an allowed folder and an approval; the CLIs' own edits do not.
+- Allow Agent File Writes: Stored as allowAgentWrites, default false. It is the first check of the write gate for write_note and append_note (docs/modules/agent-tools.md). When on, ogstack's own tools still need an allowed folder and an approval. It no longer changes the CLI providers' flags on its own (A1): CLI edits need an agent skill run, cliDirectEdits and a non-empty allowedWriteFolders (docs/api/cli-providers.md).
 
 ## Settings Keys (contract, 2026-11-11)
 New keys in GStackSettings (src/settings.ts), all defaulted in DEFAULT_SETTINGS. migrateSettings(raw) merges defaults over saved data and is idempotent; main.ts must call it when loading data.json.
@@ -43,7 +43,7 @@ New keys in GStackSettings (src/settings.ts), all defaulted in DEFAULT_SETTINGS.
 - maxOutputTokens (default 8192): Output cap passed to providers via LLMRequest.maxOutputTokens. Shown as "Max output tokens" in settings. A skill can override it with `max_output_tokens` in its frontmatter (along with `provider` and `model`; see resolveSkillRuntime in src/agent/runtime.ts).
 - agentMaxRunTokens (default 0 = no limit): Agent runs stop with a `run_cap` error once input + output tokens across all steps pass this. Settings, Agent safety, "Agent token limit". Callers pass it as `maxRunTokens`; migrateSettings repairs non-numbers and negatives to 0.
 - hasSeenWelcome, gstackSkillsWritten, cloudDisclosureAccepted (default false): One-time flags for the welcome notice, the optional gstack install having run, and the cloud-provider disclosure.
-- provider (default "claude"), ollamaHost (default http://localhost:11434), cliPath (blank = look up on PATH): the main provider, host and CLI binary.
+- provider (default "claude"), ollamaHost (default http://localhost:11434): the main provider and Ollama host. cliPath: legacy single CLI binary path, now a read-only migration source (like apiKey); see cliPaths.
 - maxTokens (default 6000, slider 1000-16000): the note budget for linked notes; a skill's `max_tokens` overrides it. compactionThreshold (default 8000, not in the settings screen): estimated chat tokens above which the chat offers Compact. contextDecayDays (default 14).
 - scoutEnabled (default true), scoutProvider ("inherit" or a provider id), scoutApiKey, scoutCliPath, scoutOllamaHost: the note-ranking (Context Scout) model and where it runs. The scout key is also a secret-storage slot.
 - sendKey ("enter" or "mod-enter", default "enter"): Which key sends a message. Set in Settings -> ogstack -> Chat; consumers (bar-chat, sidebar-view) read it.
@@ -55,6 +55,16 @@ New keys in GStackSettings (src/settings.ts), all defaulted in DEFAULT_SETTINGS.
 - disabledSkills (default empty): Skill names the user switched off.
 - keysInSecretStorage (default false): see Secret storage boundary. migrateSettings accepts only a real `true`.
 - autoInsertReplies (default false): "Auto-insert replies" toggle under Settings -> ogstack -> Where replies go. When on, a finished chat reply is inserted into the bound note automatically; when off, nothing is written until the user presses Insert, Append or Copy. The setting only stores the choice; the chat surfaces implement the behaviour.
+
+### CLI provider keys (contract, 2026-11-21)
+All five are defaulted in DEFAULT_SETTINGS and repaired by migrateSettings; maps keep only the three CLI ids as keys.
+- cliPaths (default empty map): binary path per CLI (claude-cli, codex-cli, gemini-cli); missing or "" = look it up on PATH. Read through getCliPath in src/credentials.ts. Migration, once (only when the saved data has no cliPaths): a non-empty legacy cliPath goes to the saved provider when it is a CLI, else to the CLI its file name names (claude, codex, gemini, optional .exe/.cmd/.bat), else to claude-cli.
+- cliDirectEdits (default false): lets an agent skill run on a CLI edit notes itself, inside allowedWriteFolders only, with the config dir, `_agent` and excluded folders protected. Only a real `true` counts.
+- cliLoginOnly (default true; an absent or non-boolean value migrates to true): run the CLIs on their own login (subscription) and keep API keys in the environment away from them.
+- cliEnv (default empty map): extra environment per CLI as KEY=VALUE lines (one per line, `#` comments, keys `[A-Za-z_][A-Za-z0-9_]*`), parsed by parseCliEnv in src/credentials.ts.
+- cliLastBilling (default empty map): how each CLI was last seen to be paid for (subscription, api-key, helper, cloud, none, unknown), for the status line. Never holds account details.
+
+Changing in this job: the settings screen still edits the legacy cliPath and has no controls for the other keys yet; loginOnly and cliEnv are carried to the CLI provider but not applied yet.
 
 AGENT NOTE: unless keysInSecretStorage is on (and available), apiKeys values are plaintext in data.json; the same sync warning applies.
 AGENT NOTE: Never call saveData directly for settings. Use plugin.saveSettings() (immediate) or plugin.scheduleSaveSettings() (debounced).

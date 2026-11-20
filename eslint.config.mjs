@@ -54,4 +54,12 @@ export default defineConfig([
       "obsidianmd/settings-tab/prefer-setting-definitions": "off",
     },
   },
+  {
+    files: ["src/providers/cli/types.ts"],
+    rules: {
+      // DEFAULT_VAULT_CONFIG_DIR is the one fallback for callers that cannot pass
+      // app.vault.configDir (CLI read/write deny rules must name the config folder).
+      "obsidianmd/hardcoded-config-path": "off",
+    },
+  },
 ]);

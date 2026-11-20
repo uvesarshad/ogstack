@@ -5,7 +5,7 @@
 
 Main = Opus 5.5 orchestrator (the user's session model). Tier routing per the global rules (the temporary same-model override lapsed on 2026-11-14): H = haiku, S = sonnet, O = opus.
 
-**Resource rule (owner, 26-11-11):** sub-agents never typecheck, lint, test or build in parallel. Every heavy command goes through the lock script `heavy.sh` (scratchpad), which runs one at a time machine-wide and waits for free memory.
+**Resource rule (owner, updated 26-11-21):** heavy commands (typecheck, lint, tests, builds, installs) run one at a time machine-wide under `~/.claude/heavy.lock`, only with ≥25% memory free (`heavy.sh` in the scratchpad enforces both). In parallel waves sub-agents write code only and list acceptance commands; Main runs them afterwards. A sub-agent may run scoped checks only when it is the sole agent running (wave 0).
 
 Baseline (26-11-21, before wave 0): typecheck clean, lint clean, 67 files / 1499 tests green.
 
@@ -49,4 +49,6 @@ Format: id · tier · wave · owns · status · strikes.
 ### Wave 0
 | id | tier | owns | status |
 |---|---|---|---|
-| C1 CLI module split + contracts | O | `src/providers/cli.ts`, `src/providers/cli/**`, `src/providers/provider-interface.ts`, `src/providers/models.ts`, `src/chat/history.ts`, `src/settings.ts` (interface, defaults, migration only), `src/credentials.ts`, `src/__tests__/providers/cli*.test.ts`, `src/__tests__/settings-migration.test.ts`, `src/__tests__/credentials.test.ts`, `docs/api/cli-providers.md`, `docs/infra/environment.md` | pending |
+| C1 CLI module split + contracts | O | `src/providers/cli.ts`, `src/providers/cli/**`, `src/providers/provider-interface.ts`, `src/providers/models.ts`, `src/chat/history.ts`, `src/settings.ts` (interface, defaults, migration only), `src/credentials.ts`, `src/__tests__/providers/cli*.test.ts`, `src/__tests__/settings-migration.test.ts`, `src/__tests__/credentials.test.ts`, `docs/api/cli-providers.md`, `docs/infra/environment.md` | done |
+
+Wave 0 result: 69 files / 1532 tests, typecheck and lint clean (Main re-ran all three). Main additions: CLI write policy also requires the master `allowAgentWrites` switch; contract stubs `describeCliError(code, kind, ctx)` (cli/errors.ts, T2 implements), `notFoundHint(kind, requestedName, platform)` (cli/binary.ts, T3 implements), `ChildEnvOptions.loginOnly/extraEnv` (cli/env.ts, T1 implements); eslint exception for `DEFAULT_VAULT_CONFIG_DIR`. Known gap carried to T3: the settings path field still writes legacy `cliPath`.

@@ -11,7 +11,7 @@ ogstack operates entirely as a client-side (CSR) plugin inside the Obsidian desk
 ## Hybrid Client Runtime
 Because all code executes inside the local Obsidian application:
 - UI components: HTML elements, textareas, and active editor layers are constructed dynamically through the browser DOM API. No server-side rendering (SSR), Static Site Generation (SSG), or Incremental Static Revalidation (ISR) is performed.
-- Node.js APIs: the CLI provider (src/providers/cli.ts) obtains `child_process` at call time through `require` / `window.require` (feature-detected, never imported at module load) to spawn the Claude, Codex and Gemini CLIs. The bundle keeps `obsidian`, `electron` and Node built-ins external. CLI providers are desktop only; the manifest sets `isDesktopOnly: true`, so the plugin does not load on mobile at all (docs/infra/environment.md, Mobile).
+- Node.js APIs: the CLI provider (src/providers/cli/, spawn in run.ts, Node access in binary.ts) obtains `child_process` at call time through `require` / `window.require` (feature-detected, never imported at module load) to spawn the Claude, Codex and Gemini CLIs. The bundle keeps `obsidian`, `electron` and Node built-ins external. CLI providers are desktop only; the manifest sets `isDesktopOnly: true`, so the plugin does not load on mobile at all (docs/infra/environment.md, Mobile).
 - Model output is untrusted: assistant markdown is rendered through the safe renderer (src/chat/render-safety.ts), which neutralises remote images and links (docs/modules/ui-system.md).
 - Live reply: the streaming bubble re-renders markdown at most every 250 ms, and only that bubble; stored messages are reconciled, not rebuilt.
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DEFAULT_SETTINGS, LEGACY_SCOUT_MODEL, migrateSettings, normalizeLegacyScout } from "../settings";
+import { DEFAULT_SETTINGS, LEGACY_SCOUT_MODEL, cliKindFromPath, migrateSettings, normalizeLegacyScout } from "../settings";
 
 describe("migrateSettings", () => {
   it("returns defaults for null / undefined / empty", () => {
@@ -120,5 +120,70 @@ describe("scout model default (A20)", () => {
     expect(normalizeLegacyScout(migrateSettings({ provider: "claude", scoutModel: "claude-haiku-4-5" })).scoutModel).toBe(
       "claude-haiku-4-5"
     );
+  });
+});
+
+describe("CLI settings keys (wave 0)", () => {
+  it("defaults: no paths, direct edits off, login-only on, no env, no billing seen", () => {
+    expect(migrateSettings(undefined)).toMatchObject({
+      cliPaths: {},
+      cliDirectEdits: false,
+      cliLoginOnly: true,
+      cliEnv: {},
+      cliLastBilling: {},
+    });
+  });
+
+  it("an absent or junk cliLoginOnly migrates to true; only a real true turns direct edits on", () => {
+    expect(migrateSettings({ cliLoginOnly: undefined }).cliLoginOnly).toBe(true);
+    expect(migrateSettings({ cliLoginOnly: "no" as unknown as boolean }).cliLoginOnly).toBe(true);
+    expect(migrateSettings({ cliLoginOnly: false }).cliLoginOnly).toBe(false);
+    expect(migrateSettings({ cliDirectEdits: "yes" as unknown as boolean }).cliDirectEdits).toBe(false);
+    expect(migrateSettings({ cliDirectEdits: true }).cliDirectEdits).toBe(true);
+  });
+
+  it("seeds the saved CLI provider from the legacy cliPath", () => {
+    const m = migrateSettings({ provider: "codex-cli", cliPath: "/opt/bin/claude" });
+    expect(m.cliPaths).toEqual({ "codex-cli": "/opt/bin/claude" });
+    expect(m.cliPath).toBe("/opt/bin/claude"); // legacy kept as read-only source
+  });
+
+  it("otherwise picks the CLI from the file name, else Claude Code", () => {
+    expect(migrateSettings({ provider: "claude", cliPath: "/usr/local/bin/codex" }).cliPaths).toEqual({ "codex-cli": "/usr/local/bin/codex" });
+    expect(migrateSettings({ provider: "openai", cliPath: "C:\\npm\\Gemini.CMD" }).cliPaths).toEqual({ "gemini-cli": "C:\\npm\\Gemini.CMD" });
+    expect(migrateSettings({ provider: "ollama", cliPath: "/opt/my-wrapper" }).cliPaths).toEqual({ "claude-cli": "/opt/my-wrapper" });
+  });
+
+  it("does not seed from an empty legacy path or when cliPaths was already saved", () => {
+    expect(migrateSettings({ provider: "claude-cli", cliPath: "  " }).cliPaths).toEqual({});
+    expect(migrateSettings({ provider: "claude-cli", cliPath: "/old", cliPaths: {} }).cliPaths).toEqual({});
+    expect(migrateSettings({ provider: "claude-cli", cliPath: "/old", cliPaths: { "codex-cli": "/c" } }).cliPaths).toEqual({ "codex-cli": "/c" });
+  });
+
+  it("keeps only CLI kinds and valid values in the per-CLI maps", () => {
+    const m = migrateSettings({
+      cliPaths: { "claude-cli": "/a", claude: "/nope", "codex-cli": 5 } as unknown as Record<string, string>,
+      cliEnv: { "gemini-cli": "A=1", openai: "B=2" } as unknown as Record<string, string>,
+      cliLastBilling: { "claude-cli": "subscription", "codex-cli": "free-money" } as unknown as Record<string, "subscription">,
+    });
+    expect(m.cliPaths).toEqual({ "claude-cli": "/a" });
+    expect(m.cliEnv).toEqual({ "gemini-cli": "A=1" });
+    expect(m.cliLastBilling).toEqual({ "claude-cli": "subscription" });
+  });
+
+  it("is idempotent and does not share the default maps", () => {
+    const once = migrateSettings({ provider: "gemini-cli", cliPath: "/g", cliEnv: { "gemini-cli": "X=1" } });
+    expect(migrateSettings(once)).toEqual(once);
+    const a = migrateSettings(undefined);
+    a.cliPaths["claude-cli"] = "/x";
+    expect(DEFAULT_SETTINGS.cliPaths).toEqual({});
+    expect(migrateSettings(undefined).cliPaths).toEqual({});
+  });
+
+  it("cliKindFromPath reads the binary name", () => {
+    expect(cliKindFromPath("claude")).toBe("claude-cli");
+    expect(cliKindFromPath("/x/y/codex.exe")).toBe("codex-cli");
+    expect(cliKindFromPath("C:\\a\\gemini.bat")).toBe("gemini-cli");
+    expect(cliKindFromPath("/x/claude-wrapper")).toBeNull();
   });
 });

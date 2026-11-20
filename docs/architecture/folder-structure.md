@@ -38,13 +38,14 @@ Folders:
 - src/sidebar/: sessions list rendering (session-list.ts) and the first-run checklist (onboarding.ts).
 - src/agent/: provider-neutral loop (loop.ts), types, shared guarded tool executor (shared.ts), runner (run-agent.ts), per-skill runtime (runtime.ts), and adapters/ (openai, gemini, ollama, schema, stream).
 - src/tools/: vault-tools.ts (tool schemas and executors), write-gate.ts, tool-paths.ts.
-- src/providers/: provider-interface, stream-core, transport (fetch with a requestUrl fallback for CORS-blocked renderers), retry, errors, claude, openai, gemini, grok, ollama, cli, models, scout-target, health, platform.
+- src/providers/: provider-interface, stream-core, transport (fetch with a requestUrl fallback for CORS-blocked renderers), retry, errors, claude, openai, gemini, grok, ollama, cli (barrel), models, scout-target, health, platform.
 - src/skills/: gstack install plan and writer, manifest, GitHub download helpers, hashing, line diff, update checks.
 - src/__mocks__/obsidian.ts: the Obsidian mock the tests alias to. src/__mocks__/obsidian-globals.ts: vitest setup that defines the Obsidian DOM globals jsdom lacks.
 - src/__tests__/: tests and helpers; see docs/infra/testing.md.
 
 ## Naming Conventions
 - Files: kebab-case (`bar-chat.ts`, `turn-runner.ts`). Classes: PascalCase (`BarChat`, `ChatStore`, `ClaudeProvider`).
+- src/providers/cli/: the CLI providers split by concern: types (shared CLI contracts), binary (validation, discovery), prompt, args (permission flags), env (child environment), windows (cmd shims), parsers (output events), errors, run (`CliProvider`).
 - Tests: `<module>.test.ts` under `src/__tests__/`, in a subfolder when the source has one (`chat/`, `providers/`, `build/`).
 - CSS classes: `gstack-` prefix (`gstack-bar2-*` for the chat surface, `gstack-chat-*` for the sidebar shell). The prefix is historical; the plugin id is `ogstack`.
 - Inside the user's vault, ogstack uses `_agent/`: custom skills, `_agent/chats/` (chat files, backups), `_agent/gstack/` (opt-in installs and manifest) and `_agent/snapshots/` (pre-write copies).

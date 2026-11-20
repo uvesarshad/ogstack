@@ -1,6 +1,7 @@
 import { App, Plugin, PluginSettingTab, Setting } from "obsidian";
 import { getApiKey, getModel, hasCredentials, isCliProvider, isCloudProvider } from "./credentials";
 import { isSafeCliPath, isSafeModelName } from "./providers/cli";
+import type { CliBilling, CliKind } from "./providers/cli";
 import { DEFAULT_MODELS, defaultScoutModel, modelSuggestions } from "./providers/models";
 import { listOllamaModels } from "./providers/ollama";
 import { isDesktop } from "./providers/platform";
@@ -69,7 +70,21 @@ export interface GStackSettings {
   scoutOllamaHost: string;
   contextDecayDays: number;
   compactionThreshold: number;
+  /** Legacy single CLI binary path: a read-only migration source. Use `cliPaths` via getCliPath() in credentials.ts. */
   cliPath: string;
+  // Binary path per CLI ("" or missing = look it up on PATH). Seeded once from
+  // the legacy `cliPath` by migrateSettings.
+  cliPaths: Partial<Record<CliKind, string>>;
+  // Let CLI agent runs edit notes themselves (in the allowed write folders only).
+  // Off by default; it needs an agent skill, Allowed write folders, and this switch.
+  cliDirectEdits: boolean;
+  // Run CLIs on their own login (subscription) only: API keys in the environment
+  // are not passed to them. On by default; an absent value migrates to on.
+  cliLoginOnly: boolean;
+  // Extra environment per CLI, as KEY=VALUE lines (parseCliEnv in credentials.ts).
+  cliEnv: Partial<Record<CliKind, string>>;
+  // How each CLI was last seen to be paid for (subscription, API key, ...), for the status line.
+  cliLastBilling: Partial<Record<CliKind, CliBilling>>;
   // Agent skills (mode: agent in SKILL.md) can be granted write_note / append_note
   // tools. Off by default — a prompt-injected agent should not silently overwrite
   // vault files. When off, write tools return an error the agent reports back.
@@ -95,6 +110,11 @@ export const DEFAULT_SETTINGS: GStackSettings = {
   contextDecayDays: 14,
   compactionThreshold: 8000,
   cliPath: "",
+  cliPaths: {},
+  cliDirectEdits: false,
+  cliLoginOnly: true,
+  cliEnv: {},
+  cliLastBilling: {},
   allowAgentWrites: false,
   apiKeys: {},
   models: {},
@@ -122,6 +142,45 @@ function stringMap(v: unknown): Partial<Record<ProviderId, string>> {
   return out;
 }
 
+const CLI_KINDS: readonly CliKind[] = ["claude-cli", "codex-cli", "gemini-cli"];
+const CLI_BILLINGS: readonly CliBilling[] = ["subscription", "api-key", "helper", "cloud", "none", "unknown"];
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+// String entries of a saved map, keeping only CLI kinds as keys.
+function cliStringMap(v: unknown): Partial<Record<CliKind, string>> {
+  const out: Partial<Record<CliKind, string>> = {};
+  if (!isPlainObject(v)) return out;
+  for (const kind of CLI_KINDS) {
+    const val = v[kind];
+    if (typeof val === "string") out[kind] = val;
+  }
+  return out;
+}
+
+function cliBillingMap(v: unknown): Partial<Record<CliKind, CliBilling>> {
+  const out: Partial<Record<CliKind, CliBilling>> = {};
+  if (!isPlainObject(v)) return out;
+  for (const kind of CLI_KINDS) {
+    const val = v[kind];
+    if (typeof val === "string" && (CLI_BILLINGS as readonly string[]).includes(val)) out[kind] = val as CliBilling;
+  }
+  return out;
+}
+
+// Which CLI a binary path points at, from its file name (claude, codex, gemini,
+// optionally with .exe/.cmd/.bat). Null when the name is something else.
+export function cliKindFromPath(path: string): CliKind | null {
+  const base = path.trim().split(/[\\/]/).pop() ?? "";
+  const name = base.toLowerCase().replace(/\.(exe|cmd|bat)$/, "");
+  for (const kind of CLI_KINDS) {
+    if (name === kind.replace(/-cli$/, "")) return kind;
+  }
+  return null;
+}
+
 // Merge saved data over DEFAULT_SETTINGS and seed the per-provider maps from the
 // legacy single apiKey/model. The legacy value only ever seeds the saved
 // `provider`; it is never copied to another provider. Idempotent.
@@ -135,6 +194,22 @@ export function migrateSettings(raw: Partial<GStackSettings> | null | undefined)
   merged.disabledSkills = Array.isArray(src.disabledSkills) ? [...src.disabledSkills] : [];
 
   merged.keysInSecretStorage = src.keysInSecretStorage === true;
+
+  merged.cliPaths = cliStringMap(src.cliPaths);
+  merged.cliEnv = cliStringMap(src.cliEnv);
+  merged.cliLastBilling = cliBillingMap(src.cliLastBilling);
+  merged.cliDirectEdits = src.cliDirectEdits === true;
+  merged.cliLoginOnly = src.cliLoginOnly !== false;
+  // Seed per-CLI paths once from the legacy single cliPath: the saved provider
+  // when it is a CLI, else the CLI the file name names, else Claude Code.
+  const legacyPath = typeof src.cliPath === "string" ? src.cliPath.trim() : "";
+  if (!isPlainObject(src.cliPaths) && legacyPath) {
+    const saved = merged.provider as string;
+    const kind = (CLI_KINDS as readonly string[]).includes(saved)
+      ? (saved as CliKind)
+      : cliKindFromPath(legacyPath) ?? "claude-cli";
+    merged.cliPaths[kind] = legacyPath;
+  }
 
   const cap = Number(merged.agentMaxRunTokens);
   merged.agentMaxRunTokens = Number.isFinite(cap) && cap > 0 ? Math.floor(cap) : 0;

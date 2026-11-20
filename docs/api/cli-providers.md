@@ -1,19 +1,55 @@
 # CLI Providers (Claude Code, Codex, Gemini CLI)
 
-> Scope: How src/providers/cli.ts runs local agent CLIs: permission flags, environment scrubbing, process lifecycle, output parsing, Windows shims, and the trust boundary.
+> Scope: How src/providers/cli/ (entry point src/providers/cli.ts) runs local agent CLIs: module layout, shared contracts, run options, permission flags, environment scrubbing, process lifecycle, output parsing, Windows shims, and the trust boundary.
 > Rendering context: Client (Electron, Node child_process)
 > Project tier: 3
-> Last updated: 2026-11-11
+> Last updated: 2026-11-21
 
 ## Overview
 `CliProvider` spawns a locally installed CLI (`claude`, `codex`, `gemini`) with the vault root as working directory, writes a flattened transcript to stdin, and streams the reply back. It never uses a shell (`shell: false`), except the narrow Windows `.cmd`/`.bat` route described below.
 
-Constructor (call-compatible with the original four parameters):
-`new CliProvider(kind, model, cliPath, cwd?, allowWrites = false, options = {})`
-- `allowWrites` should be the user's "Allow agent writes" setting. It defaults to `false`, so callers that don't pass it get read-only CLIs.
+## Module layout
+`src/providers/cli.ts` is a barrel: it re-exports everything below, so `import … from "./providers/cli"` keeps working. Code lives in `src/providers/cli/`:
+
+| File | Holds |
+|---|---|
+| `types.ts` | Shared contracts (below). No imports. |
+| `binary.ts` | `isSafeCliPath`, `isSafeModelName`, Node access (`getChildProcess`), `resolveBinary`, `binaryExistsOnPath`, `BINARY_NAMES` / `CLI_LABELS` / `INSTALL_HINTS` |
+| `prompt.ts` | `neutraliseTranscriptMarkers`, `buildPrompt` |
+| `args.ts` | `buildArgs`, `claudeDeniedTools` (permission flags) |
+| `env.ts` | `buildChildEnv` (scrubbed child environment) |
+| `windows.ts` | `.cmd`/`.bat` shim escaping and invocation |
+| `parsers.ts` | `OutputParser` and the Claude / Codex / plain-text parsers |
+| `errors.ts` | `redactSecrets`, `stderrTail`, `UNKNOWN_OPTION_RX`, `CliError` |
+| `run.ts` | `CliProvider` (spawn, stream, timeouts, kill) |
+
+Tests follow the same split: `src/__tests__/providers/cli.test.ts` (provider, args, env, prompt, Windows, contracts), `cli-parsers.test.ts`, `cli-binary.test.ts`.
+
+## Contracts (types.ts)
+- `CliKind` = `claude-cli | codex-cli | gemini-cli`.
+- `CliPurpose` = `chat` (ordinary turn) | `agent` (agent skill turn; the only purpose that may get write tools) | `side` (test ping, compaction, scout: no tools, no session persistence).
+- `CliWritePolicy { allowedFolders, protectedFolders }`, vault-relative.
+- `CliRunOptions { purpose, writePolicy, readDeny, loginOnly, extraEnv }`; `DEFAULT_CLI_RUN_OPTIONS` = chat, no write policy, no read deny, login only, no extra env. `resolveCliRunOptions(partial)` fills defaults and copies arrays.
+- `CliBilling` = `subscription | api-key | helper | cloud | none | unknown`; `CliRunInfo` (kind, version, model, billing, apiKeySource, sessionId, capabilities, rateLimit); `CliActivity` (tool / denied / retry / command / file / thinking, label, detail, time); `CliErrorCode` (not_signed_in, auth_failed, org_not_allowed, billing, usage_limit, rate_limit, overloaded, model_not_found, session_missing, unknown_option, not_found, timeout, unknown); `CliSessionRequest { id, resume }`.
+- `LLMRequest` (provider-interface.ts) carries the optional CLI fields `cliSession`, `onRunInfo`, `onActivity`; other providers ignore them.
+- `OutputParser` also has `runInfo()`, `drainActivity()` (each item returned once) and `errorCode()`. Changing in this job: today every parser returns `{}`, `[]`, `undefined`.
+- `CliError` (thrown for every CLI failure): `name === "ProviderError"`, `status = 0`, `body` (= `message`), `code: CliErrorCode` (default `unknown`), optional `hint`. Constructor `new CliError(body, code = "unknown", hint?)`. Changing in this job: failures are not classified yet.
+
+## Constructor and run options
+`new CliProvider(kind, model, cliPath, cwd?, run: Partial<CliRunOptions> = {}, options: CliProviderOptions = {})`
+- `run` is merged over `DEFAULT_CLI_RUN_OPTIONS`; omitted = read-only chat run.
 - `options` holds timeouts and test injection points (`childProcess`, `platform`, `env`, `resolveBinary`, `binaryExists`, `processKill`).
 
-AGENT NOTE: the scout (`getScoutProvider`) must never pass `allowWrites = true`; it only ranks notes.
+`getProviderFor(settings, override, cwd, configDir = DEFAULT_VAULT_CONFIG_DIR)` (`".obsidian"`; callers with the app should pass `app.vault.configDir`) builds `run` with `cliRunOptionsFor(settings, kind, purpose, configDir)`:
+- `purpose` = `override.purpose ?? "chat"`.
+- `writePolicy` only when purpose is `agent`, `cliDirectEdits` is on and `allowedWriteFolders` is non-empty: `{ allowedFolders, protectedFolders: [configDir, "_agent", ...excludeFolders] }`; otherwise `null`. `allowAgentWrites` alone no longer grants CLI write flags (A1).
+- `readDeny` = `[configDir, "_agent/snapshots", "_agent/chats", ...excludeFolders]`; `loginOnly` = `cliLoginOnly`; `extraEnv` = `parseCliEnv(cliEnv[kind])`.
+- The binary path is `getCliPath(settings, kind)` (per-CLI `cliPaths`).
+- `getScoutProvider` always uses purpose `side` (never writable); its path is the explicit `scoutCliPath` when the scout provider is explicit and the field is set, else `getCliPath` for that CLI.
+
+Changing in this job: only `purpose` + `writePolicy` reach the flags so far (write flags iff purpose `agent` with a policy, same flags as before). `readDeny`, `loginOnly`, `extraEnv` and the purpose-specific tool surface are carried but not applied yet.
+
+AGENT NOTE: the scout and every `side` run must stay read-only; never build a write policy for them.
 
 ## Trust boundary
 The CLI is a separate agent program with its own tools, configuration and login. ogstack cannot see or veto what it does at the tool level; it can only start it with restrictive flags, a reduced environment, and a kill switch. Treat everything below as defence in depth, not a sandbox ogstack controls.
@@ -32,10 +68,12 @@ What ogstack cannot guarantee (depends on the user's CLI version and configurati
 - Reads: every CLI can read files under (and possibly outside) the vault with its own read tools. Private-note exclusions in ogstack's context builder do not apply to the CLI's own tools.
 - Prompt injection: a note can still steer the CLI's answer. The flags limit what it can do, not what it says.
 
-AGENT AVOID: adding any flag that widens permissions beyond what `allowWrites` means, or "retry without flags" fallbacks.
+AGENT AVOID: adding any flag that widens permissions beyond what the write policy means, or "retry without flags" fallbacks.
 
-## Permission flags
-| CLI | Default (writes off) | `allowWrites = true` |
+## Permission flags (changing in this job)
+"Writes on" below = purpose `agent` with a write policy (see run options).
+
+| CLI | Default (writes off) | Writes on |
 |---|---|---|
 | Claude Code | `-p --output-format stream-json --verbose --include-partial-messages --permission-mode default --disallowedTools Bash,WebFetch,WebSearch,Edit,MultiEdit,Write,NotebookEdit --strict-mcp-config --setting-sources user` | `--permission-mode acceptEdits`, `--disallowedTools Bash,WebFetch,WebSearch` (file edits re-admitted, exec and network still denied) |
 | Codex | `exec --skip-git-repo-check --json --sandbox read-only` | `--sandbox workspace-write` (vault only, no network by Codex default) |
@@ -92,7 +130,7 @@ AGENT NOTE: the escaping is unit-tested only; it has not been run on a real Wind
 ## Prompt format
 `buildPrompt` flattens the request into `<system>…</system>`, then `Human: …` / `Assistant: …` turns, and ends with `Assistant:` when the last turn is the user's. Inside bodies (and the system prompt, which carries vault notes), lines starting with `Human:` / `Assistant:` (any case, leading whitespace) get a backslash prefix, and `<system>` / `</system>` tags are escaped, so a note can't fake turns or close the system block.
 
-## Output parsing
+## Output parsing (changing in this job)
 - Claude Code (`stream-json`): `stream_event` text deltas stream token by token; whole `assistant` messages are used when no deltas arrive; the final `result` text is the last fallback; non-JSON lines pass through as plain text. Successive assistant messages (around tool calls) are separated by a blank line. `result.usage` → `onUsage`.
 - Codex (`--json`): current `item.*`/`turn.*` schema and the legacy `{msg:{…}}` schema. Every `agent_message` is kept; deltas aren't duplicated by the completed item; reasoning, command and file items are never shown; unknown events are ignored but message-like text in them (or `last_agent_message`) is the fallback when nothing else arrived. `turn.completed.usage` → `onUsage`.
 - Gemini CLI: plain text passthrough (its JSON modes are newer than many installs; not used).
@@ -101,9 +139,9 @@ AGENT NOTE: the escaping is unit-tested only; it has not been run on a real Wind
 - When a CLI flag, the env allowlist, timeouts, or the Windows escaping changes.
 - When a CLI changes its output schema.
 
-AGENT UPDATE: update docs/api/cli-providers.md and src/__tests__/providers/cli.test.ts when src/providers/cli.ts changes.
+AGENT UPDATE: update docs/api/cli-providers.md and the matching test file (cli.test.ts, cli-parsers.test.ts, cli-binary.test.ts) when anything in src/providers/cli/ changes; update docs/infra/environment.md when a CLI settings key changes.
 
 ## Related Docs
 - docs/api/llm-providers.md — provider interface and HTTP providers.
-- docs/infra/environment.md — settings, including "Allow agent writes".
+- docs/infra/environment.md — settings, including the CLI keys (`cliPaths`, `cliDirectEdits`, `cliLoginOnly`, `cliEnv`, `cliLastBilling`).
 - docs/overview.md — index.

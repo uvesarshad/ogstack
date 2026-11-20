@@ -3,7 +3,8 @@ import type { ChatMessage, ChatSession } from "../chat-store";
 import { estimateTokens } from "../context-builder";
 import type { AgentPriorMessage } from "../agent-loop";
 import type { LLMMessage } from "../providers/provider-interface";
-import type { ProviderId } from "../settings";
+import { isCliProvider } from "../credentials";
+import { budgetWindowTokens, CLI_PROMPT_OVERHEAD_TOKENS, FALLBACK_WINDOW_TOKENS } from "../providers/models";
 
 // Provider history for a chat turn (pure). Built from getMessagesForReplay so
 // failed / empty turns never reach a provider (A6), normalised to strict
@@ -11,26 +12,17 @@ import type { ProviderId } from "../settings";
 // to the model window by dropping the oldest turns (A15).
 // AGENT SEE: docs/architecture/data-flow.md (chat turn lifecycle).
 
-// Conservative context windows per provider (tokens). Real windows are often
-// larger; erring low only means older turns are dropped a little earlier.
-const PROVIDER_WINDOWS: Record<ProviderId, number> = {
-  claude: 200_000,
-  "claude-cli": 200_000,
-  openai: 128_000,
-  "codex-cli": 128_000,
-  gemini: 128_000,
-  "gemini-cli": 128_000,
-  grok: 131_072,
-  // Matches the Ollama provider's num_ctx ceiling.
-  ollama: 32_768,
-};
-export const FALLBACK_WINDOW_TOKENS = 32_768;
+// The window comes from the one table in providers/models.ts (A17), the same
+// one the settings health panel shows. CLI agents add their own system prompt
+// and tool definitions, so that overhead is taken off for the CLI providers.
+export { FALLBACK_WINDOW_TOKENS };
 // Headroom for message framing and estimate error.
 export const WINDOW_SAFETY_TOKENS = 512;
 const PRIOR_TOOL_OUTPUT_CHARS = 2_000; // mirrors agent-loop's replay cap
 
-export function modelWindowFor(provider: string, _model?: string): number {
-  return PROVIDER_WINDOWS[provider as ProviderId] ?? FALLBACK_WINDOW_TOKENS;
+export function modelWindowFor(provider: string, model?: string): number {
+  const window = budgetWindowTokens(provider, model);
+  return isCliProvider(provider) ? window - CLI_PROMPT_OVERHEAD_TOKENS : window;
 }
 
 // Output tokens to keep free in the window: the configured cap, but never more

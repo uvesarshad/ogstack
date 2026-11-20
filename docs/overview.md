@@ -34,7 +34,7 @@ ogstack is classified as Tier 3. It has no web backend, but it drives local work
 - docs/ui/layout-system.md: sidebar leaf, floating bar geometry, hotkey and workspace events.
 - docs/ui/theming.md: styles.css structure, theme variables, focus, narrow layouts, reduced motion.
 - docs/api/llm-providers.md: provider interface, stream core, retry, errors, native tool calling.
-- docs/api/cli-providers.md: Claude/Codex/Gemini CLI executors, permission flags, trust boundary.
+- docs/api/cli-providers.md: Claude/Codex/Gemini CLI executors (src/providers/cli/), run options, permission flags, trust boundary.
 - docs/api/storage.md: chat file format, write safety, migrations.
 - docs/api/external-services.md: every remote endpoint and credential.
 - docs/state/app-state.md: settings persistence, startup order, listeners, sidebar state.
