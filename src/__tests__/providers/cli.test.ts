@@ -86,6 +86,7 @@ function setup(kind: CliKind, extra: Partial<CliProviderOptions> & { run?: Parti
     processKill,
     fileDeps: memoryFileDeps(),
     randomUUID: () => "11111111-2222-4333-8444-555555555555",
+    geminiStructuredOutput: false, // no `--help` probe here (cli-followups.test.ts covers it)
     ...opts,
   });
   return { provider, procs, calls, processKill, proc: () => procs[0] };
@@ -822,6 +823,7 @@ describe("CLI contracts", () => {
       expect(parser.runInfo()).toEqual({});
       expect(parser.drainActivity()).toEqual([]);
       expect(parser.errorCode()).toBeUndefined();
+      expect(parser.initTools()).toBeUndefined();
     }
   });
 });

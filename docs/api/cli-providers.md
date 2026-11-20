@@ -16,17 +16,17 @@ AGENT SEE: docs/api/cli-permissions.md for the argv per CLI and purpose, the per
 | File | Holds |
 |---|---|
 | `types.ts` | Shared contracts (below). No imports. |
-| `binary.ts` | `isSafeCliPath`, `isSafeModelName`, Node access (`getChildProcess`), `resolveBinary`, `binaryExistsOnPath`, `notFoundHint`, names/labels/install hints |
+| `binary.ts` | `isSafeCliPath`, `isSafeModelName`, Node access (`getChildProcess`), `resolveBinary`, `binaryExistsOnPath`, `notFoundHint`, names/labels/install hints, `captureProcess`/`captureCliCommand` (short shell-less commands, Windows shim route), the Gemini `--help` probe (`detectGeminiStructuredOutput`) |
 | `prompt.ts` | `neutraliseTranscriptMarkers`, `buildPrompt` (Codex/Gemini), `buildTranscript`, `lastUserMessage` (Claude) |
 | `args.ts` | `buildArgs(kind, model, opts)`, `claudeToolList`, `claudeDeniedTools`, `isValidSessionId` |
 | `run-files.ts` | `buildClaudeSettings`, `createRunFiles` (temp settings + system prompt), `normaliseVaultFolder`, `escapeRuleGlob`, `findGeminiVaultConfig`, `loadNodeFileDeps` |
 | `env.ts` | `buildChildEnv` (scrubbed child environment, login-only, extra env) |
 | `windows.ts` | `.cmd`/`.bat` shim escaping and invocation |
-| `parsers.ts` | `OutputParser` and the Claude / Codex / plain-text parsers |
+| `parsers.ts` | `OutputParser` and the Claude / Codex / Gemini stream-json / plain-text parsers |
 | `errors.ts` | `redactSecrets`, `stderrTail`, `UNKNOWN_OPTION_RX`, `CliError`, `describeCliError` |
 | `run.ts` | `CliProvider` (spawn, stream, sessions, timeouts, stop) |
 
-Tests: `cli.test.ts` (provider, prompt, env, Windows, contracts), `cli-args.test.ts` (argv, settings rules, temp files, env), `cli-run-safety.test.ts` (settings file and cleanup, sessions, run info, errors, stop and close wait), `cli-parsers.test.ts`, `cli-binary.test.ts`.
+Tests: `cli.test.ts` (provider, prompt, env, Windows, contracts), `cli-args.test.ts` (argv, settings rules, temp files, env), `cli-run-safety.test.ts` (settings file and cleanup, sessions, run info, errors, stop and close wait), `cli-parsers.test.ts`, `cli-binary.test.ts`, `cli-status.test.ts` (free status check, Codex billing key, Gemini probe), `cli-followups.test.ts` (Gemini structured output, tool-list check, permission-denied events), `cli-fixtures.test.ts`.
 
 ## Contracts (types.ts)
 - `CliKind` = `claude-cli | codex-cli | gemini-cli`; `CliPurpose` = `chat | agent | side`.
@@ -34,13 +34,13 @@ Tests: `cli.test.ts` (provider, prompt, env, Windows, contracts), `cli-args.test
 - `CliRunOptions { purpose, writePolicy, readDeny, loginOnly, extraEnv }`; `DEFAULT_CLI_RUN_OPTIONS` = chat, no write policy, no read deny, login only, no extra env. `resolveCliRunOptions(partial)` fills defaults and copies arrays.
 - `CliBilling`, `CliRunInfo` (kind, version, model, billing, apiKeySource, sessionId, capabilities, rateLimit with `resetsAt` in epoch ms), `CliActivity`, `CliErrorCode`, `CliSessionRequest { id, resume }`.
 - `LLMRequest` carries the optional CLI fields `cliSession`, `onRunInfo`, `onActivity`; other providers ignore them.
-- `OutputParser` has `runInfo()`, `drainActivity()` (each item once) and `errorCode()`.
+- `OutputParser` (declared in `parsers.ts`, not types.ts) has `runInfo()`, `drainActivity()` (each item once), `errorCode()` and `initTools()` (Claude's `system/init.tools`, else `undefined`).
 - `CliError`: `name === "ProviderError"`, `status = 0`, `body` (= `message`), `code: CliErrorCode`, optional `hint`.
 
 ## Constructor and run options
 `new CliProvider(kind, model, cliPath, cwd?, run: Partial<CliRunOptions> = {}, options: CliProviderOptions = {})`
 - `run` is merged over `DEFAULT_CLI_RUN_OPTIONS`; omitted = read-only chat run.
-- `options`: timeouts (`idleTimeoutMs`, `totalTimeoutMs`, `killGraceMs`, `closeWaitMs`) and test injection points (`childProcess`, `platform`, `env`, `resolveBinary`, `binaryExists`, `processKill`, `fileDeps`, `randomUUID`).
+- `options`: timeouts (`idleTimeoutMs`, `totalTimeoutMs`, `killGraceMs`, `closeWaitMs`) and test injection points (`childProcess`, `platform`, `env`, `resolveBinary`, `binaryExists`, `processKill`, `fileDeps`, `randomUUID`) plus `geminiStructuredOutput` (tests: skip the Gemini `--help` probe and use this answer).
 
 `getProviderFor(settings, override, cwd, configDir)` builds `run` with `cliRunOptionsFor(settings, kind, purpose, configDir)`:
 - `purpose` = `override.purpose ?? "chat"`.
@@ -61,6 +61,14 @@ AGENT NOTE: the scout and every `side` run must stay tool-less and read-only; ne
 
 ## Run info and activity
 After each stdout chunk: `parser.drainActivity()` → `request.onActivity`; the first time `parser.runInfo()` is non-empty → `request.onRunInfo({ ...runInfo, kind })`. Once more at the end of every attempt that is not retried (success or error). Callback exceptions are swallowed.
+
+## Gemini structured output (A18)
+Gemini CLI is not installed on the dev machine, so support is detected at run time. On the first Gemini run per binary path, `run.ts` runs `<gemini> --help` (no shell, 10 s cap, the same scrubbed env, the Windows shim route for `.cmd`) and asks `geminiSupportsStreamJson(helpText)`. Supported: argv gets `--output-format stream-json` and the stream-json parser is used. Not supported: plain text, as before. The answer is kept in memory for the session, per binary path. A timeout, spawn failure or empty output counts as "not supported" for that run only and is asked again next time. `getCliStatus` for Gemini reads the same cache and reports it as `CliStatus.structuredOutput` (absent when the probe could not run), so the settings card can say whether activity and usage are available.
+
+AGENT NOTE: the Gemini event schema is from the CLI source and has not been checked against a live install (cli-output.md).
+
+## Tool-list check (A13)
+Claude's `system/init.tools` lists the tools the session really has. `run.ts` compares it with the allow-list it passed (`claudeToolList(purpose, writePolicy)`: none, `Read,Grep,Glob`, or plus `Edit,Write`). Any other tool means the CLI ignored `--tools`: the process group gets SIGKILL at once, nothing from the run is shown, and the run fails with `CliError` code `unknown` (`describeCliError` with `unexpectedTools`: names up to five tools, says to update the CLI and report it). There is no retry and no looser mode. An init without a `tools` array is not checked.
 
 ## Child environment
 `buildChildEnv(kind, env, opts)` starts from an allowlist; everything else is dropped (other providers' keys, `GITHUB_TOKEN`, `NODE_OPTIONS`, `ELECTRON_*`, cloud credentials).
@@ -97,7 +105,7 @@ AGENT NOTE: the escaping is unit-tested only; it has not been run on a real Wind
    - otherwise `complete` (or `max_tokens`), with `onUsage` when reported.
 
 ## Errors
-Every failure throws `CliError(body, code)`. `code` = `parser.errorCode()` if set, else `timeout`, `not_found` (missing binary or spawn ENOENT), `unknown_option` (stderr matches `UNKNOWN_OPTION_RX`), or `unknown`. `body` = `describeCliError(code, kind, { apiKeySource, rawMessage, requestedName, resetsAt })` (resetsAt in Unix seconds), plus the raw technical message and the redacted stderr tail when the description does not already quote them.
+Every failure throws `CliError(body, code)`. `code` = `parser.errorCode()` if set, else `timeout`, `not_found` (missing binary or spawn ENOENT), `unknown_option` (stderr matches `UNKNOWN_OPTION_RX`), or `unknown`. `body` = `describeCliError(code, kind, { apiKeySource, rawMessage, requestedName, resetsAt, unexpectedTools })` (resetsAt in Unix seconds), plus the raw technical message and the redacted stderr tail when the description does not already quote them.
 
 ## Prompt format
 - Codex / Gemini: `buildPrompt` flattens `<system>…</system>`, then `Human:` / `Assistant:` turns, ending with `Assistant:` when the last turn is the user's.
@@ -107,7 +115,7 @@ Every failure throws `CliError(body, code)`. `code` = `parser.errorCode()` if se
 ## Output parsing
 - Claude Code (`stream-json`): text deltas stream token by token; whole `assistant` messages are used when no deltas arrive; `result` text is the last fallback; non-JSON lines pass through. `result.usage` → `onUsage`.
 - Codex (`--json`): `item.*`/`turn.*` and the legacy `{msg:{…}}` schema; every `agent_message` kept once; `turn.completed.usage` → `onUsage`.
-- Gemini CLI: plain text passthrough.
+- Gemini CLI: stream-json when `--help` lists it (above), else plain text passthrough.
 
 ## Update Triggers
 - When a CLI flag, the env rules, timeouts, sessions or the Windows escaping changes; when a CLI changes its output schema.

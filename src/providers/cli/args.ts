@@ -50,6 +50,8 @@ export interface CliArgsOptions {
   systemPromptFile?: string;
   /** Claude Code: session to start or resume. `null`/absent (and every side run) = no session persistence. */
   session?: CliSessionRequest | null;
+  /** Gemini CLI: its `--help` lists `--output-format stream-json` (probed at run time), so ask for JSON events. */
+  geminiStructured?: boolean;
 }
 
 /**
@@ -111,6 +113,7 @@ export function buildArgs(kind: CliKind, model: string, opts: CliArgsOptions = {
       return [
         "-p",
         "--approval-mode", "default",
+        ...(opts.geminiStructured ? ["--output-format", "stream-json"] : []),
         ...(model ? ["--model", model] : []),
       ];
   }

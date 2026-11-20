@@ -28,18 +28,23 @@ Folders ogstack looks in, after PATH: `~/.local/bin`, `~/.claude/local` (Claude 
 Installs made with npm start through a small script that needs Node.js on the PATH. When Obsidian can't see Node, the card says the program didn't run. Click **Detect** (ogstack also adds the program's own folder to the PATH it gives the CLI), or reinstall Claude Code with its own installer, which doesn't need Node. Run `<name> --version` in a terminal to see the real error.
 
 ## You are being billed for an API key, not your plan
-If an API key is set in your environment (for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`), a CLI can use it instead of your subscription login, and every message is then charged to that key. The status card shows this as a warning ("billing an API key").
+If an API key is set in your environment, a CLI can use it instead of your subscription login, and every message is then charged to that key. The status card shows this as a warning ("billing an API key"). The variables that matter: `ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for Codex, `GEMINI_API_KEY` or `GOOGLE_API_KEY` for Gemini CLI.
+
+Codex is the sneaky one: with `CODEX_API_KEY` set, Codex bills that key even though `codex login status` still says "Logged in using ChatGPT", so only ogstack's card (which looks at the variable) tells you. `OPENAI_API_KEY` is ignored by Codex when ogstack runs it, so it does not change your billing. If the key is invalid you will see a 401 "Incorrect API key" error instead of a reply.
 
 What to do:
-- Leave **Use the CLI's own login only (ignore API keys in the environment)** on (it is on by default). ogstack then hides API-key variables from the CLI.
+- Leave **Use the CLI's own login only (ignore API keys in the environment)** on (it is on by default). ogstack then hides API-key variables from the CLI. If you turned it off, either turn it back on or remove `CODEX_API_KEY` from Obsidian's environment and from the CLI's extra variables.
 - If the card still says API key, the key comes from the CLI's own configuration (for example an API key helper). Sign out and back in with your account in a terminal (`claude auth login` or `codex login`), and remove the key from the CLI's own settings.
 - Turn the switch off only if you really want the CLI to bill an API key.
+
+## "Ignored ogstack's tool restrictions"
+ogstack tells Claude Code to use only a short list of tools (read files, search; edit only when you allowed direct edits). It then checks the tool list Claude Code reports for the run. If Claude Code offers anything beyond that list, ogstack stops it immediately and shows this error, before anything runs. Update Claude Code (`claude update`) and try again. If it still happens after updating, report it with your Claude Code version.
 
 ## Not signed in
 The card says "Not signed in" (Claude Code, Codex). Open a terminal and run:
 - Claude Code: `claude auth login`
 - Codex: `codex login`
-- Gemini CLI: run `gemini` once and choose how to sign in. Gemini CLI has no free sign-in check, so the card can only confirm that it is installed; use **Send a test message** to confirm the login.
+- Gemini CLI: run `gemini` once and choose how to sign in. Gemini CLI has no free sign-in check, so the card can only confirm that it is installed; use **Send a test message** to confirm the login. The card also checks `gemini --help` once: if your Gemini CLI supports structured output, ogstack uses it so tool steps and usage show up in the chat. Older versions keep working with plain text.
 
 Then click **Check**. If a message fails with a sign-in error, the same steps apply.
 

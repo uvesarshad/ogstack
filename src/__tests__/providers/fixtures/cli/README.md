@@ -11,6 +11,7 @@ the CLI version that produced them.
 | `claude-2.1.329-denied.jsonl` | Read of `Private/diary.md` refused by a settings deny rule; thinking block; `permission_denials` in the result |
 | `claude-2.1.329-auth-failed.jsonl` | Fake API key in the environment: `apiKeySource: ANTHROPIC_API_KEY`, `<synthetic>` error message, `authentication_failed`, exit 1 |
 | `claude-2.1.329-session-missing.jsonl` | `--resume` with an unknown session id: only a `result` with `errors[]`, exit 1 |
+| `claude-2.1.322-unrestricted-tools.jsonl` | Trimmed by hand, not a full recording: the `system/init` tool list Claude Code 2.1.322 reported live (26-11-11) with the old `--disallowedTools` flags (18 tools beyond Read/Grep/Glob), plus a one-line reply. Pins the tool-list safety check (A13): ogstack must refuse a run whose init lists tools outside its allow-list |
 | `codex-0.169.0-read.jsonl` | Codex ran `cat Notes/plan.md` in the read-only sandbox, then replied |
 | `codex-0.169.0-model-not-found.jsonl` | Unknown model: `turn.failed`, exit 1 |
 | `*.stderr.txt` | stderr of the two Claude failures, for reference (not replayed) |

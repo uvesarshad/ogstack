@@ -24,6 +24,12 @@ export interface OutputParser {
   drainActivity(): CliActivity[];
   /** Classified in-band failure, when the output identified one. */
   errorCode(): CliErrorCode | undefined;
+  /**
+   * Tools the CLI says the session really has (Claude's `system/init.tools`),
+   * once reported; `undefined` before that and for CLIs that do not say.
+   * The run checks it against the allow-list ogstack passed (A13).
+   */
+  initTools(): string[] | undefined;
 }
 
 type Json = Record<string, unknown>;
@@ -184,6 +190,7 @@ export function createPlainTextParser(): OutputParser {
     runInfo: () => ({}),
     drainActivity: () => [],
     errorCode: () => undefined,
+    initTools: () => undefined,
   };
 }
 
@@ -212,6 +219,8 @@ export function createClaudeStreamJsonParser(): OutputParser {
   let activity: CliActivity[] = [];
   const seenTools = new Set<string>();
   const seenDenials = new Set<string>();
+  const seenDenialsNoId = new Set<string>();
+  let sessionTools: string[] | undefined;
   const seenThinking = new Set<string>();
   let streamMsgId: string | undefined;
   let streamMsgCount = 0;
@@ -246,7 +255,7 @@ export function createClaudeStreamJsonParser(): OutputParser {
     const sid = str(evt.session_id);
     if (sid) info.sessionId = sid;
     const tools = strList(evt.tools);
-    if (Array.isArray(evt.tools)) info.capabilities = tools;
+    if (Array.isArray(evt.tools)) { info.capabilities = tools; sessionTools = [...tools]; }
     const src = str(evt.apiKeySource);
     if (src !== undefined) {
       info.apiKeySource = src;
@@ -335,6 +344,31 @@ export function createClaudeStreamJsonParser(): OutputParser {
     if (text) { needSeparator = emitted; emit(text); }
   };
 
+  // A refused tool call, from a `system/permission_denied` event or from
+  // `result.permission_denials`: one row each, however many places report it.
+  // The event carries the same `tool_use_id` the result later lists; without
+  // an id the tool name plus its path is the key.
+  const addDenial = (d: Json): void => {
+    const name = str(d.tool_name) ?? str(d.tool) ?? "Tool";
+    const id = str(d.tool_use_id);
+    const detail = summarizeToolInput(d.tool_input ?? d.input, cwd);
+    const composite = `${name}|${detail ?? ""}`;
+    if (id) {
+      if (seenDenials.has(id) || seenDenialsNoId.has(composite)) return;
+      seenDenials.add(id);
+    } else {
+      if (seenDenialsNoId.has(composite)) return;
+      seenDenialsNoId.add(composite);
+    }
+    addActivity({ type: "denied", label: clip(name), ...(detail ? { detail } : {}) });
+  };
+
+  const onPermissionDenied = (evt: Json): void => {
+    const nested = arr(evt.denials).filter(isObj);
+    if (nested.length) { for (const d of nested) addDenial(d); return; }
+    addDenial(isObj(evt.denial) ? evt.denial : isObj(evt.permission_denial) ? evt.permission_denial : evt);
+  };
+
   const onResult = (evt: Json): void => {
     const u = evt.usage;
     if (isObj(u)) {
@@ -352,13 +386,7 @@ export function createClaudeStreamJsonParser(): OutputParser {
     resultErrors = strList(evt.errors);
 
     for (const d of arr(evt.permission_denials)) {
-      if (!isObj(d)) continue;
-      const name = str(d.tool_name) ?? "Tool";
-      const key = str(d.tool_use_id) ?? `${name}:${seenDenials.size}`;
-      if (seenDenials.has(key)) continue;
-      seenDenials.add(key);
-      const detail = summarizeToolInput(d.tool_input, cwd);
-      addActivity({ type: "denied", label: clip(name), ...(detail ? { detail } : {}) });
+      if (isObj(d)) addDenial(d);
     }
 
     const subtype = str(evt.subtype) ?? "";
@@ -404,6 +432,7 @@ export function createClaudeStreamJsonParser(): OutputParser {
       const sub = str(evt.subtype) ?? "";
       if (sub === "init") onInit(evt);
       else if (sub === "api_retry") onApiRetry(evt);
+      else if (sub === "permission_denied") onPermissionDenied(evt);
       // hook_*, status, thinking_tokens and other system events: ignored.
     } else if (type === "rate_limit_event" && isObj(evt.rate_limit_info)) {
       onRateLimit(evt.rate_limit_info);
@@ -448,6 +477,7 @@ export function createClaudeStreamJsonParser(): OutputParser {
     runInfo: () => (Object.keys(info).length ? { kind: "claude-cli", ...info, ...(info.capabilities ? { capabilities: [...info.capabilities] } : {}), ...(info.rateLimit ? { rateLimit: { ...info.rateLimit } } : {}) } : {}),
     drainActivity: () => { const a = activity; activity = []; return a; },
     errorCode,
+    initTools: () => (sessionTools ? [...sessionTools] : undefined),
   };
 }
 
@@ -614,6 +644,7 @@ export function createCodexJsonParser(): OutputParser {
     // Codex reports no typed error codes; classify the failure text. A
     // ChatGPT-login CLI has no API key in play, so a 429 is a usage limit.
     errorCode: () => (fatal === undefined ? undefined : classifyText(fatal, true) ?? "unknown"),
+    initTools: () => undefined,
   };
 }
 
@@ -628,8 +659,9 @@ export function createCodexJsonParser(): OutputParser {
 //   tool_result {tool_id, status: "success"|"error", output?, error?{type,message}}
 //   error {severity: "warning"|"error", message}
 //   result {status: "success"|"error", error?{type,message}, stats?{input_tokens, output_tokens, cached, …}}
-// Not wired into createOutputParser yet: Gemini stays plain text until the
-// installed version is detected (geminiSupportsStreamJson).
+// Used only when the installed Gemini CLI lists the format in `--help`
+// (geminiSupportsStreamJson, probed once per binary at run time); otherwise
+// Gemini stays plain text.
 
 /** True when `gemini --help` output lists the stream-json output format. */
 export function geminiSupportsStreamJson(helpText: string): boolean {
@@ -743,13 +775,19 @@ export function createGeminiStreamJsonParser(): OutputParser {
     drainActivity: () => { const a = activity; activity = []; return a; },
     // Gemini may run on an API key or an account login; a 429 is treated as a rate limit.
     errorCode: () => (failed ? classifyText(fatal ?? "", false) ?? "unknown" : undefined),
+    initTools: () => undefined,
   };
 }
 
-export function createOutputParser(kind: CliKind): OutputParser {
+export interface OutputParserOptions {
+  /** Gemini only: the CLI was started with `--output-format stream-json`. Default false (plain text). */
+  geminiStructured?: boolean;
+}
+
+export function createOutputParser(kind: CliKind, opts: OutputParserOptions = {}): OutputParser {
   switch (kind) {
     case "claude-cli": return createClaudeStreamJsonParser();
     case "codex-cli": return createCodexJsonParser();
-    case "gemini-cli": return createPlainTextParser();
+    case "gemini-cli": return opts.geminiStructured ? createGeminiStreamJsonParser() : createPlainTextParser();
   }
 }
