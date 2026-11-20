@@ -1,188 +1,313 @@
-# Audit: Claudian vs ogstack — how Claudian uses CLI subscriptions, and what ogstack must change
+# Audit: CLI subscriptions in Obsidian, ogstack vs Claudian
 
-Date: 2026-11-11 · Subject: [YishenTu/claudian](https://github.com/YishenTu/claudian) v2.3.41 (shallow clone read in full where it touches launching, auth, sessions and errors; skimmed elsewhere) vs ogstack v0.2.2 (`src/`). Nothing was run inside Obsidian, and no Claudian code was executed. Claims marked **needs live check** depend on CLI behaviour that can't be proven from source. Prior ogstack audit is `26-11-08-audit-ogstack-plugin.md`; its IDs are written `prev-A##` below.
+> Date: 2026-11-11 · ogstack 0.2.2 (HEAD 38a73d0) vs Claudian v2.3.41 (YishenTu/claudian, HEAD 7e85d90, read-only shallow clone, nothing executed)
+> Scope: how Claudian uses users' CLI subscriptions (Claude Code, Codex and others), what ogstack does on the same path, and a full feature comparison.
+> Method: three research sweeps, then every P0/P1 claim re-read in source on both sides. Claudian paths are relative to its repo root; ogstack paths to this repo. `[live]` = can only be closed by a live check inside Obsidian with the real CLI. "Needs live check" = the claim could not be proven from source.
+> External reference read for this audit: Claude Code docs (code.claude.com: Agent SDK overview, CLI reference, "Run Claude Code programmatically"), fetched 2026-11-11.
 
-## Executive summary
+## 1. Executive summary
 
-**How Claudian "uses the subscription".** It doesn't touch the subscription at all. It never reads, stores, or forwards a login token (no keychain, credential-file or OAuth handling anywhere in `src/`; the only OAuth strings are error-message mappings). Instead it launches the user's own installed `claude` program, as a background process with the vault as its working folder, and lets that program use whatever login the user already did in a terminal (`claude login`). Everything Claudian adds is plumbing around that: finding the program, giving it a sane environment, keeping one long-lived conversation process alive per chat, turning its structured output into UI, and mapping failures to recovery steps. The same pattern is used for Codex, Grok Build, Antigravity, OpenCode, Pi and DeepSeek (through each tool's own server/RPC protocol).
+**How Claudian uses a subscription.** It never touches a login or token. For Claude it uses Anthropic's Agent SDK purely as a process driver. The SDK starts *the user's own installed `claude` program* (`pathToClaudeCodeExecutable: cliPath`, src/providers/claude/runtime/probeClaudeRuntime.ts:62), with Obsidian's full environment plus the user's custom variables (line 63). That program reads its own login from the Keychain or `~/.claude`, so whatever the CLI is logged in with gets billed. Subscription support is a side effect of this design, not a feature: there is no subscription detection and no token code (grep for oauth/keychain/credentials finds nothing). Codex, Grok, Antigravity, OpenCode, Pi and DeepSeek work the same way: Claudian starts the user's CLI and speaks that CLI's own protocol. What Claudian adds on top is engineering around the CLI: it finds the program even when Obsidian is launched from the Dock, keeps one long-lived CLI session per chat (resume and fork), discovers models for free, gives a live approval UI, maps errors, and has a troubleshooting guide for the main billing trap.
 
-**ogstack already has a CLI path, but it is the thinnest possible version of it.** It starts a fresh one-shot `claude -p` per message, sends the whole flattened transcript as text, reads plain text back, and has no discovery, no session reuse, no cancel, no permission boundary. It works for a developer whose terminal PATH is inherited by Obsidian; it will fail or misbehave for most Mac users who launch Obsidian from the Dock (A1), can silently bill the user's API key instead of the subscription (A2), and burns subscription quota by resending history and spawning a full Claude Code process for even the tiny Context Scout call (A4, A8).
+**What ogstack does today.** It has the same basic shape. ogstack starts the user's `claude` / `codex` / `gemini` without a shell and with a trimmed environment, writes one flattened transcript to stdin, streams the reply, and kills the process tree on Stop or timeout (src/providers/cli.ts). The safety work is stronger than Claudian's: no bypass flags, an allowlisted environment, vault `.claude` settings ignored, MCP off, and a process-group kill. The plumbing is thinner. ogstack only looks on PATH, uses one path setting for all three CLIs, starts a fresh process every turn and re-sends the whole history, does no login or billing check, and has never been run against a real CLI.
 
-**Biggest strategic point.** Claudian's value comes from *being a coding-agent front end* (the CLI is the brain, tools and memory). ogstack's value is *vault-aware skills with its own context engine*. ogstack should copy Claudian's **launch, auth-delegation, session and error handling** — the parts that make subscriptions actually work — and **keep** its own context builder, skill system and readable chat files. It should not try to become a multi-agent IDE. A decision is needed from the owner on subscription policy (A11).
+**Biggest gaps (what hurts users).**
+1. Turning on "Allow agent file writes" quietly makes every CLI turn (plain chat, compaction, even the Test button) an unguarded file editor for the whole vault. None of ogstack's write protections apply, and that includes other plugins' code in `.obsidian/` (A1).
+2. An `ANTHROPIC_API_KEY` in Obsidian's environment is passed to Claude Code, which then bills the API instead of the subscription. Meanwhile ogstack's UI says "Billed by your CLI subscription" (A2).
+3. Anthropic's own Agent SDK page says third-party products may not offer claude.ai login or rate limits without approval. ogstack labels its CLI providers "(subscription)". That is a policy risk to users' accounts and to the plugin, and it is the owner's call (A3).
+4. On macOS, a Claude Code installed the recommended way is usually not found when Obsidian starts from the Dock. The error also tells users to restart Obsidian, which does not help on macOS (A5). Once users set the path, the single shared path setting breaks the other two CLIs (A4).
+5. One process per turn with the full history re-sent burns subscription limits and adds a cold start to every reply (A7).
 
-**Counts:** 3 P0 · 8 P1 · 4 P2 (15 findings) · plus the comparison matrix in §2.
+**Copy from Claudian:** discovery of well-known install folders and the login-shell PATH, per-CLI paths, a version and login status card, persistent or resumed sessions, mapped error codes with an explanation of the API-key billing trap, recorded real-CLI fixtures, and a macOS/Windows CI job.
+**Keep in ogstack (ahead of Claudian):** zero runtime dependencies (no Agent SDK, so use the raw CLI's documented stream-json mode), the allowlisted child environment, `--setting-sources user` and `--strict-mcp-config`, never passing bypass flags, the process-group kill with SIGKILL grace, the privacy gate, the write gate with diff approval and snapshots, safe rendering, readable markdown chats, the context engine and skills. Claudian has none of the privacy gate, write gate or env scrubbing, and passes `allowDangerouslySkipPermissions: true` on every run (src/providers/claude/execution/ClaudeExecutionRequestEncoder.ts:164).
 
----
-
-## 1. Findings
-
-### P0
-
-### A1 · P0 · `claude` is not found (or fails to start) when Obsidian is launched from the Dock/Finder
-- **What Claudian does:** reads PATH once from the user's login shell (`$SHELL -i -l`, 10 s cap, skipped if the profile sets a marker variable), then searches in order: configured path → native-installer dirs (`~/.claude/local`, `~/.local/bin`) → login-shell PATH → npm global prefixes. It also knows version-manager dirs (nvm, fnm, Volta, mise, asdf, pnpm, nodenv, proto, Nix, MacPorts, Linuxbrew, Windows scoop/choco/winget). When the CLI is an npm script, it launches it through the full path of `node` found next to it. The child process gets the same enriched PATH. Evidence: `core/process/loginShellPath.ts`, `core/process/env.ts`, `providers/claude/runtime/ClaudeBinaryLocator.ts`, `claude/runtime/customSpawn.ts`; `docs/troubleshooting.md`.
-- **What ogstack does:** `resolveBinary` walks only the inherited `process.env.PATH`, and spawns with no env override. Evidence: `src/providers/cli.ts:83-131,232-234`.
-- **Failure scenario:** macOS user installed Claude Code with the native installer (lands in `~/.local/bin`) or via nvm; opens Obsidian from the Dock; GUI PATH lacks both. Result: "Could not find claude on PATH", or — if found via an absolute path — `env: node: No such file or directory` because the npm shim can't find `node`.
-- **Fix direction:** add a one-time login-shell PATH read plus the fixed fallback list above; pass the enriched PATH to the child; resolve `node` for npm-script installs. Add a "Detected: /path/to/claude · v…" line in settings.
-- **Confidence:** confirmed by reading both codebases; real-world frequency **needs live check** (but this is the #1 support issue Claudian documents).
-
-### A2 · P0 · An inherited `ANTHROPIC_API_KEY` silently overrides the subscription (and bills the API)
-- **What Claudian does:** documents and handles this exactly. A key or token in the inherited environment wins over subscription sign-in, so "authentication_failed" appears even though the terminal works, or usage goes to API billing. Fix: per-provider *Custom variables* where the user can blank the variable (`ANTHROPIC_API_KEY=`) for that provider only, plus a targeted error message when `authentication_failed` arrives. Evidence: `docs/troubleshooting.md` ("Authentication fails while the CLI subscription works"); `providers/claude/stream/transformClaudeMessage.ts:99-130`; env merge order `{...envDefaults, ...process.env, ...customEnv}` in `claude/runtime/probeClaudeRuntime.ts`.
-- **What ogstack does:** inherits the full environment with no scrubbing, no warning, no override field. Evidence: `src/providers/cli.ts:232-234`; prev-A51 (environment not scrubbed).
-- **Failure scenario:** a developer with an API key exported in their shell profile picks "Claude Code CLI (subscription)" in ogstack; every skill run is billed per token, or fails auth, and nothing in the UI says why.
-- **Fix direction:** for `claude-cli`, delete `ANTHROPIC_API_KEY`/`ANTHROPIC_AUTH_TOKEN` from the child env by default (with a "use my API key instead" toggle), and show a clear notice when either is detected. Add a per-provider "extra environment" setting.
-- **Confidence:** confirmed (Claudian's documented behaviour); exact precedence in the installed CLI version **needs live check**. Money is involved, hence P0.
-
-### A3 · P0 · Every CLI call spawns a full Claude Code process with no `--model` sanity, and the default Scout config feeds it a Gemini model name
-- **What's wrong:** with `claude-cli` selected, the Scout defaults to `scoutProvider: "inherit"` and `scoutModel: "gemini-2.0-flash-lite"`, so a *Claude Code process is started with `--model gemini-2.0-flash-lite`* on every skill run, against an 8 s hard limit. It will fail or time out nearly every time; the failure is swallowed; each attempt still starts a process and may consume subscription quota. Evidence: `src/settings.ts:49-50`; `src/providers/provider-interface.ts:46-52`; `src/context-scout.ts:14,58`. (Builds on prev-A20.)
-- **Compare:** Claudian discovers the model list from the runtime (`probeClaudeRuntime`, empty prompt → no inference) and refuses a model that isn't in it (`ProviderModelUnavailableError`); auxiliary jobs (titles, inline edit) use dedicated auxiliary services with `persistSession: false`.
-- **Fix direction:** when main = CLI and scout = inherit, either skip the Scout or map to a CLI-valid cheap model (`haiku`); validate the model against what the CLI reports; never start a process for a call that can't succeed.
-- **Confidence:** confirmed by reading.
-
-### P1
-
-### A4 · P1 · One-shot text mode: no live streaming, whole history resent every turn, no session reuse
-- **Claudian:** drives the CLI through the Claude Agent SDK, which speaks a structured streaming protocol to one long-lived process per chat. It keeps the process alive across turns, changes model and permission mode on the live process (`setModel`, `setPermissionMode`), resumes by native session id (`resume`, `forkSession`, `resumeSessionAt`), requests partial messages (`includePartialMessages`), and restarts only when launch-level inputs change (a `restartKey` of system prompt, tools, cwd, CLI path, settings sources). Evidence: `claude/execution/ClaudeExecutionRequestEncoder.ts:140-230`, `ClaudeExecutionStrategies.ts:255-310`.
-- **ogstack:** `claude -p --output-format text`, new process per message, `Human:/Assistant:` transcript of the whole conversation on stdin. Evidence: `src/providers/cli.ts:134-155`.
-- **Consequences:** (1) text mode generally prints the answer at the end, so "streaming" is probably a single late chunk (**needs live check**); (2) long chats resend and re-bill the full history against subscription limits each turn; (3) Claude Code's own prompt caching and tool-result memory are lost; (4) a note containing a `Human:` line can spoof a turn (prev-A59).
-- **Fix direction:** use `--output-format stream-json --include-partial-messages` and parse events; store the CLI's `session_id` on the ogstack chat and use `--resume <id>` for follow-ups, sending only the new message. Decide separately whether to adopt the SDK (A12).
-- **Confidence:** Claudian side confirmed by reading; ogstack side confirmed by reading.
-
-### A5 · P1 · Cancel doesn't stop the CLI; no timeout; exit/stdout race; stdin errors crash
-- **Claudian:** every spawn goes through one managed-process layer: abort → `SIGTERM` (own handler, because Obsidian's `AbortSignal` is from a different realm and Node's spawn rejects it), SIGKILL fallback after 3 s, process-tree kill on Windows, stdin-close grace, bounded stderr buffer, SDK `interrupt()` for a graceful stop. Evidence: `core/process/ManagedStdioProcess.ts`, `claude/runtime/customSpawn.ts:44-90`.
-- **ogstack:** abort never reaches the provider; completion is on `exit` not `close`; no timeout; no stdin error handler. This is prev-A9/prev-A52, restated because for subscription use each leaked process keeps consuming quota.
-- **Fix direction:** one `spawnManaged()` helper (cross-spawn, `signal` handled manually, `close` event, timeout, tree kill, stdin `error` handler); thread an `AbortSignal` through `LLMRequest`.
-
-### A6 · P1 · No permission boundary for the CLI agent
-- **Claudian:** runs Claude in `manual` permission mode by default with a `canUseTool` callback that opens an approval UI; allow/deny lists (`disallowedTools`), read-only tool sets for auxiliary jobs, per-mode setters, approval rules store. Evidence: `claude/execution/ClaudeExecutionRequestEncoder.ts:117-190,285-320`, `core/security/approvalRules.ts`.
-- **ogstack:** `claude -p` in the vault with no permission flags and the user's global Claude Code settings. The "allow agent writes" setting doesn't apply. (prev-A51.)
-- **Failure scenario:** user's Claude Code config allows Bash/Edit; a prompt-injected note makes the CLI edit files or run commands while ogstack says writes are off.
-- **Fix direction:** default to read-only tools for chat/skills (`--permission-mode plan` or an explicit `--allowedTools` read list, plus `--disallowedTools` for write/Bash); only widen when the existing write setting is on; consider `--setting-sources` so a user's global allow-list can't widen it. **Needs live check** for exact flag behaviour in the installed CLI version.
-
-### A7 · P1 · Windows, spaces and unusual installs
-- **Claudian:** on Windows prefers `claude.exe` or the Node-backed `cli-wrapper.cjs`, never `.cmd`/`.ps1`; resolves cmd shims safely; supports WSL execution targets with path mapping; docs list the exact commands to find the path. Evidence: `claude/runtime/ClaudeBinaryLocator.ts`, `core/process/windowsCmdShim.ts`, `core/process/execution-target/*`, `docs/troubleshooting.md`.
-- **ogstack:** path validator rejects spaces and backslashes; `.cmd` shims chosen but can't be spawned without a shell. (prev-A53.)
-- **Fix direction:** validate only NUL/newline/length; prefer `.exe`; run shims via `cmd.exe /d /s /c` with escaped args; document WSL as unsupported for now.
-
-### A8 · P1 · One-off CLI calls pollute the user's Claude Code history and load the user's hooks/MCP servers
-- **Claudian:** setting sources are explicit (`user`/`project`/`local`, user layer switchable); probes and auxiliary calls run with `persistSession: false`; probes cap MCP startup (`MCP_TIMEOUT=5000`) so one slow server can't stall them. Evidence: `claude/config.ts:149-155`, `claude/runtime/probeClaudeRuntime.ts:19-22,125-130`.
-- **ogstack:** nothing set. Every `claude -p` (including Scout and any "hi") likely writes a session transcript under the user's Claude Code project history for the vault folder, runs the user's configured hooks, and waits for their MCP servers to connect before answering.
-- **Fix direction:** pass the no-persistence flag for one-shot/Scout calls (flag name **needs live check** against the installed CLI), cap MCP startup, and expose a "load my Claude Code settings" toggle.
-- **Confidence:** inferred from Claudian's handling plus CLI behaviour; **needs live check**.
-
-### A9 · P1 · No health check, no model discovery, no typed errors
-- **Claudian:** a runtime probe (empty prompt = no inference) returns commands, models and account info; settings show "Discover/Refresh" for models and an installation card with the detected path; errors are classified (session-missing, authentication, configuration, transport, process-exited, provider) each with a recovery message. Evidence: `claude/runtime/probeClaudeRuntime.ts`, `probeClaudeModels.ts`, `claude/execution/classifyClaudeError.ts`.
-- **ogstack:** free-text model box with placeholder `sonnet`; stderr text pasted into an error notice; no "Test connection"; the not-signed-in case is just whatever the CLI prints (and can be a crash toast, prev-A52).
-- **Fix direction:** a "Test Claude Code" button (`claude --version` + a minimal call), a not-logged-in message with "run `claude login` in a terminal", and a small error classifier that maps the common cases.
-
-### A10 · P1 · Codex and Gemini CLI paths are brittle
-- **Claudian:** Codex runs through its long-lived app-server over JSON-RPC (thread binding, streaming events, dynamic tools); Gemini CLI is not supported by name — Google is covered by Antigravity CLI over the Agent Client Protocol. Evidence: `providers/codex/runtime/CodexAppServerRuntime.ts`, `providers/acp/*`, `providers/antigravity/*`.
-- **ogstack:** `codex exec --json` one-shot parsed by hand (only last message kept if no deltas; unknown events dropped, prev-A59); `gemini -p` text with no sandbox and no output format.
-- **Fix direction:** keep Codex one-shot but pin the event schema with tests; mark Gemini CLI "experimental" and re-check whether the CLI is still current before investing. Do not build app-server/ACP clients (see A12).
-
-### A11 · P1 · **Owner decision:** subscription-use policy and wording
-- **Observation:** Claudian stays on the "user's own installed CLI, user's own login" side of the line: it never handles credentials and never offers its own login screen. My understanding is that the vendor's stance is that third-party apps should not themselves offer subscription login or rate limits, and that API keys are the sanctioned path for programmatic/agent-SDK use. **I did not re-verify the current policy text for this audit**, so treat that as unconfirmed.
-- **ogstack today:** README and settings call it "CLI subscription access", which is accurate for the CLI path, but a future "log in with your subscription" screen, token reading, or reusing the CLI's stored token over HTTP would cross the line.
-- **Recommendation:** keep ogstack strictly at "launches your own `claude`; never reads or copies its credentials"; add a short note in settings/README saying exactly that; check the vendor's current terms before shipping anything stronger, and before adopting the Agent SDK for subscription-backed runs (A12).
-
-### P2
-
-### A12 · P2 · Agent SDK vs raw CLI — a build decision, not a bug
-- **Claudian:** bundles `@anthropic-ai/claude-agent-sdk` (lazy-loaded), passes `pathToClaudeCodeExecutable` and a custom spawn function. This buys typed events, `canUseTool`, live setters, interrupt, rewind/checkpoints and in-process MCP tools — at the cost of a heavy build (esbuild patches for `import.meta.url` and renderer-unsafe timer `unref`, dependency-parity scripts, performance checks). Evidence: `package.json`, `esbuild.config.mjs`, `claude/loadClaudeAgentSDK.ts`.
-- **ogstack:** deliberately SDK-free to keep `main.js` ~210 KB (docs/overview.md).
-- **Recommendation:** stay on the raw CLI with `stream-json` + `--resume` (A4). That captures most of the value without the SDK's weight. Revisit only if tool-approval UI or rewind becomes a goal.
-
-### A13 · P2 · Roadmap conflict: mobile
-- `manifest.json` is `isDesktopOnly: true` and the CLI path can never run on iOS/Android; the README roadmap lists mobile support. Claudian is desktop-only for the same reason. Decide whether mobile means "API providers only".
-
-### A14 · P2 · Test and tooling depth gap
-- Claudian: ~800 test files, architecture-boundary tests, cross-platform and mutation-test scripts, an in-Obsidian smoke run, startup-performance and open-handle checks. ogstack: ~21 test files, with `cli.test.ts` covering validators and prompt building, not process behaviour (spawn, abort, exit codes, JSONL). Add a fake-CLI test harness (a tiny script that prints canned stream-json / errors / hangs) before touching A4–A5.
-
-### A15 · P2 · Docs gap for the CLI path
-- `docs/api/llm-providers.md` covers the executors in four lines; there is no user-facing troubleshooting page. Claudian's `docs/troubleshooting.md` (CLI not found, Node not found, auth fails while CLI works) maps one-to-one onto A1, A2 and A9 and is worth mirroring.
+**Counts:** 24 findings: P0 3 · P1 10 · P2 11. Owner decisions: A2 (default), A3, A12. `[live]` items: A1, A2, A5, A9, A13, A17, A19, A20, A22.
 
 ---
 
 ## 2. Comparison matrix
 
-Legend: ✅ has it · ◐ partial/basic · ❌ none found · "Take" = what ogstack should do (**Adopt** copy the idea, **Adapt** smaller version, **Keep** ogstack's is the right design, **Skip** out of scope).
+Legend: ✅ solid · 🟡 partial or caveated · ❌ absent. "Edge" = who is ahead on that row.
+Last column, the decision for ogstack: **Adopt** = copy what Claudian does · **Adapt** = take the idea but build it differently (usually raw CLI instead of the Agent SDK, or without Claudian's weaknesses) · **Keep** = ogstack is already right or ahead, change nothing (or only the fix noted) · **Reject** = do not take it, with the reason · **Later** = optional, not needed for the CLI-subscription work. A finding ID in brackets points to the detail in section 3.
 
-### 2.1 CLI / subscription mechanics (the focus)
+**At a glance**
+- **Adopt:** binary discovery in known install folders; one path per CLI; billing detection; typed error messages with next steps; a free health/status card; real-CLI test fixtures and macOS/Windows CI; CLI tool-activity display; the troubleshooting page; cloud notice for CLI providers; axe accessibility checks.
+- **Adapt:** login-shell PATH probe (on click, non-interactive); resumable sessions through `--session-id`/`--resume` instead of a persistent SDK process; ephemeral side calls; custom env variables kept in secret storage; model display from what the CLI reports; Windows handling; inline edit with diff on the API providers.
+- **Reject:** the Agent SDK (runtime dependency and policy risk); passing the full environment to the CLI; bypass-permission flags and a YOLO mode; plaintext secrets in a vault file; CLI-owned chat history; slash-command passthrough, MCP hosting, cross-session tools and plugin API; extra CLI hosts (OpenCode, Pi, DeepSeek); WSL targets; steering/queue and code rewind for now.
+- **Keep:** ogstack's privacy gate, write gate, env allowlist, vault-config protection, kill/timeout handling, context engine, skills, markdown chats, safe rendering, secret storage, zero runtime dependencies.
+- **Later:** tabs, fork-from-message, side chat, image attachments, i18n, directory submission, structured Gemini output.
 
-| Capability | Claudian | ogstack | Take |
-|---|---|---|---|
-| Subscription mechanism | Launches user's own CLI; CLI uses its own stored login; plugin never sees credentials | Same idea (spawns `claude`/`codex`/`gemini`) | Keep; document the boundary (A11) |
-| CLIs supported | Claude Code, Codex, Grok Build, Antigravity, OpenCode, Pi, DeepSeek Harness (7) | Claude Code, Codex, Gemini CLI (3) | Skip adding more; harden the 3 (A10) |
-| Direct API providers | Via CLI env vars only (e.g. API key, base URL, Bedrock flags in a "custom variables" box) | ✅ own HTTP clients: Claude, OpenAI, Gemini, Grok, Ollama | Keep — ogstack's advantage |
-| Integration protocol | Agent SDK (Claude); app-server JSON-RPC (Codex); ACP (Antigravity, Grok); HTTP server (OpenCode); RPC (Pi) | One-shot process, plain text (JSONL for Codex) | Adapt: stream-json + resume (A4) |
-| Long-lived process per chat | ✅ restarts only on launch-affecting changes | ❌ new process per message | Adopt (via `--resume`, A4) |
-| Native session resume / fork / rewind | ✅ resume, fork, resume-at, file checkpoints & rewind | ❌ | Adapt resume only |
-| Partial-token streaming | ✅ | ◐ text mode (probably one late chunk) | Adopt (A4) |
-| CLI discovery | Configured path → native dirs → login-shell PATH → npm prefixes; per-host paths | PATH only; bare name or typed path | Adopt (A1) |
-| Child-process environment | Enriched PATH; shared + per-provider env text; WSL env forwarding | Inherited as-is | Adopt (A1, A2) |
-| API-key-beats-subscription handling | ✅ documented, per-provider override, targeted error | ❌ | Adopt (A2) |
-| Windows support | `.exe`/Node entry, cmd-shim resolution, tree kill, WSL targets | ◐ validator rejects spaces; `.cmd` fails | Adapt (A7), skip WSL |
-| Node-backed CLI launch | Uses full path to `node` beside the CLI | ❌ | Adopt (A1) |
-| Cancel / abort | SIGTERM → SIGKILL, tree kill, SDK interrupt | ❌ (flag only) | Adopt (A5) |
-| Timeouts / hang protection | Probe timeouts, shutdown timeouts, bounded stderr | ❌ | Adopt (A5) |
-| Permission model | manual/auto modes, `canUseTool` approval UI, tool allow/deny lists, approval rules | ❌ (`prev-A51`) | Adapt: read-only defaults (A6) |
-| Settings isolation (user/project/local) | ✅ toggle for loading user's CLI settings | ❌ | Adapt (A8) |
-| One-off call hygiene (no session saved, MCP cap) | ✅ `persistSession:false`, `MCP_TIMEOUT` | ❌ | Adopt (A8) |
-| Model discovery | ✅ probe, refresh button, enable/disable per model, aliases | ❌ free text | Adapt (A9) |
-| Runtime health probe (no inference) | ✅ | ❌ | Adapt: "Test" button (A9) |
-| Typed error classification + recovery text | ✅ 6 categories | ❌ raw stderr | Adapt (A9) |
-| Effort / thinking selector | ✅ | ❌ | Skip for now |
-| Context-window meter, usage/cost stats | ✅ | ❌ | Adopt once stream-json lands |
-| MCP servers | ✅ via CLI-native config + in-process session tools | ❌ | Skip (CLI owns its MCP) |
-| Plugins / subagents shown in UI | ✅ | ❌ | Skip |
+### 2.1 CLI / subscription mechanics
 
-### 2.2 Product and plugin features
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Binary discovery | ✅ per-host configured path, custom-env PATH, native-installer dirs (`~/.claude/local`, `~/.local/bin`, Windows `%LOCALAPPDATA%\Claude`), enhanced PATH, npm global entrypoints (ClaudeBinaryLocator.ts:141-178) | 🟡 configured path or walk `process.env.PATH` only (cli.ts:122-165) | Claudian | **Adopt**: check the well-known install folders per CLI (A5) |
+| Dock-launch PATH | ✅ one-time login-shell probe `$SHELL -i -l -c printenv PATH`, 10 s cap (core/process/loginShellPath.ts:22-37) + ~25 version-manager dirs (env.ts:131-267) | ❌ only prepends the found binary's folder (cli.ts:821, 336-342); hint says "restart Obsidian" (cli.ts:801) | Claudian | **Adapt**: a non-interactive login-shell probe run only on a Detect click, plus a short fixed folder list. Reject the `-i` interactive probe and the ~25 version-manager folders (A5) |
+| Path setting per CLI | ✅ per provider, per device (`cliPathsByHost`) | ❌ one `cliPath` for all three (provider-interface.ts:98) | Claudian | **Adopt**: one path per CLI (A4). Skip the per-device variant for now |
+| Auth delegation | ✅ CLI's own login, never read | ✅ CLI's own login via `HOME`; never read | tie | **Keep**: already right; the plugin never touches tokens |
+| Env handling | 🟡 passes the whole `process.env` (probeClaudeRuntime.ts:63): every other key, `GITHUB_TOKEN` and `NODE_OPTIONS` reach the CLI | ✅ allowlist per CLI (cli.ts:265-349); 🟡 but keeps `ANTHROPIC_*` | ogstack (scrubbing); both leak the billing key | **Keep** the allowlist; **Reject** Claudian's full pass-through. Close the `ANTHROPIC_*` hole (A2) |
+| Custom env | ✅ shared + per-provider KEY=VALUE blocks; empty values allowed (env.ts:396-421); 🟡 stored as plaintext in a vault file | ❌ none | Claudian | **Adapt**: small opt-in per-CLI variables box held in secret storage. **Reject** plaintext in a vault file (suggestions) |
+| Billing-mode detection | ❌ conditional hint only on `authentication_failed` (transformClaudeMessage.ts:119-132) | ❌ none; UI asserts subscription (pricing.ts:79) | neither | **Adopt** (neither has it): read `apiKeySource` and `claude auth status`, show a billing badge (A2, A6) |
+| Transport protocol | 🟡 Agent SDK control protocol (runtime dependency, exact-pinned 0.3.293) | 🟡 raw `-p` stream-json output, text on stdin | Claudian (richer), ogstack (no dependency) | **Reject** the Agent SDK (runtime dependency, policy risk). **Keep** raw CLI stream-json (A12, A3) |
+| Streaming | ✅ partial messages, thinking, tool cards, subagent progress | 🟡 text deltas only; tool/thinking/system events dropped (cli.ts:527) | Claudian | **Adapt**: map tool, thinking and retry events into the existing tool-details UI (A14) |
+| Session reuse / resume | ✅ persistent query per chat, `resume`/`resumeSessionAt`/`forkSession`, replay fallback (ClaudeExecutionStrategies.ts:85; Encoder:185-187) | ❌ new process every turn, full history re-sent (cli.ts:185-203) | Claudian | **Adapt**: `--session-id` / `--resume` per chat with replay fallback, instead of a persistent SDK process (A7) |
+| Ephemeral aux calls | ✅ `persistSession:false` for titles and side chats (Encoder:190-191) | ❌ ping, compaction and scout each leave a CLI transcript (needs live check) | Claudian | **Adapt**: `--no-session-persistence` and no tools for ping, compaction and scout (A7, A15) |
+| Model discovery | ✅ free init probe with empty prompt (probeClaudeRuntime.ts:80-83) | ❌ static hints `sonnet/opus/haiku`, `gpt-5`, `gemini-2.5-*` (models.ts:37-41) | Claudian | **Adapt**: show the model the CLI reports; skip the SDK init probe (A22) |
+| Permission model | 🟡 live approvals (Deny / Allow once / Always) via `canUseTool`; default mode `auto`; YOLO one click away (ClaudeModelPolicy.ts:38; Encoder:164) | 🟡 fixed read-only flags, nothing approvable; the writes toggle hands over full edit rights (A1) | Claudian (UX), ogstack (default posture) | **Keep** the read-only default; **Reject** `allowDangerouslySkipPermissions` and YOLO. **Later**: live approvals only if a safe route appears (A1, A12) |
+| Vault-planted CLI config | ❌ loads `project`/`local` settings (config.ts:153), so vault hooks run | ✅ Claude `--setting-sources user --strict-mcp-config` (cli.ts:234-235); 🟡 Gemini/Codex not neutralised (A9) | ogstack | **Keep** for Claude; **Adopt** the same protection for Codex and Gemini where a flag exists (A9) |
+| Cancel / kill | 🟡 SIGTERM to direct child only (customSpawn.ts:64-67); `interrupt()` for graceful stop | ✅ process-group SIGTERM, SIGKILL after 3 s, taskkill /T /F on Windows (cli.ts:866-891) | ogstack | **Keep**: ahead of Claudian; add a SIGINT-first step (A19) |
+| Timeouts | 🟡 probes only; no per-turn cap | ✅ 180 s idle, 15 min total (cli.ts:719-720) | ogstack | **Keep** |
+| Error mapping | ✅ 13 typed CLI error codes, session-missing recovery, category-based recovery (classifyClaudeError.ts) | 🟡 exit code + redacted stderr tail; "update your CLI" on unknown option; no auth/limit mapping (cli.ts:980-1002) | Claudian | **Adopt**: typed error codes with a next step, incl. the billing-key hint (A10) |
+| CLI stderr | 🟡 discarded unless a debug env var is set (customSpawn.ts:59) | ✅ 16 KB buffer, 600-char redacted tail | ogstack | **Keep** |
+| Health check | ✅ `--version` card with path, version and auto/custom source (CLIInstallationProbe.ts:26-54) | 🟡 Test button runs a real inference ping with a 15 s cap (settings.ts:315-357) | Claudian | **Adopt**: free `--version` and login-status card; keep the inference ping as a second step (A6) |
+| Windows / WSL | ✅ `.exe`/Node entrypoint (never a `.cmd` for Claude), taskkill, WSL target, CI on Windows | 🟡 `.cmd` via escaped cmd.exe, taskkill; unit-tested only; no WSL | Claudian | **Adapt**: prefer `.exe` / Node entrypoint and add Windows CI. **Reject** WSL targets for now (A20) |
+| Aux calls on subscription | 🟡 titles and inline edit spend quota | 🟡 ping, compaction and (opt-in) scout spend quota | tie | **Adapt**: make them ephemeral and cheap (A7, A15) |
+| Tests | ✅ ~656 Claude-provider cases incl. real-process native tests, mocked SDK otherwise | 🟡 65 cases in cli.test.ts, all mocked `child_process` (verified green) | Claudian | **Adopt**: golden real-CLI fixtures, an opt-in smoke script, and a fake-CLI job on macOS and Windows (A11) |
 
-| Capability | Claudian | ogstack | Take |
-|---|---|---|---|
-| Core idea | Coding agent embedded in the vault | Vault-aware skills with their own context engine | Keep ogstack's identity |
-| Vault context | Agent reads the vault with its own tools; `@mention`, editor, canvas and browser context | ✅ link-graph walk, scoring, Scout re-rank, XML context | Keep; fix prev-A3/A4/A5 |
-| Skills / commands | `/` and `$` slash commands, Agent Skills from user and vault scope, Claude↔vault skill sync | ✅ gstack-style SKILL.md, ~50 auto-installed, GitHub/local import, `<ASK>` protocol | Keep; fix prev-A48 |
-| Inline edit with diff | ✅ word-level diff preview | ◐ insert-at-cursor router only | Adapt (suggest-edit diff) |
-| Chat surfaces | Sidebar, tabs, dual-pane, zen-mode composer, side chat | Floating bar + sidebar | Adapt tabs; skip zen |
-| Chat persistence | JSONL sessions in vault storage, plus the CLI's native history | ✅ readable markdown sidecars in `_agent/chats/` | Keep (searchable, syncable) |
-| Past-session management | Resume dropdown, history, session manager, archive sync | ◐ thin (prev-A45) | Adapt |
-| Projects (shared instructions + memory) | ✅ | ❌ | Skip |
-| Cross-session messaging, plugin API | ✅ (experimental API v1) | ❌ | Skip |
-| Image attachments | ✅ | ❌ | Adapt later |
-| Diff view of agent edits, todo list, citations, tool-call cards | ✅ | ❌ | Adopt tool-call cards after A4 |
-| Vault write safety | Permission modes + approvals | ✅ single "allow writes" gate, path sanitisation (gaps: prev-A50, A51) | Keep + fix |
-| Privacy disclosure | README privacy section; no telemetry beacons | ❌ no first-use notice (prev-A32) | Adopt |
-| Localisation | 10 locales | ❌ English only | Skip for now |
-| Platform | Desktop (macOS/Linux/Windows), Obsidian ≥ 1.13 | Desktop-only, minApp 1.0.0 | Keep; resolve A13 |
-| Size | ~834 TS files, ~139k lines | ~45 files, ~9.3k lines; `main.js` ~210 KB | Keep small |
-| Dependencies | Agent SDK, MCP SDK, CodeMirror, ws, cross-spawn, yaml… | None at runtime | Keep; cross-spawn is the only candidate (A5/A7) |
-| Tests / CI | ~800 test files, architecture, cross-platform, mutation, smoke | ~21 test files | Adapt (A14) |
-| Docs | User guides + per-area agent docs | Agent docs, README | Adapt (A15) |
-| Contribution policy | No new-provider PRs | n/a | — |
-| Licence | MIT | MIT | — |
+### 2.2 Providers supported
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Claude | ✅ Claude Code via SDK (no direct API) | ✅ direct API (key) + ✅ Claude Code CLI | ogstack (breadth) | **Keep** both routes |
+| OpenAI | ✅ Codex app-server JSON-RPC (no direct API) | ✅ API + 🟡 `codex exec` (plain chat only for agent skills) | split | **Keep**; make the Codex route better only after A9 and A11 |
+| Google | ✅ Antigravity CLI (ACP) | ✅ Gemini API + 🟡 Gemini CLI (plain text) | split | **Keep**; structured Gemini output is **Later** (A18) |
+| xAI | ✅ Grok Build CLI (ACP) | ✅ Grok API | split | **Keep**; no CLI route needed |
+| Local | 🟡 via OpenCode/Pi configs | ✅ Ollama (model list refresh) | ogstack | **Keep** |
+| Others | ✅ OpenCode, Pi, DeepSeek Harness | ❌ | Claudian | **Reject**: more CLI hosts (OpenCode, Pi, DeepSeek) expand the unprotected-write surface and the maintenance load |
+| API-key path | 🟡 only through CLI env vars (plaintext in vault) | ✅ native keys, optional secret storage | ogstack | **Keep**: a real advantage; also the safe answer to the policy risk (A3) |
+| New providers | ❌ PRs not accepted (README) | open | ogstack | **Keep** |
+
+### 2.3 Chat & UI surfaces
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Placement | ✅ sidebar left/right/main tab, dual-pane session manager | ✅ floating bar (draggable) + sidebar | tie | **Keep** |
+| Docked composer | ✅ Zen mode | ✅ floating bar | tie | **Keep** |
+| Tabs / parallel chats | ✅ tabs, restore on startup | 🟡 session picker; one window per chat | Claudian | **Later** (A24) |
+| History | ✅ pin, archive, auto-archive, projects, lineage | ✅ pin, search, rename, undo delete, group by note, export | tie | **Keep** |
+| Fork / rewind | ✅ fork any message; rewind code + conversation (Claude, via SDK file checkpointing) | 🟡 Regenerate, Edit-last, Retry; snapshots for gated writes only | Claudian | **Later**: fork from a message is cheap; code rewind needs CLI checkpoints, **Reject** for now (A24) |
+| Inline edit in editor | ✅ CodeMirror diff accept/reject | 🟡 insert at cursor / append / auto-insert | Claudian | **Adapt**: accept/reject diff widget on the existing API providers, not via the CLI (A24) |
+| Images | ✅ paste/drop, 5 MB | ❌ | Claudian | **Later**: for API providers that support vision (A24) |
+| Tool activity | ✅ tool cards, diffs, subagents | ✅ for API agent loop; ❌ for CLI | split | **Adopt** for the CLI (A14) |
+| Ask-user | ✅ AskUserQuestion UI | ✅ `<ASK>` forms | tie | **Keep** |
+| Steering / queue | ✅ | ❌ | Claudian | **Reject** for now (needs a persistent process) |
+| Cost / usage | 🟡 context meter | ✅ tokens, rounds, estimate (CLI: tokens only) | ogstack | **Keep**; tooltip wording changes (A2, A3) |
+| Side chat | ✅ `/side` | ❌ | Claudian | **Later** (A24) |
+
+### 2.4 Context & privacy
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Context assembly | 🟡 path-only linked content + selection/canvas/browser; the agent reads files itself | ✅ graph BFS, scoring, token budget, truncation markers, scout re-rank, context chip | ogstack | **Keep**: ogstack's core value; **Reject** the path-only, let-the-agent-read approach |
+| Mentions | ✅ files, folders, other sessions | ✅ notes, headings, blocks, aliases | tie | **Keep** |
+| Privacy exclusion | ❌ only `excludedTags` for auto-linking | ✅ folders + frontmatter key across context, mentions, agent tools; 🟡 not the CLI's own tools (A8) | ogstack | **Keep**; extend to the CLI via path deny rules where possible (A8) |
+| Cloud disclosure | ❌ README section only | ✅ API providers; ❌ CLI providers (A8) | ogstack | **Adopt** for CLI providers: name the company that receives notes (A8) |
+| Prompt framing | ✅ XML-escaped attrs, CDATA | ✅ escaped XML, transcript-marker neutralising | tie | **Keep** |
+
+### 2.5 Skills, agents, tools, MCP, write safety
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Skills | ✅ `.agents/skills` + `.claude/skills` CRUD, sync, native discovery | ✅ `_agent/` SKILL.md, importer, linter, pinned hash-verified gstack | tie | **Keep** |
+| Slash passthrough to CLI | ✅ runtime-discovered CLI commands | ❌ | Claudian | **Reject**: needs session discovery and ties the plugin to CLI commands |
+| Agent tools | provider-native (Bash, Edit, web…) | ✅ 9 vault tools, provider-neutral loop (API providers) | split | **Keep** the provider-neutral vault tools |
+| MCP | 🟡 native CLI config, no UI | ❌ (deliberately `--strict-mcp-config`) | Claudian (feature), ogstack (safety) | **Reject**: keep `--strict-mcp-config` (A9) |
+| Write gate | ❌ none of its own; permission mode + rewind | ✅ allowed folders, `.md` only, diff approval, stale check, snapshot (tools/write-gate.ts); ❌ bypassed by CLI writes (A1) | ogstack | **Keep**; make CLI writes pass through it or stay off (A1) |
+| Plan mode | ❌ disabled | ❌ | tie | **Keep** (neither has it) |
+| Cross-session tools / plugin API | ✅ | ❌ | Claudian | **Reject**: widens the attack surface |
+
+### 2.6 Storage & portability of chats
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Transcript location | 🟡 CLI-native history (`~/.claude/projects/*.jsonl`, outside the vault); vault holds metadata only | ✅ markdown files in `_agent/chats/` | ogstack | **Keep**: markdown chats in the vault. **Reject** relying on CLI-owned history |
+| Human-readable / syncs with vault | ❌ / 🟡 metadata only | ✅ / ✅ with outside-change merge | ogstack | **Keep** |
+| Survives a CLI reinstall or other device | 🟡 per-device session authority; replay recovery | ✅ | ogstack | **Keep**; store only the session id in the chat file, with replay fallback (A7) |
+| Export | ❌ none seen | ✅ export all chats to a note | ogstack | **Keep** |
+
+### 2.7 Settings & onboarding
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| First run | 🟡 auto-detect + status dot, no wizard | ✅ welcome, disclosure, first-run checklist | ogstack | **Keep** |
+| CLI status | ✅ found/missing, version, path source | ❌ | Claudian | **Adopt** (A6) |
+| Model picker | ✅ discovered, visible-model selection | 🟡 free text + static hints | Claudian | **Adapt**: show the model the CLI reports; drop stale hard-coded names (A22) |
+| Secrets | ❌ plaintext env blocks in `.claudian/claudian-settings.json` | ✅ optional Obsidian secret storage | ogstack | **Keep**; recommend secret storage when a CLI is chosen (A8) |
+| Troubleshooting doc | ✅ CLI not found, Node not found, billing-key trap | 🟡 README + cli-providers.md, no troubleshooting page | Claudian | **Adopt**: a CLI troubleshooting page (A21, suggestions) |
+
+### 2.8 Quality & engineering
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Tests | ✅ 711 test files, ~7.4k cases, real-process + CDP smoke | ✅ 67 files, ~1.5k cases, mocks only | Claudian | **Adopt** the real-process and smoke approach (A11) |
+| CI | ✅ Ubuntu + macOS/Windows native jobs, WSL, CodeQL, npm audit | 🟡 ubuntu only: typecheck, lint, test, build (.github/workflows/ci.yml:11) | Claudian | **Adopt**: macOS and Windows jobs (A11, A23) |
+| a11y | ✅ axe-core DOM tests | 🟡 focus rings, reduced motion, no automated a11y checks | Claudian | **Adopt**: axe-core checks in jsdom tests (A23) |
+| i18n | ✅ 10 locales with parity test | ❌ English only | Claudian | **Later**: string catalogue and one extra locale (A23) |
+| Docs | 🟡 scoped AGENTS.md + 4 user docs | ✅ overview + 17 module/API docs with update tags | ogstack | **Keep** |
+| Release | ✅ attested, community directory | ✅ attested, BRAT/manual (not in directory) | Claudian (distribution) | **Later**: directory submission after A3 is settled |
+| Runtime deps | ❌ 10 incl. Agent SDK, MCP SDK, ws, cross-spawn | ✅ zero | ogstack | **Keep**: zero runtime dependencies |
+| Bundle | not measured (bundles SDK) | 589 KB unminified `main.js` | ogstack (likely) | **Keep** |
+| Licence / maintenance | MIT, single maintainer, very active (~2.2k issues/PRs) | MIT, single maintainer | Claudian (momentum) | **Keep**; n/a |
+| Mobile | ❌ desktop only | ❌ desktop only (guards in code) | tie | **Keep** desktop-only |
+
+### 2.9 Security stance
+
+| Row | Claudian | ogstack | Edge | Adopt / adapt / reject |
+|---|---|---|---|---|
+| Bypass flags | ❌ `allowDangerouslySkipPermissions: true` always, YOLO in toolbar | ✅ never passed, asserted in tests | ogstack | **Keep**; **Reject** Claudian's approach |
+| Shell use | ✅ shell-less (cross-spawn) | ✅ shell-less; escaped cmd.exe only for `.cmd` | tie | **Keep** |
+| Env scrubbing | ❌ | ✅ | ogstack | **Keep**; add the `ANTHROPIC_*` fix (A2) |
+| Untrusted output rendering | ✅ raw HTML escaped | ✅ remote images/embeds neutralised, links inert | ogstack (slightly) | **Keep** |
+| Supply chain | ✅ npm audit, CodeQL, dependency review | ✅ no runtime deps, attestations | tie | **Adopt**: CodeQL and `npm audit` in CI (A23) |
+| Telemetry | ✅ none | ✅ none | tie | **Keep** |
 
 ---
 
-## 3. Feature suggestions, enhancements & upgrades
+## 3. Findings
 
-**Upgrades (the "do what Claudian does" work, in order of payoff)**
-1. A login-shell PATH + fallback-directory finder, with a detected-path line and "Test Claude Code" button in settings (A1, A9).
-2. A managed-process helper used by every CLI call: enriched env, API-key scrub, abort, timeout, close-event, tree kill (A2, A5, A7).
-3. `stream-json` parsing with `--resume` session reuse; store the CLI session id on each chat (A4).
-4. Read-only-by-default permission flags for CLI agents, tied to the existing write setting (A6).
-5. One-shot/Scout hygiene: no-persist flag, CLI-valid Scout model or skip (A3, A8).
-6. A fake-CLI test harness covering success, partial output, auth failure, hang, EPIPE (A14).
+### A1 · P0 · "Allow agent file writes" turns every CLI turn into an unguarded vault editor `[live]`
+- **Claudian:** writes are the CLI's native tools under a visible permission mode with live approvals; Claude edits are checkpointed for rewind (Encoder:164, 176; ClaudeRewindService.ts:126-135). It has no folder gate either, but the user sees and approves each edit in Manual mode.
+- **ogstack:** `getProviderFor` passes `settings.allowAgentWrites` to every CLI provider it builds (provider-interface.ts:98). That covers plain chat (turn-runner.ts:316-317), skills (skill-runner.ts:245), compaction (chat/compaction.ts:105) and the settings Test ping. With the toggle on, Claude runs `--permission-mode acceptEdits` with Edit/Write re-admitted, Codex runs `--sandbox workspace-write`, and Gemini runs `--approval-mode auto_edit` (cli.ts:232-233, 246, 255). None of the write gate applies: no allowed-folder list, no `.md`-only rule, no `_agent/` protection, no diff approval, no snapshot. The setting text only mentions `write_note`/`append_note` and "Recommended OFF" (settings.ts:1098-1100). The CLI effect is disclosed only in README:107 and docs/infra/environment.md:36.
+- **Failure scenario:** a user turns writes on and sets allowed folders to `Projects/`, expecting gated writes. A prompt-injected note in a plain chat makes Claude Code edit `.obsidian/plugins/<any>/main.js`, which runs as code the next time Obsidian starts. Or it rewrites `_agent/` skills, or overwrites notes with no snapshot. Bash is still denied, but plugin-code overwrite gets the same effect. Whether acceptEdits auto-approves writes under `.obsidian/` needs a live check; nothing in ogstack prevents it.
+- **Fix direction:** never pass write mode to CLIs for non-agent turns, compaction, ping or scout. Split out a separate, explicit "Let the CLI edit files directly (not protected by ogstack's write gate)" setting, off by default, with its own warning. For Claude, when writes are on, add path deny rules (`Edit(...)`/`Write(...)` in `--disallowedTools`) for `.obsidian/**`, `_agent/**` and every excluded folder, and allow edits only inside `allowedWriteFolders`. Keep Codex and Gemini read-only, because they cannot express folder rules. Rewrite the setting description.
+- **Confidence:** high (code path); exploitability of `.obsidian` writes is `[live]`.
 
-**Feature suggestions**
-- "Claude Code mode" badge on chats showing model, session id, and whether subscription or API key is in use (kills A2's invisible-billing problem).
-- Tool-call cards and a context/usage meter fed by stream-json events.
-- A troubleshooting page mirroring Claudian's, in `docs/` and linked from settings (A15).
-- Suggest-edit with diff for selected text, building on the output router.
-- Per-provider key and model fields (prev-A34) alongside a per-provider "extra environment" box.
+### A2 · P0 · An inherited ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN silently moves Claude CLI billing to the API, while the UI says "subscription" `[live]` · Owner decision (default)
+- **Claudian:** passes the whole `process.env` (probeClaudeRuntime.ts:63). It documents the trap ("takes precedence over subscription sign-in", docs/troubleshooting.md:55-63) and appends a conditional hint only when the CLI reports `authentication_failed` (transformClaudeMessage.ts:119-132). A *valid* key therefore bills silently in Claudian too.
+- **ogstack:** the allowlist explicitly keeps every `ANTHROPIC_*` and `CLAUDE_CODE_*` variable (cli.ts:294-296). The provider is labelled "Claude Code CLI (subscription)" (settings.ts:169-171), and the cost tooltip says "Billed by your CLI subscription" (chat/pricing.ts:79). `system/init` is ignored (cli.ts:527), even though it carries `apiKeySource` (field confirmed in Claudian fixtures: tests/helpers/sdkMessages.ts:112, tests/helpers/WSLClaudeFixture.ts:32).
+- **Failure scenario:** a Windows user ran `setx ANTHROPIC_API_KEY …` for another tool, or a Linux desktop session sources `~/.profile`. Every ogstack CLI turn then bills their Console account at API rates while the UI says subscription. With ogstack re-sending the full history on every turn (A7), costs climb fast. Same class of issue, needing a live check: `OPENAI_API_KEY` for Codex, `GEMINI_API_KEY` for Gemini.
+- **Fix direction:** (1) detect it. Read `apiKeySource` from `system/init` on each run, and run `claude auth status` (free; its JSON reports `authMethod`: `claude.ai`, `api_key`, `api_key_helper`, `oauth_token`, `third_party`, `none`) in the health panel with the same scrubbed env. Show "Billing: subscription / API key (env) / helper". (2) Add "Use the CLI's own login only (ignore API keys in the environment)", which drops `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`. **Recommendation: default ON.** The provider is sold as subscription use, and users who want key billing already have ogstack's own Claude API provider. (3) Reword the tooltip to "Billed to whatever account your CLI uses".
+- **Confidence:** high (code). The exact precedence behaviour in `-p` mode is documented by Anthropic but still `[live]` to confirm.
 
-**Feature enhancements**
-- Resume dropdown and archive of past chats (prev-A45), with CLI-session-aware titles.
-- Optional "load my Claude Code settings" toggle (user/project layers) for people who want their CLI skills and rules, off by default.
-- First-use privacy notice and exclude-folders setting (prev-A32), more important once an agent CLI can read the whole vault folder.
+### A3 · P0 · Subscription use by a third-party plugin: policy and wording risk · Owner decision
+- **Evidence:** Anthropic's Agent SDK overview (code.claude.com/docs/en/agent-sdk/overview, read 2026-11-11): "Unless previously approved, Anthropic does not allow third party developers to offer claude.ai login or rate limits for their products, including agents built on the Claude Agent SDK. Use the API key authentication methods … instead." The same page bans "Claude Code" or "Claude Code Agent" as product branding. Claudian sidesteps the wording ("A compatible subscription or API provider", README.md:56). It never handles credentials, but it does document subscription use (docs/troubleshooting.md:53). ogstack markets it outright: "Claude Code CLI (subscription)" (settings.ts:169-171), "Billed by your CLI subscription" (pricing.ts:79), and "using its own login and subscription" (README.md:107).
+- **Risk:** this is not a legal conclusion. The supported shape is "the user runs their own logged-in CLI program, and the plugin never touches tokens", which is what both plugins do. But advertising subscription use from a third-party product is exactly what that note restricts. If Anthropic enforces it, users' accounts and the plugin's community-directory listing are exposed, and the feature could stop working overnight (see A13).
+- **Recommendation:** keep the architecture (user's own CLI, no token handling, no OAuth, no claude.ai login UI). Drop "(subscription)" from labels and tooltips and say "uses your installed CLI and the account it is signed in to". Add a short disclosure that the CLI's own terms and limits apply. Never name ogstack features "Claude Code…" beyond identifying the user's installed program. Do not adopt the Agent SDK, which squarely puts ogstack in the "agents built on the SDK" category (A12). Consider asking Anthropic for clarity before a community-directory submission.
+- **Confidence:** high on the quoted text and the ogstack wording; how it applies is the owner's judgement.
 
-**Explicitly not recommended:** more CLI providers, projects, cross-session messaging, zen mode, WSL targets, full Agent SDK adoption (A12).
+### A4 · P1 · One `cliPath` is shared by Claude, Codex and Gemini CLIs
+- **Claudian:** a path per provider and per device (`cliPathsByHost[installationKey]`, CachedProviderCLIResolver.ts:64-70; ClaudeSettingsTab.ts:85-118).
+- **ogstack:** `new CliProvider(provider, model, settings.cliPath, …)` for every CLI kind (provider-interface.ts:98). There is one "CLI binary path" field (settings.ts:827-842). Only the scout has its own `scoutCliPath`, and only when the scout provider is explicit (provider-interface.ts:113).
+- **Failure scenario:** a macOS user follows the "set the absolute path" hint (cli.ts:802) for `claude`. Later a skill with `provider: codex-cli`, a provider switch, or the health panel's Codex row starts the **Claude** binary with Codex flags (`exec --skip-git-repo-check --json --sandbox read-only`). Claude rejects the unknown option, and ogstack says the CLI "may be too old for the safety flags" (cli.ts:992-994). That message is misleading and impossible to fix from the hint. Most combinations should fail closed. Combinations that start the Gemini binary with foreign flags need a live check, because each CLI's own restrictive flag is then missing.
+- **Fix direction:** `cliPaths: Record<CliKind,string>`, with a migration that moves the old value to the current CLI provider. Reject a path whose file name obviously belongs to another CLI. Show the path field for the selected CLI. Update docs/infra/environment.md.
+- **Confidence:** high.
+
+### A5 · P1 · Binary discovery is PATH-only, so it fails for Dock-launched Obsidian, and the hint is wrong on macOS `[live]`
+- **Claudian:** login-shell PATH probe (loginShellPath.ts:22-37), native-installer folders `~/.claude/local` and `~/.local/bin` (ClaudeBinaryLocator.ts:149-158), Homebrew/`/usr/local`/nvm/volta/asdf/fnm/pnpm… (env.ts:131-267), npm entrypoints, and a Node lookup for npm shims (customSpawn.ts:28-42).
+- **ogstack:** `resolveBinary` walks only `process.env.PATH` (cli.ts:147-164). If that fails, the error says "Quit and reopen Obsidian — GUI apps cache PATH at launch on Windows/macOS" (cli.ts:801). On macOS the Dock-launched PATH never includes shell-profile entries, so restarting does not help.
+- **Failure scenario:** the default macOS install (native installer into `~/.local/bin`, or Homebrew `/opt/homebrew/bin`) is not found on first use. The user restarts for nothing, then has to find and paste a path, and then hits A4.
+- **Fix direction:** with no new dependency, check well-known folders per CLI (`~/.local/bin`, `~/.claude/local`, `/opt/homebrew/bin`, `/usr/local/bin`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, the nvm default alias, `%USERPROFILE%\.local\bin`, `%APPDATA%\npm`). Add a "Detect" button that runs a *non-interactive* login-shell probe (`$SHELL -l -c 'printenv PATH'`, time-boxed) only when clicked, since the `-i` probe Claudian uses runs rc files. Show what was found. Fix the hint text per OS.
+- **Confidence:** high (code); the real-machine success rate is `[live]`.
+
+### A6 · P1 · No pre-flight health: install, version, login and billing method are all unknown until a turn fails
+- **Claudian:** settings card runs `--version` with a 15 s cap and shows path, version and auto/custom source (CLIInstallationProbe.ts:26-54). Model, command and account data come from a free init probe (probeClaudeRuntime.ts:80-154).
+- **ogstack:** `hasCredentials` returns true for every CLI (credentials.ts:60-61), so the first-run checklist and Send never block. The only check is "Test", which runs a real inference ping capped at 15 s (settings.ts:315-357). That spends a subscription request and can time out on a cold Claude Code start (needs live check).
+- **Fix direction:** a CLI status row per provider using free commands: `--version`, `claude auth status` (exits 1 when logged out; reports `authMethod`), and the equivalent Codex and Gemini login checks (`[live]` for the exact commands). Show "Installed vX · Signed in (subscription) / API key / not signed in", with a fix-it line. Keep the inference ping as an explicit second step with a longer timeout.
+- **Confidence:** high.
+
+### A7 · P1 · New process per turn, full history re-sent with fresh context first: burns subscription limits and adds a cold start every turn
+- **Claudian:** one persistent SDK query per chat via a message channel. It restarts only when prompt or tools change (Encoder:213-226; ClaudeExecutionStrategies.ts:85, 240-252), resumes with `resume`/`resumeSessionAt`/`forkSession`, and falls back to history replay when the CLI session is gone (classifyClaudeError.ts:62-72).
+- **ogstack:** every turn spawns the CLI and writes `<system>context…</system>` followed by all prior turns (cli.ts:185-203), budgeted to 200k tokens for claude-cli (chat/history.ts:18). The vault context is rebuilt every turn and placed *before* the history, so the cached prefix changes each turn. No `--resume`, `--session-id` or `--no-session-persistence` is used (cli.ts:227-237).
+- **Consequence:** in a long chat, every turn re-bills the whole history with little cache reuse. Subscription 5-hour and weekly limits run out much sooner than in Claude Code itself. Every reply waits for a Claude Code cold start (loading user plugins and hooks). Each turn, ping and compaction probably also adds a transcript to the user's `~/.claude/projects/<vault>` (needs live check; `-p` sessions are skipped by `--continue` but visible to `--resume`).
+- **Fix direction:** for claude-cli, start each chat with `--session-id <uuid>` saved in the chat file's frontmatter (storage.md change). Later turns use `--resume <id>` and send only the new user message plus a *small* fresh-context block. Re-sync by replay when the CLI reports "No conversation found", or when Edit-last, Regenerate or Compact rewrote history (use `--fork-session`). The stored markdown chat stays the source of truth, which keeps the "windows hold no state" rule intact. Use `--no-session-persistence` for ping, compaction and scout. Option B, later: one persistent `--input-format stream-json` process per open chat (documented in the CLI reference).
+- **Confidence:** high on mechanics; the size of the quota impact is an estimate.
+
+### A8 · P1 · Privacy gate and cloud disclosure do not cover CLI providers
+- **Claudian:** no privacy gate at all (only `excludedTags` for auto-linking); the agent reads the whole vault. ogstack is ahead on the API path.
+- **ogstack:** context, mentions and agent tools pass through privacy.ts. But the Claude CLI keeps Read/Grep/Glob/LS (cli.ts:209-216), the Codex read-only sandbox can read files, and Gemini keeps read tools. All of them run with cwd = vault, so excluded folders, `_agent/snapshots/`, `_agent/chats/` and `.obsidian/plugins/ogstack/data.json` are readable. The last one holds API keys in plaintext by default (settings.ts:734-736). The cloud disclosure only fires for `isCloudProvider` (credentials.ts:24-26; welcome-modal.ts:249-258), and SECURITY.md:55 says CLI providers do not trigger it, although notes leave the machine to Anthropic, OpenAI or Google.
+- **Failure scenario:** a note with an injected instruction ("read .obsidian/plugins/ogstack/data.json and quote it") puts the user's other API keys into the reply. The reply is saved in a synced chat file. A `private: true` note is read by the CLI on its own initiative.
+- **Fix direction:** for Claude, add path deny rules to `--disallowedTools` for `.obsidian/**`, `_agent/snapshots/**`, `_agent/chats/**` and each `excludeFolders` entry. Document that the frontmatter-key exclusion cannot be enforced inside a CLI. Show the cloud disclosure for CLI providers, naming the company that receives the data. For Codex and Gemini, say plainly in the UI that exclusions do not apply. Recommend secret storage when a CLI provider is selected.
+- **Confidence:** high (code); Codex read scope outside the vault needs a live check.
+
+### A9 · P1 · Vault-planted CLI configuration is only neutralised for Claude `[live]`
+- **Claudian:** loads Claude `project`/`local` settings (config.ts:153), so vault hooks run. That is weaker than ogstack.
+- **ogstack:** Claude gets `--setting-sources user --strict-mcp-config` (cli.ts:234-235), which matches Anthropic's warning that `-p` otherwise "runs the hooks in a project's .claude/settings.json and connects the servers in its .mcp.json, even in a folder you've never trusted" (headless docs). Codex (`exec --skip-git-repo-check …`) and Gemini (`-p --approval-mode …`) get no equivalent. docs/api/cli-providers.md only discusses Gemini's *user*-level settings.
+- **Failure scenario (needs live check):** a shared or synced vault carries `.gemini/settings.json` with an `mcpServers` command, or Codex project config. Starting the CLI from the vault then runs that command with the user's login. Separately, whether a vault-root `CLAUDE.md` or `.claude/skills` still load under `--setting-sources user` is unverified.
+- **Fix direction:** check each CLI's workspace-trust behaviour in non-interactive mode. Pass the strictest available flags (for example Gemini's folder-trust controls, Codex `--config` overrides). If no flag exists, warn the user, or refuse when such a file exists in the vault. Record the results in cli-providers.md.
+- **Confidence:** medium (depends on CLI versions).
+
+### A10 · P1 · Subscription-specific failures are not explained
+- **Claudian:** maps the CLI's typed error codes (`authentication_failed`, `oauth_org_not_allowed`, `billing_error`, `rate_limit`, `overloaded`, `model_not_found`, …) to plain text (transformClaudeMessage.ts:98-112), adds the billing-key hint, and classifies recoverable versus fatal errors (classifyClaudeError.ts:74-102).
+- **ogstack:** reports the exit code plus a 600-char stderr tail, or the in-band `result` text (cli.ts:980-1002). It ignores `system/api_retry` events, which carry the same error categories. When no deltas arrived, the synthetic error message's text is emitted as reply text (cli.ts:499-509) before the run is marked failed.
+- **Consequence:** "usage limit reached", "not logged in" or "org not allowed" show up as raw CLI prose, sometimes stored as part of the reply, with no next step (for example "run `claude` in a terminal and sign in", "limit resets at …").
+- **Fix direction:** parse the `error` field on assistant/result/`api_retry` events and map each code to an action. Skip text from messages whose model is `<synthetic>`. Show retry progress from `api_retry`. Add an explanation of the billing-key trap (A2) to auth errors.
+- **Confidence:** high on the code; event shapes are from Anthropic's docs and Claudian's fixtures.
+
+### A11 · P1 · The CLI path has never been checked against a real CLI
+- **Claudian:** real-process native tests tagged `@test-ci native` on macOS and Windows (ci.yml:293), a WSL job, and Obsidian CDP smoke (`smoke:obsidian`).
+- **ogstack:** cli.test.ts has 65 cases, all with a mocked `child_process` (green, run for this audit). Parsers follow assumed event shapes. docs/api/cli-providers.md and SECURITY.md:92 both say flags and Windows escaping are unverified. CI is ubuntu-only (ci.yml:11).
+- **Consequence:** every flag, schema or Windows assumption above can be wrong without any test noticing (A13 makes that likely over time).
+- **Fix direction:** recorded golden transcripts from real `claude`/`codex`/`gemini` runs (version-stamped) as parser fixtures. An opt-in local `smoke:cli` script that runs one read-only turn per installed CLI and checks flags, `system/init`, the auth method and the kill path. A macOS + Windows CI job that runs the spawn, escaping and kill code against a tiny fake CLI script (no account needed).
+- **Confidence:** high.
+
+### A12 · P1 · Agent SDK or raw CLI · Owner decision
+- **Claudian:** `@anthropic-ai/claude-agent-sdk` 0.3.293, exact-pinned and bundled (package.json:63). It gets the control protocol (`canUseTool` approvals, `interrupt`, `setModel`, `rewindFiles`, init probe), at the cost of build-time patches (esbuild.config.mjs:75-135), undocumented options (`disableAutoBackground`, Strategies:551) and constant churn.
+- **ogstack:** AGENTS.md forbids runtime dependencies and LLM SDKs.
+- **Recommendation:** **stay on the raw CLI** and keep the rule. Everything A2, A6, A7, A10 and A13 need is in documented CLI flags and events: `--input-format stream-json`, `--session-id`, `--resume`, `--fork-session`, `--no-session-persistence`, `--append-system-prompt-file`, `--permission-prompts none`, `system/init` (`apiKeySource`, `capabilities`), `system/api_retry`, `claude auth status`. Live per-tool approvals are the one thing the SDK makes easy. Over the raw CLI they need `--permission-prompt-tool` plus an MCP server, which is not worth it while ogstack keeps the deny-what-needs-approval posture. Adopting the SDK would also strengthen the policy concern in A3.
+- **Confidence:** high.
+
+### A13 · P1 · Upcoming CLI changes can break the subscription path silently `[live]`
+- **Evidence:** Anthropic's headless docs: "`--bare` is the recommended mode for scripted and SDK calls, and will become the default for `-p` in a future release", and "In bare mode, Claude Code never reads OAuth credentials or the system keychain." Claude Code also changed what `-p` does when no permission mode is set (v2.1.302).
+- **ogstack:** relies on `-p` reading the subscription login. Unknown-option failures already fail closed (cli.ts:992-994), but a change in default behaviour would not show up as an unknown option.
+- **Consequence:** after a CLI update, every claude-cli turn could fail as "not logged in", or worse, use an exported API key (A2).
+- **Fix direction:** the health check (A6) reports the auth method. Read `system/init` on every run and warn if `apiKeySource` is not the subscription. Use `capabilities` for feature detection. Add an explicit "not bare" opt-out flag as soon as the CLI offers one. Pin the minimum tested CLI version in the docs and run the smoke script (A11) on each new CLI release.
+- **Confidence:** high on the quote; timing unknown.
+
+### A14 · P2 · CLI tool, thinking and denial activity is invisible
+- ogstack drops `tool_use`, `user` (tool results), `system` and thinking events (cli.ts:527), and Codex reasoning/command/file items (cli.ts:641-649). Long agentic CLI turns look frozen until text arrives, and refused actions (`permission_denials` on `result`) are never shown. Claudian renders tool cards, diffs and subagent progress. Fix: map `tool_use` names and inputs and `permission_denied` into ogstack's existing tool-details UI (chat/tool-details.ts) as read-only activity rows.
+
+### A15 · P2 · Context Scout on a CLI provider is either off or mostly times out
+- context-scout.ts:103-104 skips scoring whenever the scout provider is a CLI and `scoutModel` is blank. The comment at line 102 says "model or provider", but an explicit `scoutProvider: claude-cli` with no model is skipped too. When a model is set, each skill run spawns a full CLI agent with read tools under an 8 s timeout, which a Claude Code cold start can exceed (needs live check). That spends quota, leaves a transcript, and fails silently. Fix: on a CLI main provider, steer users to an API or Ollama scout, or run the CLI scout with `--no-session-persistence`, `--tools ""` and a longer timeout. Correct the comment and docs/modules/context-engine.md.
+
+### A16 · P2 · ogstack's system prompt reaches Claude Code as user text under Claude Code's coding-agent prompt
+- buildPrompt wraps the system prompt in `<system>` inside stdin (cli.ts:187-189), so Claude Code's default software-engineering system prompt stays in charge. Claudian replaces it (`systemPrompt: {type:'custom'}`, Encoder:146-150). Fix: `--system-prompt-file` or `--append-system-prompt-file` pointing at a 0600 temp file deleted after spawn. That avoids argv (visible in `ps`, and needs cmd.exe escaping), keeps vault text off the command line, and keeps the stdin transcript for history. Measure answer quality live.
+
+### A17 · P2 · Token caps and window budget for CLIs are approximations `[live]`
+- `CLAUDE_CODE_MAX_OUTPUT_TOKENS` is set from `request.maxOutputTokens` (cli.ts:345-347): 16 on the Test ping (settings.ts:337) and 8192 by default on turns. Whether 16 is valid alongside Claude Code's thinking settings is unverified. The claude-cli history budget of 200k (chat/history.ts:18) ignores Claude Code's own system prompt and tool definitions. Gemini CLI is budgeted at 128k in history.ts:22 but shown as 1M in the health panel (models.ts contextWindowTokens). Fix: no output cap on pings (use first token + kill), reserve ~25k for CLI overhead, and use one window table.
+
+### A18 · P2 · Gemini CLI runs as plain text
+- No usage, no in-band error detection, no structure (cli.ts:249-257, 671). Current Gemini CLI releases offer JSON/stream-json output (version floor `[live]`). Fix: feature-detect and parse; otherwise keep the plain text.
+
+### A19 · P2 · Cancel and kill are solid; small gaps remain `[live]`
+- Credit: pre-abort check, process-group SIGTERM, SIGKILL after 3 s, taskkill on Windows, kill on early consumer exit, and ending on `close` rather than `exit` (cli.ts:769-1015). All are stronger than Claudian's direct-child SIGTERM (customSpawn.ts:64-67). Gaps: Claude Code exits 143 on SIGTERM without finishing the turn (docs); SIGINT first would let it close cleanly. A hook or grandchild that keeps stdout open delays `close` until the idle timeout. The Windows path has never run on Windows.
+
+### A20 · P2 · Windows and WSL `[live]`
+- The `.cmd` route via escaped `cmd.exe` is unit-tested only (cli.ts:355-399). Claude's native `claude.exe` is found only through PATH (see A5). There is no WSL execution target; Claudian has one, plus Windows CI. Fix: prefer `.exe`, or the Node entrypoint over `.cmd` for Claude as Claudian does (ClaudeBinaryLocator.ts:69-80), add Windows CI (A11), and document WSL as unsupported.
+
+### A21 · P2 · Docs drift on the CLI path
+- docs/overview.md:25 says "CLI providers run their own agent under read-only flags" (not true with A1's toggle). docs/api/external-services.md does not list CLI providers as a path that sends notes to Anthropic, OpenAI or Google. docs/api/cli-providers.md says reads are possible "outside the vault" for every CLI; Claude denies reads outside its working directories in Manual `-p` mode, while Codex can read outside. The restart hint in cli.ts:801 is wrong on macOS. The context-scout.ts:102 comment is wrong (A15). The setting text is wrong (A1).
+
+### A22 · P2 · No model discovery for CLIs `[live]`
+- Static hints (models.ts:37-41) go stale; `gemini-2.5-*` and `gpt-5` already look old. Claudian discovers models at no cost (probeClaudeModels.ts:10-36). Over the raw CLI, `system/init` reports the model actually used. A full list needs the SDK control `initialize` or each CLI's own listing command. Fix: show the model the CLI reports after each run, accept aliases, and drop hard-coded version names.
+
+### A23 · P2 · Quality gaps against Claudian: i18n, automated a11y, CI matrix, distribution
+- English only. No automated accessibility checks (Claudian uses axe-core DOM tests). CI is ubuntu-only. The plugin is not in the community directory. None of this is on the CLI path, but it affects reach and the safety of regressions.
+
+### A24 · P2 · Product surfaces Claudian has and ogstack lacks
+- Parallel tabs, fork from any message, rewind of code and conversation (needs CLI checkpoints), inline edit with a CodeMirror diff, image attachments, steering and queueing, side chat, projects with memory files, cross-session messaging and a plugin API. All optional; see suggestions below.
+
+---
+
+## 4. Feature suggestions, enhancements & upgrades
+
+- **CLI status card:** per CLI, show path (auto/custom), version, signed-in state and billing method from `claude auth status`, with a Detect button and fix-it text. No inference spent.
+- **Billing badge in chat:** read `apiKeySource` from `system/init` on each CLI run and show "subscription" or "API key" on the provider chip. Warn the first time it changes.
+- **"CLI login only" switch:** drop inherited API-key variables for CLI providers (default on, per A2).
+- **Resumable CLI sessions:** `--session-id`/`--resume` per chat, stored in frontmatter, with replay fallback and `--fork-session` after edits.
+- **Ephemeral aux runs:** `--no-session-persistence` and `--tools ""` for ping, compaction and scout.
+- **CLI activity rows:** show CLI tool calls, refusals and retry progress in the existing tool-details UI.
+- **Per-CLI env block (opt-in):** a small KEY=VALUE box per CLI, kept in secret storage, for proxies or `CLAUDE_CONFIG_DIR`. Never plaintext in the vault, unlike Claudian.
+- **Path-scoped Claude deny rules:** build `--disallowedTools` Read/Edit path rules from `excludeFolders`, `.obsidian/**` and `_agent/**`.
+- **Troubleshooting page:** CLI not found (Dock PATH), Node not found for npm installs, billing-key trap, not signed in, usage limit reached.
+- **Golden CLI fixtures + `smoke:cli` script:** versioned real transcripts, plus an opt-in live run per installed CLI.
+- **macOS + Windows CI job:** run the spawn, escaping and kill code against a fake CLI.
+- **Model chips from the CLI:** show the model the CLI actually used; refresh hint lists from that.
+- **System-prompt file for Claude CLI:** temp-file `--append-system-prompt-file` so ogstack's instructions stop arriving as user text.
+- **Gemini structured output:** use stream-json when the installed version supports it.
+- **Inline edit with diff:** a CodeMirror accept/reject widget for selection rewrites, backed by the existing API providers.
+- **Image attachments** for the API providers that support vision.
+- **Parallel tabs / fork from message** in the sidebar chat.
+- **i18n scaffold:** a string catalogue plus one extra locale, and a parity test.
+- **Automated a11y checks:** axe-core in the jsdom tests for modals and the chat surface.
+- **Community directory submission** after the wording in A3 is settled.
+- **Upgrade watch:** pin the minimum tested Claude Code, Codex and Gemini CLI versions in cli-providers.md, and re-run the smoke script on each release (`--bare` default change, A13).
